@@ -1,6 +1,7 @@
 use glam::{Quat, Vec2, Vec3};
 
 use crate::die_mesh::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
+use crate::world::{WorldEvent, WorldState};
 
 pub const MAX_RIPPLES: usize = 8;
 pub const MAX_TABLE_WAVES: usize = 4;
@@ -27,6 +28,15 @@ pub struct ImpactEvent {
     pub intensity: f32,
 }
 
+/// Emitted the instant the die comes cleanly to rest on a face.
+#[derive(Clone, Copy, Debug)]
+pub struct SettleEvent {
+    pub face: u8,
+    pub position: Vec3,
+    pub yaw: f32,
+    pub travel_dir: Vec2,
+}
+
 /// Tactile feedback metrics emitted when the die is launched by a direct tap or arriving table wave.
 #[derive(Clone, Copy, Debug)]
 pub struct TossFeedback {
@@ -41,6 +51,8 @@ pub struct TossFeedback {
 pub struct StepEvents {
     pub impacts: Vec<ImpactEvent>,
     pub wave_tosses: Vec<TossFeedback>,
+    pub settled: Option<SettleEvent>,
+    pub world_events: Vec<WorldEvent>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -125,6 +137,8 @@ pub struct DiePhysics {
     pub impact_jolt: f32,
     /// Decaying 0..1 settle glow right after a roll finishes.
     pub settle_pulse: f32,
+    /// Last significant horizontal heading of the die, used to orient Face-3 Wind Streams.
+    pub last_travel_dir: Vec2,
     pub ripples: [InkRipple; MAX_RIPPLES],
     ripple_cursor: usize,
     pub table_waves: [TableWave; MAX_TABLE_WAVES],
@@ -150,6 +164,7 @@ impl DiePhysics {
             roll_count: 0,
             impact_jolt: 0.0,
             settle_pulse: 0.0,
+            last_travel_dir: Vec2::new(1.0, 0.0),
             ripples: [InkRipple::default(); MAX_RIPPLES],
             ripple_cursor: 0,
             table_waves: [TableWave::default(); MAX_TABLE_WAVES],
@@ -434,8 +449,14 @@ impl DiePhysics {
         }
     }
 
-    /// Advances simulation by `dt` seconds and returns ground impacts and any wave-triggered launches.
+    /// Advances simulation by `dt` seconds without external world obstacles (convenience wrapper).
     pub fn step(&mut self, dt: f32) -> StepEvents {
+        self.step_with_world(dt, None)
+    }
+
+    /// Advances simulation by `dt` seconds, resolving physical interactions with the enriched world
+    /// (Cairn/Obelisk ricochets, Wind Stream currents, Sun-Bloom spring bounces, and face settle creations).
+    pub fn step_with_world(&mut self, dt: f32, mut world: Option<&mut WorldState>) -> StepEvents {
         let dt = dt.clamp(0.0, 0.05);
         let mut events = StepEvents::default();
 
@@ -454,12 +475,14 @@ impl DiePhysics {
             [(Vec2::ZERO, 0.0); MAX_TABLE_WAVES];
         let mut arrived_count = 0usize;
         let die_xz = Vec2::new(self.position.x, self.position.z);
+        let mut wave_snapshot = [(Vec2::ZERO, -1.0_f32, false); MAX_TABLE_WAVES];
 
-        for w in &mut self.table_waves {
+        for (i, w) in self.table_waves.iter_mut().enumerate() {
             if !w.active {
                 continue;
             }
             w.age += dt;
+            wave_snapshot[i] = (w.origin_xz, w.age, true);
             let radius = w.age * TABLE_WAVE_SPEED;
             if !w.hit_die {
                 let dist = die_xz.distance(w.origin_xz);
@@ -491,16 +514,32 @@ impl DiePhysics {
         }
 
         if self.is_resting {
+            if let Some(w) = world {
+                let w_evs = w.update(dt, self.position, true, 0.0, &wave_snapshot);
+                events.world_events.extend(w_evs);
+            }
             return events;
         }
 
-        let sub_dt = dt / SUBSTEPS as f32;
+        // Keep sub_dt <= 1/360 s regardless of display refresh rate or slow software WebGL frames.
+        let substeps = ((dt * 360.0).ceil() as usize).clamp(SUBSTEPS, 20);
+        let sub_dt = dt / substeps as f32;
         let inner = DIE_HALF_SIZE - DIE_BEVEL_RADIUS;
         let mut strongest_impact: Option<ImpactEvent> = None;
+        let mut substep_world_events = Vec::new();
 
-        for _ in 0..SUBSTEPS {
-            // 1. Integrate gravity & air drag.
+        for _ in 0..substeps {
+            // 1. Integrate gravity, world wind currents, & air drag.
             self.velocity.y += GRAVITY * sub_dt;
+            if let Some(w) = world.as_deref_mut() {
+                w.apply_wind_forces(
+                    sub_dt,
+                    self.position,
+                    &mut self.velocity,
+                    &mut self.angular_velocity,
+                    &mut substep_world_events,
+                );
+            }
             let lin_damp = (-AIR_LINEAR_DAMP * sub_dt).exp();
             let ang_damp = (-AIR_ANGULAR_DAMP * sub_dt).exp();
             self.velocity *= lin_damp;
@@ -512,6 +551,12 @@ impl DiePhysics {
                 let dq =
                     Quat::from_axis_angle(self.angular_velocity / ang_speed, ang_speed * sub_dt);
                 self.orientation = (dq * self.orientation).normalize();
+            }
+
+            // Track meaningful horizontal heading for orienting directional face effects.
+            let horiz_v = Vec2::new(self.velocity.x, self.velocity.z);
+            if horiz_v.length_squared() > 0.25 {
+                self.last_travel_dir = horiz_v.normalize();
             }
 
             // 2. Exact Minkowski-sum rounded-cube collision against plane y = 0.
@@ -544,6 +589,7 @@ impl DiePhysics {
                 // don't over-bounce compared to single-corner strikes).
                 let inv_count = 1.0 / contact_count as f32;
                 let normal = Vec3::Y;
+                let mut max_substep_impact = 0.0_f32;
 
                 for &cp in &contact_points[..contact_count] {
                     // Use corrected contact height at y = 0.
@@ -555,6 +601,7 @@ impl DiePhysics {
                     if v_n < 0.0 {
                         // Velocity-dependent restitution so hard hits bounce crisply and tiny tremors settle.
                         let impact_speed = -v_n;
+                        max_substep_impact = max_substep_impact.max(impact_speed);
                         let restitution = if impact_speed > 1.15 {
                             0.43
                         } else if impact_speed > 0.35 {
@@ -604,21 +651,67 @@ impl DiePhysics {
                     }
                 }
 
+                // When 3+ corners rest flat on the table during micro-contact, prevent residual
+                // downward drift caused by per-corner inertia splitting so settling is frame-rate independent.
+                if contact_count >= 3 && max_substep_impact <= 0.45 && self.velocity.y < 0.0 {
+                    self.velocity.y = 0.0;
+                }
+
                 // Rolling resistance on heavy cotton paper when in contact.
                 let ground_damp = (-2.4 * sub_dt).exp();
                 self.velocity.x *= ground_damp;
                 self.velocity.z *= ground_damp;
                 self.angular_velocity *= (-1.8 * sub_dt).exp();
             }
+
+            // 3. Physical collisions against 3D world monoliths (Face-2 Cairns & Face-6 Obelisks).
+            if let Some(w) = world.as_deref_mut() {
+                w.resolve_prop_collisions(
+                    &mut self.position,
+                    &mut self.velocity,
+                    &mut self.angular_velocity,
+                    &mut substep_world_events,
+                );
+            }
+        }
+
+        // Convert any substep cairn ricochets into tactile plate jolts & ink stamps.
+        for ev in substep_world_events {
+            if let WorldEvent::CairnRicochet {
+                position,
+                intensity,
+                ..
+            } = ev
+            {
+                self.impact_jolt = (self.impact_jolt + intensity * 0.70).min(1.0);
+                self.spawn_ripple(Vec2::new(position.x, position.z), intensity);
+            }
+            events.world_events.push(ev);
         }
 
         if let Some(ev) = strongest_impact {
             self.impact_jolt = (self.impact_jolt + ev.intensity * 0.85).min(1.0);
             self.spawn_ripple(Vec2::new(ev.position.x, ev.position.z), ev.intensity);
             events.impacts.push(ev);
+
+            // Check if the die bounced onto a mature Face-1 Vermilion Sun-Bloom pad!
+            if let Some(w) = world.as_deref_mut() {
+                if let Some(sun_ev) = w.try_sun_bounce(
+                    ev.position,
+                    ev.intensity,
+                    &mut self.velocity,
+                    &mut self.angular_velocity,
+                ) {
+                    self.rest_timer = 0.0;
+                    self.impact_jolt = (self.impact_jolt + 0.48).min(1.0);
+                    self.spawn_ripple(Vec2::new(ev.position.x, ev.position.z), 0.92);
+                    events.world_events.push(sun_ev);
+                }
+            }
         }
 
         // Check settling condition: close to resting height and low kinetic energy.
+        let horiz_speed = Vec2::new(self.velocity.x, self.velocity.z).length();
         let lin_speed = self.velocity.length();
         let ang_speed = self.angular_velocity.length();
         let top_alignment = self.top_face_alignment();
@@ -631,8 +724,9 @@ impl DiePhysics {
         }
 
         if self.position.y <= DIE_HALF_SIZE + 0.025
-            && lin_speed < 0.14
-            && ang_speed < 0.35
+            && horiz_speed < 0.14
+            && self.velocity.y.abs() < 0.22
+            && ang_speed < 0.38
             && top_alignment > 0.985
         {
             self.rest_timer += dt;
@@ -649,9 +743,40 @@ impl DiePhysics {
                 self.angular_velocity = Vec3::ZERO;
                 self.is_resting = true;
                 self.settle_pulse = 1.0;
+
+                let face = self.top_face();
+                let yaw = self.top_face_yaw();
+                let settle_ev = SettleEvent {
+                    face,
+                    position: self.position,
+                    yaw,
+                    travel_dir: self.last_travel_dir,
+                };
+                events.settled = Some(settle_ev);
+
+                if let Some(w) = world.as_deref_mut() {
+                    let w_evs = w.on_die_settled(face, self.position, yaw, self.last_travel_dir);
+                    if face == 6 {
+                        self.impact_jolt = (self.impact_jolt + 0.55).min(1.0);
+                    } else {
+                        self.impact_jolt = (self.impact_jolt + 0.22).min(1.0);
+                    }
+                    events.world_events.extend(w_evs);
+                }
             }
         } else {
             self.rest_timer = 0.0;
+        }
+
+        if let Some(w) = world {
+            let w_evs = w.update(
+                dt,
+                self.position,
+                self.is_resting,
+                self.velocity.length(),
+                &wave_snapshot,
+            );
+            events.world_events.extend(w_evs);
         }
 
         events
@@ -700,6 +825,20 @@ impl DiePhysics {
             }
         }
         best_val
+    }
+
+    /// Returns the top face's in-plane yaw angle (radians around +Y, matching `Quat::from_rotation_y`).
+    pub fn top_face_yaw(&self) -> f32 {
+        let mut best_right = Vec3::X;
+        let mut best_dot = -2.0_f32;
+        for face in &FACES {
+            let world_n = self.orientation * face.normal;
+            if world_n.y > best_dot {
+                best_dot = world_n.y;
+                best_right = self.orientation * face.right;
+            }
+        }
+        (-best_right.z).atan2(best_right.x)
     }
 
     fn top_face_alignment(&self) -> f32 {
@@ -883,5 +1022,63 @@ mod tests {
         }
         assert!(die.is_resting, "wave-launched die should settle cleanly");
         assert!((1..=6).contains(&die.top_face()));
+    }
+
+    #[test]
+    fn rolls_enrich_world_and_always_settle_cleanly() {
+        let mut die = DiePhysics::with_rng(Rng::from_seed(9001));
+        let mut world = WorldState::new();
+
+        for i in 0..20 {
+            let dir = Vec2::new(((i as f32) * 1.1).cos(), ((i as f32) * 1.1).sin());
+            die.roll(Some(dir));
+            let mut settled_this_roll = false;
+            for _ in 0..720 {
+                let ev = die.step_with_world(1.0 / 60.0, Some(&mut world));
+                assert!(
+                    die.position.y >= DIE_HALF_SIZE - 0.06,
+                    "die tunneled on roll {i}: y={}",
+                    die.position.y
+                );
+                assert!(die.position.is_finite(), "non-finite position on roll {i}");
+                if ev.settled.is_some() {
+                    settled_this_roll = true;
+                    break;
+                }
+            }
+            assert!(
+                settled_this_roll && die.is_resting,
+                "roll {i} failed to settle amidst enriched world"
+            );
+        }
+
+        assert_eq!(world.total_creations, 20);
+        assert!(
+            !world.props.is_empty(),
+            "world should accumulate sculpted 3D props across rolls"
+        );
+    }
+
+    #[test]
+    fn roll_settles_cleanly_at_low_framerate_20fps() {
+        let mut die = DiePhysics::with_rng(Rng::from_seed(4242));
+        let mut world = WorldState::new();
+
+        for i in 0..6 {
+            die.roll(None);
+            let mut settled = false;
+            for _ in 0..200 {
+                let ev = die.step_with_world(0.05, Some(&mut world));
+                if ev.settled.is_some() {
+                    settled = true;
+                    break;
+                }
+            }
+            assert!(
+                settled && die.is_resting,
+                "roll {i} failed to settle at 20fps"
+            );
+        }
+        assert_eq!(world.total_creations, 6);
     }
 }

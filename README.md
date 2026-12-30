@@ -11,11 +11,18 @@ Too many dice-based roguelikes bury the object itself under rules, pools, counte
 ## Architecture
 
 - **Zero TypeScript, zero hand-written JavaScript.** Built and bundled directly from Rust via [Trunk](https://trunkrs.dev/) (`wasm-bindgen` + `web-sys` + `glam` + `getrandom`).
-- **Procedural 3D Die Mesh (`src/die_mesh.rs`)** — Watertight Minkowski-sum rounded cube with sculpted hemispherical recessed pips in standard right-handed western layout (opposite faces sum to 7; vermilion ace on 1).
-- **Rigid-Body Physics (`src/physics.rs`)** — Exact rounded-cube ground-plane impulse solver with Coulomb friction, velocity-dependent restitution, crypto-seeded rolls, face detection, and tabletop ink-stamp ripple events.
-- **Cinema Camera (`src/camera.rs`)** — Spring-damped follow camera that tracks the die across an infinite paper plane, breathes with its arc, and projects off-center taps into natural directional flicks.
+- **Procedural 3D Die & World Meshes (`src/die_mesh.rs`, `src/world_meshes.rs`)** — Watertight Minkowski-sum rounded cube with sculpted hemispherical recessed pips (opposite faces sum to 7; vermilion ace on 1), plus six procedural 3D paper-craft risograph sculptures (Sun-Blossom, Twin Cairns, Wind Vanes, Loom Lanterns, Origami Stars, and Stepped Obelisk).
+- **Diegetic World & Six Face Effects (`src/world.rs`)** — Every settled roll permanently enriches the cotton paper with distinct 3D structures, printed marks, and physical synergies — zero UI:
+  - **1 (Sun-Bloom)** — Vermilion sun-seal bounce pad + 3D blossom that nourishes and blooms nearby landmarks.
+  - **2 (Twin Cairns)** — Two physical 3D standing stones along the 2-pip diagonal that deflect and spin incoming rolls.
+  - **3 (Wind Stream)** — Calligraphic cobalt wind ribbons + fluttering vanes that accelerate and curve the die along the flow.
+  - **4 (Loom Sanctuary)** — Printmaker crop-marks + four corner lanterns that weave dotted cartographic survey threads to nearby landmarks.
+  - **5 (Star-Chart)** — Celestial astrolabe + five orbiting 3D origami stars the die can sweep into its orbit to supercharge its next settled roll.
+  - **6 (Grand Obelisk & Ink Tide)** — Stepped 3D risograph obelisk + expanding double-plate Ink Tide that cascades harmonic echoes across everything you've built.
+- **Rigid-Body Physics (`src/physics.rs`)** — Frame-rate-independent Minkowski rounded-cube ground-plane impulse solver with Coulomb friction, velocity-dependent restitution, cairn ricochets, wind currents, sun-pad bounces, crypto-seeded rolls, face detection, and tabletop ink-stamp ripple events.
+- **Cinema Camera (`src/camera.rs`)** — Spring-damped follow camera that tracks the die across an infinite paper plane, breathes with its arc and surrounding landmark richness, and projects taps onto the 3D die or tabletop waves.
 - **3-Pass WebGL2 Living Risograph Renderer (`src/renderer.rs`, `src/shaders/`)** — Shadow depth pass, MRT ink-density + normal/depth pass, and a fullscreen risograph print compositor with 3-plate misregistration (Cobalt, Fluorescent Vermilion, Soy Charcoal), rotated halftone dot screens, ~7.5 fps living paper/ink boil, Sobel hand-inked contours, and subtractive soy-ink overprint blending.
-- **Procedural Web Audio (`src/audio.rs`)** — Pure-Rust synthesized wooden/ivory clacks and warm paper thuds scaled by impact velocity.
+- **Procedural Web Audio (`src/audio.rs`)** — Pure-Rust synthesized wooden/ivory clacks, warm paper thuds, and pentatonic acoustic chimes/breezes scaled by impact velocity and face effects.
 
 ## Local Development
 

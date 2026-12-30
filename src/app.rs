@@ -12,11 +12,13 @@ use crate::audio::DieAudio;
 use crate::camera::{DieCamera, TapTarget};
 use crate::physics::DiePhysics;
 use crate::renderer::RisographRenderer;
+use crate::world::{WorldEvent, WorldState};
 
 struct AppState {
     window: Window,
     canvas: HtmlCanvasElement,
     die: DiePhysics,
+    world: WorldState,
     camera: DieCamera,
     renderer: RisographRenderer,
     audio: DieAudio,
@@ -74,17 +76,52 @@ impl AppState {
         self.last_time_ms = Some(now_ms);
         self.elapsed_sec += dt;
 
-        let events = self.die.step(dt);
+        let events = self.die.step_with_world(dt, Some(&mut self.world));
         for toss in events.wave_tosses {
             self.audio.play_toss(toss.intensity, toss.spininess);
         }
         for ev in events.impacts {
             self.audio.play_impact(ev.intensity);
         }
+        for wev in events.world_events {
+            match wev {
+                WorldEvent::FaceSettled {
+                    face,
+                    amplified_stars,
+                    nourished_count,
+                } => {
+                    self.audio
+                        .play_face_settle(face, amplified_stars, nourished_count);
+                }
+                WorldEvent::CairnRicochet {
+                    intensity,
+                    charge_level,
+                    ..
+                } => {
+                    self.audio.play_cairn_ricochet(intensity, charge_level);
+                }
+                WorldEvent::SunBounce { intensity, .. } => {
+                    self.audio.play_sun_bounce(intensity);
+                }
+                WorldEvent::WindGust { intensity } => {
+                    self.audio.play_wind_gust(intensity);
+                }
+                WorldEvent::LoomResonance { connections } => {
+                    self.audio.play_loom_resonance(connections);
+                }
+                WorldEvent::StarCaptured { carried_count } => {
+                    self.audio.play_star_capture(carried_count);
+                }
+                WorldEvent::TideEcho { step } => {
+                    self.audio.play_tide_echo(step);
+                }
+            }
+        }
 
-        self.camera.update(&self.die, dt);
+        self.camera
+            .update_with_world(&self.die, Some(&self.world), dt);
         self.renderer
-            .render(&self.die, &self.camera, self.elapsed_sec);
+            .render(&self.die, &self.world, &self.camera, self.elapsed_sec);
     }
 }
 
@@ -121,6 +158,7 @@ pub fn run() -> Result<(), JsValue> {
         .dyn_into::<WebGl2RenderingContext>()?;
 
     let die = DiePhysics::new();
+    let world = WorldState::new();
     let camera = DieCamera::new(die.position);
     let renderer = RisographRenderer::new(gl, init_w as i32, init_h as i32)
         .map_err(|e| JsValue::from_str(&e))?;
@@ -130,6 +168,7 @@ pub fn run() -> Result<(), JsValue> {
         window: window.clone(),
         canvas: canvas.clone(),
         die,
+        world,
         camera,
         renderer,
         audio,

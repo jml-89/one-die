@@ -1,6 +1,8 @@
 pub mod camera;
 pub mod die_mesh;
 pub mod physics;
+pub mod world;
+pub mod world_meshes;
 
 #[cfg(target_arch = "wasm32")]
 mod app;

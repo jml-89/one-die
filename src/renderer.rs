@@ -1,4 +1,4 @@
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use js_sys::{Array, Float32Array, Uint32Array};
 use wasm_bindgen::JsValue;
 use web_sys::{
@@ -9,6 +9,11 @@ use web_sys::{
 use crate::camera::DieCamera;
 use crate::die_mesh::{build_die_mesh, build_table_mesh, DieMesh, VERTEX_STRIDE_FLOATS};
 use crate::physics::{DiePhysics, MAX_RIPPLES, MAX_TABLE_WAVES};
+use crate::world::{PropKind, WorldState, MAX_MARKS, MAX_THREADS, MAX_TIDES};
+use crate::world_meshes::{
+    build_blossom_mesh, build_bollard_mesh, build_cairn_mesh, build_obelisk_mesh, build_star_mesh,
+    build_vane_mesh,
+};
 
 const SHADOW_MAP_SIZE: i32 = 1024;
 
@@ -42,8 +47,18 @@ struct SceneUniforms {
     die_pos: Option<WebGlUniformLocation>,
     time: Option<WebGlUniformLocation>,
     settle_pulse: Option<WebGlUniformLocation>,
+    settle_face: Option<WebGlUniformLocation>,
+    prop_fx: Option<WebGlUniformLocation>,
     ripples: Option<WebGlUniformLocation>,
     table_waves: Option<WebGlUniformLocation>,
+    mark_count: Option<WebGlUniformLocation>,
+    marks_a: Option<WebGlUniformLocation>,
+    marks_b: Option<WebGlUniformLocation>,
+    thread_count: Option<WebGlUniformLocation>,
+    threads_a: Option<WebGlUniformLocation>,
+    threads_b: Option<WebGlUniformLocation>,
+    tide_count: Option<WebGlUniformLocation>,
+    tides: Option<WebGlUniformLocation>,
 }
 
 struct RisoUniforms {
@@ -77,6 +92,12 @@ pub struct RisographRenderer {
 
     die_mesh: MeshGpu,
     table_mesh: MeshGpu,
+    blossom_mesh: MeshGpu,
+    cairn_mesh: MeshGpu,
+    vane_mesh: MeshGpu,
+    bollard_mesh: MeshGpu,
+    star_mesh: MeshGpu,
+    obelisk_mesh: MeshGpu,
 }
 
 impl RisographRenderer {
@@ -104,8 +125,18 @@ impl RisographRenderer {
             die_pos: gl.get_uniform_location(&scene_program, "u_die_pos"),
             time: gl.get_uniform_location(&scene_program, "u_time"),
             settle_pulse: gl.get_uniform_location(&scene_program, "u_settle_pulse"),
+            settle_face: gl.get_uniform_location(&scene_program, "u_settle_face"),
+            prop_fx: gl.get_uniform_location(&scene_program, "u_prop_fx"),
             ripples: gl.get_uniform_location(&scene_program, "u_ripples[0]"),
             table_waves: gl.get_uniform_location(&scene_program, "u_table_waves[0]"),
+            mark_count: gl.get_uniform_location(&scene_program, "u_mark_count"),
+            marks_a: gl.get_uniform_location(&scene_program, "u_marks_a[0]"),
+            marks_b: gl.get_uniform_location(&scene_program, "u_marks_b[0]"),
+            thread_count: gl.get_uniform_location(&scene_program, "u_thread_count"),
+            threads_a: gl.get_uniform_location(&scene_program, "u_threads_a[0]"),
+            threads_b: gl.get_uniform_location(&scene_program, "u_threads_b[0]"),
+            tide_count: gl.get_uniform_location(&scene_program, "u_tide_count"),
+            tides: gl.get_uniform_location(&scene_program, "u_tides[0]"),
         };
 
         let riso_uniforms = RisoUniforms {
@@ -169,7 +200,13 @@ impl RisographRenderer {
             .ok_or("failed to create fullscreen VAO")?;
 
         let die_mesh = upload_mesh(&gl, &build_die_mesh())?;
-        let table_mesh = upload_mesh(&gl, &build_table_mesh(28.0))?;
+        let table_mesh = upload_mesh(&gl, &build_table_mesh(32.0))?;
+        let blossom_mesh = upload_mesh(&gl, &build_blossom_mesh())?;
+        let cairn_mesh = upload_mesh(&gl, &build_cairn_mesh())?;
+        let vane_mesh = upload_mesh(&gl, &build_vane_mesh())?;
+        let bollard_mesh = upload_mesh(&gl, &build_bollard_mesh())?;
+        let star_mesh = upload_mesh(&gl, &build_star_mesh())?;
+        let obelisk_mesh = upload_mesh(&gl, &build_obelisk_mesh())?;
 
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);
         gl.bind_texture(GL::TEXTURE_2D, None);
@@ -193,6 +230,12 @@ impl RisographRenderer {
             fullscreen_vao,
             die_mesh,
             table_mesh,
+            blossom_mesh,
+            cairn_mesh,
+            vane_mesh,
+            bollard_mesh,
+            star_mesh,
+            obelisk_mesh,
         };
 
         renderer.allocate_scene_targets(width, height)?;
@@ -274,16 +317,28 @@ impl RisographRenderer {
         Ok(())
     }
 
-    pub fn render(&self, die: &DiePhysics, camera: &DieCamera, time: f32) {
+    fn prop_mesh(&self, kind: PropKind) -> &MeshGpu {
+        match kind {
+            PropKind::Blossom => &self.blossom_mesh,
+            PropKind::Cairn => &self.cairn_mesh,
+            PropKind::Vane => &self.vane_mesh,
+            PropKind::Bollard => &self.bollard_mesh,
+            PropKind::Obelisk => &self.obelisk_mesh,
+        }
+    }
+
+    pub fn render(&self, die: &DiePhysics, world: &WorldState, camera: &DieCamera, time: f32) {
         let gl = &self.gl;
         let aspect = self.width as f32 / self.height.max(1) as f32;
+        let focus_xz = Vec2::new(camera.focus.x, camera.focus.z);
 
-        // Warm high key light from upper-left-front casting a sculptural diagonal shadow.
+        // Warm high key light from upper-left-front casting crisp sculptural diagonal shadows
+        // across the die and all nearby 3D risograph landmarks.
         let light_dir = Vec3::new(-0.56, 1.0, 0.42).normalize();
-        let light_center = Vec3::new(die.position.x, 0.4, die.position.z);
-        let light_pos = light_center + light_dir * 8.0;
+        let light_center = Vec3::new(camera.focus.x, 0.4, camera.focus.z);
+        let light_pos = light_center + light_dir * 10.0;
         let light_view = Mat4::look_at_rh(light_pos, light_center, Vec3::Y);
-        let light_proj = Mat4::orthographic_rh_gl(-3.6, 3.6, -3.6, 3.6, 1.0, 18.0);
+        let light_proj = Mat4::orthographic_rh_gl(-6.2, 6.2, -6.2, 6.2, 1.0, 22.0);
         let light_vp = light_proj * light_view;
 
         let die_model = Mat4::from_rotation_translation(die.orientation, die.position);
@@ -305,6 +360,8 @@ impl RisographRenderer {
             false,
             &light_vp.to_cols_array(),
         );
+
+        // Cast die shadow
         gl.uniform_matrix4fv_with_f32_array(
             self.shadow_uniforms.model.as_ref(),
             false,
@@ -317,6 +374,45 @@ impl RisographRenderer {
             GL::UNSIGNED_INT,
             0,
         );
+
+        // Cast shadows for all nearby sculpted 3D world props & floating origami stars
+        for prop in &world.props {
+            if prop.pos_xz.distance_squared(focus_xz) > 100.0 {
+                continue;
+            }
+            let model = prop.model_matrix(time);
+            gl.uniform_matrix4fv_with_f32_array(
+                self.shadow_uniforms.model.as_ref(),
+                false,
+                &model.to_cols_array(),
+            );
+            let mesh = self.prop_mesh(prop.kind);
+            gl.bind_vertex_array(Some(&mesh.vao));
+            gl.draw_elements_with_i32(GL::TRIANGLES, mesh.index_count, GL::UNSIGNED_INT, 0);
+        }
+
+        gl.bind_vertex_array(Some(&self.star_mesh.vao));
+        for star in &world.stars {
+            if !star.active {
+                continue;
+            }
+            let sxz = Vec2::new(star.pos.x, star.pos.z);
+            if sxz.distance_squared(focus_xz) > 100.0 {
+                continue;
+            }
+            let model = star.model_matrix();
+            gl.uniform_matrix4fv_with_f32_array(
+                self.shadow_uniforms.model.as_ref(),
+                false,
+                &model.to_cols_array(),
+            );
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                self.star_mesh.index_count,
+                GL::UNSIGNED_INT,
+                0,
+            );
+        }
 
         // === PASS 2: MRT SCENE (INK DENSITIES + NORMAL/DEPTH) ===
         gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.scene_fbo));
@@ -362,6 +458,11 @@ impl RisographRenderer {
         );
         gl.uniform1f(self.scene_uniforms.time.as_ref(), time);
         gl.uniform1f(self.scene_uniforms.settle_pulse.as_ref(), die.settle_pulse);
+        gl.uniform1f(
+            self.scene_uniforms.settle_face.as_ref(),
+            world.last_settled_face as f32,
+        );
+        gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), 0.0, 0.0);
 
         let mut ripples_flat = [0.0_f32; MAX_RIPPLES * 4];
         for (i, rip) in die.ripples.iter().enumerate() {
@@ -383,11 +484,95 @@ impl RisographRenderer {
         }
         gl.uniform4fv_with_f32_array(self.scene_uniforms.table_waves.as_ref(), &waves_flat);
 
+        let mut marks_a_flat = [0.0_f32; MAX_MARKS * 4];
+        let mut marks_b_flat = [0.0_f32; MAX_MARKS * 4];
+        let mut mark_count = 0usize;
+        for m in &world.marks {
+            if !m.active {
+                continue;
+            }
+            let base = mark_count * 4;
+            marks_a_flat[base] = m.pos_xz.x;
+            marks_a_flat[base + 1] = m.pos_xz.y;
+            marks_a_flat[base + 2] = m.face as f32;
+            marks_a_flat[base + 3] = m.age;
+
+            marks_b_flat[base] = m.yaw;
+            marks_b_flat[base + 1] = m.scale;
+            marks_b_flat[base + 2] = m.pulse;
+            marks_b_flat[base + 3] = m.bloom;
+            mark_count += 1;
+        }
+        gl.uniform1i(self.scene_uniforms.mark_count.as_ref(), mark_count as i32);
+        if mark_count > 0 {
+            gl.uniform4fv_with_f32_array(
+                self.scene_uniforms.marks_a.as_ref(),
+                &marks_a_flat[..mark_count * 4],
+            );
+            gl.uniform4fv_with_f32_array(
+                self.scene_uniforms.marks_b.as_ref(),
+                &marks_b_flat[..mark_count * 4],
+            );
+        }
+
+        let mut threads_a_flat = [0.0_f32; MAX_THREADS * 4];
+        let mut threads_b_flat = [0.0_f32; MAX_THREADS * 4];
+        let mut thread_count = 0usize;
+        for t in &world.threads {
+            if !t.active {
+                continue;
+            }
+            let base = thread_count * 4;
+            threads_a_flat[base] = t.start_xz.x;
+            threads_a_flat[base + 1] = t.start_xz.y;
+            threads_a_flat[base + 2] = t.end_xz.x;
+            threads_a_flat[base + 3] = t.end_xz.y;
+
+            threads_b_flat[base] = t.progress;
+            threads_b_flat[base + 1] = t.pulse;
+            thread_count += 1;
+        }
+        gl.uniform1i(
+            self.scene_uniforms.thread_count.as_ref(),
+            thread_count as i32,
+        );
+        if thread_count > 0 {
+            gl.uniform4fv_with_f32_array(
+                self.scene_uniforms.threads_a.as_ref(),
+                &threads_a_flat[..thread_count * 4],
+            );
+            gl.uniform4fv_with_f32_array(
+                self.scene_uniforms.threads_b.as_ref(),
+                &threads_b_flat[..thread_count * 4],
+            );
+        }
+
+        let mut tides_flat = [0.0_f32; MAX_TIDES * 4];
+        let mut tide_count = 0usize;
+        for td in &world.tides {
+            if !td.active {
+                continue;
+            }
+            let base = tide_count * 4;
+            tides_flat[base] = td.origin_xz.x;
+            tides_flat[base + 1] = td.origin_xz.y;
+            tides_flat[base + 2] = td.age;
+            tides_flat[base + 3] = td.strength;
+            tide_count += 1;
+        }
+        gl.uniform1i(self.scene_uniforms.tide_count.as_ref(), tide_count as i32);
+        if tide_count > 0 {
+            gl.uniform4fv_with_f32_array(
+                self.scene_uniforms.tides.as_ref(),
+                &tides_flat[..tide_count * 4],
+            );
+        }
+
         gl.active_texture(GL::TEXTURE0);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow_depth_tex));
         gl.uniform1i(self.scene_uniforms.shadow_map.as_ref(), 0);
 
-        // Draw infinite paper tabletop
+        // Draw infinite paper tabletop with all printed marks, threads, ripples, and tides
         gl.uniform_matrix4fv_with_f32_array(
             self.scene_uniforms.model.as_ref(),
             false,
@@ -414,6 +599,48 @@ impl RisographRenderer {
             GL::UNSIGNED_INT,
             0,
         );
+
+        // Draw sculpted 3D world props (blossoms, cairns, wind vanes, bollards, grand obelisks)
+        for prop in &world.props {
+            if prop.pos_xz.distance_squared(focus_xz) > 225.0 {
+                continue;
+            }
+            let model = prop.model_matrix(time);
+            gl.uniform_matrix4fv_with_f32_array(
+                self.scene_uniforms.model.as_ref(),
+                false,
+                &model.to_cols_array(),
+            );
+            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), prop.pulse, prop.bloom);
+            let mesh = self.prop_mesh(prop.kind);
+            gl.bind_vertex_array(Some(&mesh.vao));
+            gl.draw_elements_with_i32(GL::TRIANGLES, mesh.index_count, GL::UNSIGNED_INT, 0);
+        }
+
+        // Draw floating 3D origami stars
+        gl.bind_vertex_array(Some(&self.star_mesh.vao));
+        for star in &world.stars {
+            if !star.active {
+                continue;
+            }
+            let sxz = Vec2::new(star.pos.x, star.pos.z);
+            if sxz.distance_squared(focus_xz) > 225.0 {
+                continue;
+            }
+            let model = star.model_matrix();
+            gl.uniform_matrix4fv_with_f32_array(
+                self.scene_uniforms.model.as_ref(),
+                false,
+                &model.to_cols_array(),
+            );
+            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), star.pulse, 0.5);
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                self.star_mesh.index_count,
+                GL::UNSIGNED_INT,
+                0,
+            );
+        }
 
         // === PASS 3: LIVING RISOGRAPH COMPOSITE ===
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);
