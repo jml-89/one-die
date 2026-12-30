@@ -1,6 +1,27 @@
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 
+use crate::die_mesh::DIE_HALF_SIZE;
 use crate::physics::DiePhysics;
+
+/// Exact surface hit on the 3D die from a user tap/click.
+#[derive(Clone, Copy, Debug)]
+pub struct DieTapHit {
+    /// Hit point in world space on the die's surface.
+    pub world_point: Vec3,
+    /// Outward surface normal in world space at the hit face.
+    pub world_normal: Vec3,
+    /// Hit point in die-local coordinates within `[-DIE_HALF_SIZE, DIE_HALF_SIZE]^3`.
+    pub local_point: Vec3,
+}
+
+/// Result of raycasting a screen pointer tap into the 3D scene.
+#[derive(Clone, Copy, Debug)]
+pub enum TapTarget {
+    /// User tapped directly on the 3D die.
+    Die(DieTapHit),
+    /// User tapped the paper tabletop at world XZ coordinates.
+    Table(Vec2),
+}
 
 /// Intimate, spring-damped cinema camera permanently focused on the single die.
 pub struct DieCamera {
@@ -104,30 +125,107 @@ impl DieCamera {
         Mat4::perspective_rh_gl(fov, aspect.max(0.1), 0.2, 45.0)
     }
 
-    /// Projects a screen tap in normalized device coordinates `[-1, 1]^2` onto the tabletop plane
-    /// and returns a horizontal direction pointing from the tap point toward the die (so tapping
-    /// beside the die flicks it away naturally).
-    pub fn tap_throw_direction(&self, ndc: Vec2, aspect: f32, die_pos: Vec3) -> Option<Vec2> {
+    /// Builds a world-space ray `(origin, unit_dir)` from normalized device coordinates `[-1, 1]^2`.
+    pub fn screen_ray(&self, ndc: Vec2, aspect: f32) -> (Vec3, Vec3) {
         let inv_vp = (self.projection_matrix(aspect) * self.view_matrix()).inverse();
         let near_p = inv_vp.project_point3(Vec3::new(ndc.x, ndc.y, -1.0));
         let far_p = inv_vp.project_point3(Vec3::new(ndc.x, ndc.y, 1.0));
-        let ray_dir = (far_p - near_p).normalize_or_zero();
+        let dir = (far_p - near_p).normalize_or_zero();
+        (near_p, dir)
+    }
+
+    /// Classifies a screen tap in normalized device coordinates `[-1, 1]^2`:
+    /// first tests exact intersection against the oriented 3D die, and otherwise projects onto
+    /// the tabletop plane `y = 0`.
+    pub fn classify_tap(&self, ndc: Vec2, aspect: f32, die: &DiePhysics) -> Option<TapTarget> {
+        let (ray_origin, ray_dir) = self.screen_ray(ndc, aspect);
+        if ray_dir.length_squared() < 1e-6 {
+            return None;
+        }
+
+        if let Some(hit) = ray_intersect_die(
+            ray_origin,
+            ray_dir,
+            die.position,
+            die.orientation,
+            DIE_HALF_SIZE,
+        ) {
+            return Some(TapTarget::Die(hit));
+        }
+
         if ray_dir.y.abs() < 1e-4 {
             return None;
         }
-        let t = -near_p.y / ray_dir.y;
+        let t = -ray_origin.y / ray_dir.y;
         if t <= 0.0 {
             return None;
         }
-        let hit = near_p + ray_dir * t;
-        let away = Vec2::new(die_pos.x - hit.x, die_pos.z - hit.z);
-        if away.length() < 0.45 {
-            // Tapped right on the die: let pure RNG pick the throw angle.
-            None
-        } else {
-            Some(away.normalize())
+        let table_hit = ray_origin + ray_dir * t;
+        Some(TapTarget::Table(Vec2::new(table_hit.x, table_hit.z)))
+    }
+}
+
+/// Exact slab ray–OBB intersection against the die in local coordinates.
+pub fn ray_intersect_die(
+    ray_origin: Vec3,
+    ray_dir: Vec3,
+    die_pos: Vec3,
+    die_orientation: Quat,
+    half_extent: f32,
+) -> Option<DieTapHit> {
+    let inv_rot = die_orientation.conjugate();
+    let local_origin = inv_rot * (ray_origin - die_pos);
+    let local_dir = inv_rot * ray_dir;
+
+    let mut t_min = f32::NEG_INFINITY;
+    let mut t_max = f32::INFINITY;
+    let mut local_normal = Vec3::Y;
+
+    let origins = [local_origin.x, local_origin.y, local_origin.z];
+    let dirs = [local_dir.x, local_dir.y, local_dir.z];
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+
+    for i in 0..3 {
+        let o = origins[i];
+        let d = dirs[i];
+        if d.abs() < 1e-6 {
+            if o < -half_extent || o > half_extent {
+                return None;
+            }
+            continue;
+        }
+        let inv_d = 1.0 / d;
+        let mut t1 = (-half_extent - o) * inv_d;
+        let mut t2 = (half_extent - o) * inv_d;
+        let mut n = -axes[i];
+        if t1 > t2 {
+            std::mem::swap(&mut t1, &mut t2);
+            n = axes[i];
+        }
+        if t1 > t_min {
+            t_min = t1;
+            local_normal = n;
+        }
+        t_max = t_max.min(t2);
+        if t_min > t_max {
+            return None;
         }
     }
+
+    if t_max <= 0.0 {
+        return None;
+    }
+
+    let t_hit = if t_min > 0.0 { t_min } else { t_max };
+    let local_point = local_origin + local_dir * t_hit;
+    let world_point = die_pos + die_orientation * local_point;
+    let world_normal = (die_orientation * local_normal).normalize();
+
+    Some(DieTapHit {
+        world_point,
+        world_normal,
+        local_point,
+    })
 }
 
 #[cfg(test)]
@@ -151,5 +249,28 @@ mod tests {
             dist < 0.6,
             "camera should closely track die, got dist={dist}"
         );
+    }
+
+    #[test]
+    fn center_screen_tap_hits_die_and_outer_tap_hits_table() {
+        let die = DiePhysics::with_rng(Rng::from_seed(9));
+        let cam = DieCamera::new(die.position);
+
+        let center_hit = cam.classify_tap(Vec2::ZERO, 16.0 / 9.0, &die);
+        match center_hit {
+            Some(TapTarget::Die(hit)) => {
+                assert!(hit.world_point.distance(die.position) <= DIE_HALF_SIZE * 1.8);
+                assert!(hit.world_normal.length() > 0.99);
+            }
+            other => panic!("expected center tap to hit die, got {other:?}"),
+        }
+
+        let table_hit = cam.classify_tap(Vec2::new(0.75, -0.45), 16.0 / 9.0, &die);
+        match table_hit {
+            Some(TapTarget::Table(xz)) => {
+                assert!(xz.length() > DIE_HALF_SIZE);
+            }
+            other => panic!("expected outer tap to hit table, got {other:?}"),
+        }
     }
 }
