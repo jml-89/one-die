@@ -48,6 +48,37 @@ require_trunk() {
   fi
 }
 
+install_trunk_prebuilt() {
+  local os arch target url bin_dir tmp_dir
+  os="$(uname -s)"
+  arch="$(uname -m)"
+
+  case "$os/$arch" in
+    Linux/x86_64) target="x86_64-unknown-linux-gnu" ;;
+    Linux/aarch64|Linux/arm64) target="aarch64-unknown-linux-gnu" ;;
+    Darwin/x86_64) target="x86_64-apple-darwin" ;;
+    Darwin/arm64|Darwin/aarch64) target="aarch64-apple-darwin" ;;
+    *) return 1 ;;
+  esac
+
+  command -v curl >/dev/null 2>&1 || return 1
+  command -v tar >/dev/null 2>&1 || return 1
+
+  bin_dir="${CARGO_HOME:-$HOME/.cargo}/bin"
+  mkdir -p "$bin_dir"
+  url="https://github.com/trunk-rs/trunk/releases/latest/download/trunk-${target}.tar.gz"
+  tmp_dir="$(mktemp -d)"
+
+  if curl -fsSL "$url" | tar -xz -C "$tmp_dir" trunk; then
+    install -m 0755 "$tmp_dir/trunk" "$bin_dir/trunk"
+    rm -rf "$tmp_dir"
+    return 0
+  fi
+
+  rm -rf "$tmp_dir"
+  return 1
+}
+
 run_setup() {
   step "Installing Rust components (rustfmt, clippy) and wasm32-unknown-unknown target"
   if command -v rustup >/dev/null 2>&1; then
@@ -63,6 +94,8 @@ run_setup() {
     step "Installing Trunk"
     if command -v cargo-binstall >/dev/null 2>&1; then
       cargo binstall -y trunk
+    elif install_trunk_prebuilt; then
+      echo "Installed prebuilt $(trunk --version)"
     else
       cargo install --locked trunk
     fi
