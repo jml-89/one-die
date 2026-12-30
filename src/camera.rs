@@ -2,6 +2,7 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::die_mesh::DIE_HALF_SIZE;
 use crate::physics::DiePhysics;
+use crate::world::WorldState;
 
 /// Exact surface hit on the 3D die from a user tap/click.
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +53,10 @@ impl DieCamera {
     }
 
     pub fn update(&mut self, die: &DiePhysics, dt: f32) {
+        self.update_with_world(die, None, dt);
+    }
+
+    pub fn update_with_world(&mut self, die: &DiePhysics, world: Option<&WorldState>, dt: f32) {
         let dt = dt.clamp(0.0, 0.05);
         self.time += dt;
 
@@ -75,11 +80,19 @@ impl DieCamera {
         self.focus_vel += acc * dt;
         self.focus += self.focus_vel * dt;
 
-        // Pull back gently when the die arcs high or travels fast; lean in softly when resting.
+        // Pull back gently when the die arcs high, travels fast, or as the printed world blooms around it.
         let airborne_boost = (die.position.y - 0.5).max(0.0) * 0.72;
         let speed_boost = (die.velocity.length() * 0.075).min(0.65);
         let rest_lean_in = if die.is_resting { -0.22 } else { 0.0 };
-        let desired_zoom = (4.15 + airborne_boost + speed_boost + rest_lean_in).clamp(3.65, 6.2);
+        let world_breath = match world {
+            Some(w) => {
+                let richness = w.local_richness(Vec2::new(die.position.x, die.position.z));
+                richness * 0.52 + w.camera_awe * 0.58
+            }
+            None => 0.0,
+        };
+        let desired_zoom =
+            (4.15 + airborne_boost + speed_boost + rest_lean_in + world_breath).clamp(3.65, 6.75);
 
         let zoom_acc = (desired_zoom - self.zoom_distance) * 26.0 - self.zoom_vel * 9.5;
         self.zoom_vel += zoom_acc * dt;

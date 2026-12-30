@@ -23,7 +23,7 @@ void main() {
     vec4 world = u_model * vec4(a_position, 1.0);
     v_world_pos = world.xyz;
 
-    mat3 normal_mat = mat3(u_model);
+    mat3 normal_mat = transpose(inverse(mat3(u_model)));
     v_world_normal = normalize(normal_mat * a_normal);
     v_view_normal = normalize(mat3(u_view) * v_world_normal);
 
