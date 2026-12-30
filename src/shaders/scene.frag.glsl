@@ -17,6 +17,8 @@ uniform float u_time;
 uniform float u_settle_pulse;
 // Each ripple: xy = world xz, z = age (seconds, <0 inactive), w = strength.
 uniform vec4 u_ripples[8];
+// Each table wave: xy = origin world xz, z = age (seconds, <0 inactive), w = strength.
+uniform vec4 u_table_waves[4];
 
 layout(location = 0) out vec4 out_inks;
 layout(location = 1) out vec4 out_normal_depth;
@@ -237,6 +239,45 @@ void main() {
                 vermilion += stamp * 0.46;
                 float inner_dust = exp(-dist * dist / (0.18 + t * 0.10)) * exp(-t * 1.85) * rip.w * organic;
                 cobalt += inner_dust * 0.22;
+            }
+        }
+
+        // Expanding ink waves triggered by tapping the paper tabletop (synchronized with physics TABLE_WAVE_SPEED = 5.2).
+        const float TABLE_WAVE_SPEED = 5.2;
+        for (int i = 0; i < 4; i++) {
+            vec4 w = u_table_waves[i];
+            if (w.z >= 0.0 && w.z < 2.6) {
+                float t = w.z;
+                float dist = length(v_world_pos.xz - w.xy);
+                float wave_r = t * TABLE_WAVE_SPEED;
+                float organic = 0.68 + 0.50 * organic_noise(v_world_pos.xz * 5.8 + w.xy * 2.7);
+                float fade = exp(-t * 1.08) * w.w * organic;
+
+                // Crisp primary cobalt wavefront crest with slightly offset vermilion risograph overprint edge.
+                float crest_w = 0.085 + t * 0.045;
+                float d_crest = (dist - wave_r) / crest_w;
+                float crest = exp(-(d_crest * d_crest));
+                float d_verm = (dist - (wave_r - 0.055)) / (crest_w * 0.85);
+                float verm_edge = exp(-(d_verm * d_verm));
+
+                // Secondary trailing concentric ripple.
+                float trail_r = wave_r - 0.36;
+                float trail_mask = smoothstep(0.0, 0.22, trail_r);
+                float d_trail = (dist - max(trail_r, 0.0)) / (0.072 + t * 0.04);
+                float trail = exp(-(d_trail * d_trail)) * trail_mask * 0.55;
+
+                // Delicate third echo ring for a lush multi-ripple wave train.
+                float echo_r = wave_r - 0.68;
+                float echo_mask = smoothstep(0.0, 0.25, echo_r);
+                float d_echo = (dist - max(echo_r, 0.0)) / (0.068 + t * 0.045);
+                float echo = exp(-(d_echo * d_echo)) * echo_mask * 0.28;
+
+                // Brief tactile ink drop right at the fingertip tap point.
+                float tap_dot = exp(-dist * dist / (0.025 + t * 0.09)) * exp(-t * 5.2) * w.w * organic;
+
+                cobalt += (crest * 0.64 + trail * 0.44 + echo * 0.26) * fade + tap_dot * 0.46;
+                vermilion += (verm_edge * 0.34 + trail * 0.16) * fade + tap_dot * 0.38;
+                black += crest * 0.12 * fade;
             }
         }
 

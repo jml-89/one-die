@@ -3,6 +3,14 @@ use glam::{Quat, Vec2, Vec3};
 use crate::die_mesh::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
 
 pub const MAX_RIPPLES: usize = 8;
+pub const MAX_TABLE_WAVES: usize = 4;
+/// Propagation speed of a tabletop tap wave in world units per second.
+/// Must match `TABLE_WAVE_SPEED` in `shaders/scene.frag.glsl`.
+pub const TABLE_WAVE_SPEED: f32 = 5.2;
+pub const TABLE_WAVE_MAX_AGE: f32 = 2.6;
+
+/// Horizontal radius from the die's center where an approaching table wave first strikes the edge.
+const DIE_FOOTPRINT_RADIUS: f32 = 0.42;
 
 const GRAVITY: f32 = -24.0;
 const INV_MASS: f32 = 1.0;
@@ -19,12 +27,39 @@ pub struct ImpactEvent {
     pub intensity: f32,
 }
 
+/// Tactile feedback metrics emitted when the die is launched by a direct tap or arriving table wave.
+#[derive(Clone, Copy, Debug)]
+pub struct TossFeedback {
+    /// Launch energy normalized to ~0.25..1.0.
+    pub intensity: f32,
+    /// 0.0 (centered pop) .. 1.0 (snappy corner/edge torque flick).
+    pub spininess: f32,
+}
+
+/// Events produced during a single physics frame.
+#[derive(Clone, Debug, Default)]
+pub struct StepEvents {
+    pub impacts: Vec<ImpactEvent>,
+    pub wave_tosses: Vec<TossFeedback>,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InkRipple {
     pub pos_xz: Vec2,
     pub age: f32,
     pub strength: f32,
     pub seed: f32,
+    pub active: bool,
+}
+
+/// An expanding risograph ripple launched by tapping the paper tabletop.
+/// Travels outward at `TABLE_WAVE_SPEED` and rolls the die when the crest reaches it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TableWave {
+    pub origin_xz: Vec2,
+    pub age: f32,
+    pub strength: f32,
+    pub hit_die: bool,
     pub active: bool,
 }
 
@@ -92,6 +127,8 @@ pub struct DiePhysics {
     pub settle_pulse: f32,
     pub ripples: [InkRipple; MAX_RIPPLES],
     ripple_cursor: usize,
+    pub table_waves: [TableWave; MAX_TABLE_WAVES],
+    table_wave_cursor: usize,
     rng: Rng,
 }
 
@@ -115,13 +152,15 @@ impl DiePhysics {
             settle_pulse: 0.0,
             ripples: [InkRipple::default(); MAX_RIPPLES],
             ripple_cursor: 0,
+            table_waves: [TableWave::default(); MAX_TABLE_WAVES],
+            table_wave_cursor: 0,
             rng,
         }
     }
 
-    /// Launches the die with an energetic, unpredictable 3D tumble.
+    /// Launches the die with an energetic, unpredictable 3D tumble (used for keyboard Space/Enter).
     /// `tap_world_dir` optionally nudges the horizontal throw direction away from where the user tapped.
-    pub fn roll(&mut self, tap_world_dir: Option<Vec2>) {
+    pub fn roll(&mut self, tap_world_dir: Option<Vec2>) -> TossFeedback {
         self.roll_count += 1;
         self.is_resting = false;
         self.rest_timer = 0.0;
@@ -135,8 +174,7 @@ impl DiePhysics {
         let vy = self.rng.range(7.4, 9.6);
 
         // Horizontal throw velocity: gently influenced by tap direction if provided, plus natural variance.
-        let random_angle = self.rng.range(0.0, std::f32::consts::TAU);
-        let rand_dir = Vec2::new(random_angle.cos(), random_angle.sin());
+        let rand_dir = self.random_unit_xz();
         let dir = match tap_world_dir {
             Some(d) if d.length_squared() > 0.02 => {
                 (d.normalize() * 0.65 + rand_dir * 0.35).normalize_or_zero()
@@ -153,25 +191,253 @@ impl DiePhysics {
         }
 
         // Vigorous 3D tumble around a well-mixed axis so all 6 faces get fair probability.
-        let spin_axis = Vec3::new(
-            self.rng.range(-1.0, 1.0),
-            self.rng.range(-0.65, 0.65),
-            self.rng.range(-1.0, 1.0),
-        )
-        .normalize_or_zero();
-        let spin_axis = if spin_axis.length_squared() < 1e-4 {
-            Vec3::new(1.0, 0.3, 0.5).normalize()
-        } else {
-            spin_axis
-        };
+        let spin_axis = self.random_spin_axis();
         let spin_speed = self.rng.range(12.5, 20.5);
         self.angular_velocity = spin_axis * spin_speed;
+
+        TossFeedback {
+            intensity: 0.72,
+            spininess: 0.5,
+        }
     }
 
-    /// Advances simulation by `dt` seconds and returns any audible/visible ground impacts from this frame.
-    pub fn step(&mut self, dt: f32) -> Vec<ImpactEvent> {
+    /// Applies a physical, hit-point-sensitive impulse directly to the 3D die:
+    /// - Top center tap: crisp high vertical hop with balanced tumble.
+    /// - Top edge/corner tap: lever-arm torque flick away from the tapped corner with high spin.
+    /// - Side face tap: inward horizontal shove + rigid-body `r × J` torque (yaw spin on side edges,
+    ///   topspin/backspin on upper/lower edges, upward scoop when tapped low).
+    /// - Airborne tap: blends additively with existing momentum for responsive mid-air slaps.
+    pub fn tap_die(&mut self, world_point: Vec3, world_normal: Vec3) -> TossFeedback {
+        let was_resting = self.is_resting;
+        self.roll_count += 1;
+        self.is_resting = false;
+        self.rest_timer = 0.0;
+        self.settle_pulse = 0.0;
+
+        let n = world_normal.normalize_or(Vec3::Y);
+        let r = world_point - self.position;
+        // Offset along the tapped face plane: 0 at face center, ~1 at cube corners.
+        let r_tan = r - n * r.dot(n);
+        let eccentricity =
+            (r_tan.length() / (DIE_HALF_SIZE * std::f32::consts::SQRT_2)).clamp(0.0, 1.0);
+
+        let rand_xz = self.random_unit_xz();
+        let rand_3d = Vec3::new(
+            self.rng.range(-1.0, 1.0),
+            self.rng.range(-0.7, 0.7),
+            self.rng.range(-1.0, 1.0),
+        )
+        .normalize_or(Vec3::new(0.6, 0.3, 0.7).normalize());
+
+        let (new_vel, new_ang, intensity, spininess) = if n.y > 0.55 {
+            // === TOP FACE HIT ===
+            // Center tap => tall vertical pop; corner/edge tap => directional snap-flip with high spin.
+            let r_xz = Vec2::new(r.x, r.z);
+            let away_xz = if r_xz.length_squared() > 0.0025 {
+                (-r_xz).normalize()
+            } else {
+                rand_xz
+            };
+
+            let user_weight = 0.25 + 0.65 * eccentricity;
+            let horiz_dir =
+                (away_xz * user_weight + rand_xz * (1.0 - user_weight)).normalize_or(rand_xz);
+            let horiz_speed = (1.1 + 3.6 * eccentricity) * self.rng.range(0.90, 1.12);
+            let vy = (9.4 - 2.1 * eccentricity) * self.rng.range(0.94, 1.07);
+
+            // Forward rolling axis away from the tapped edge/corner.
+            let roll_axis = Vec3::Y
+                .cross(Vec3::new(horiz_dir.x, 0.0, horiz_dir.y))
+                .normalize_or(Vec3::X);
+            // Slight corner yaw twist from off-center contact.
+            let corner_twist = r.cross(Vec3::Y);
+            let spin_dir = (roll_axis * (0.45 + 1.15 * eccentricity)
+                + corner_twist * (0.55 * eccentricity)
+                + rand_3d * (0.75 - 0.45 * eccentricity))
+                .normalize_or(roll_axis);
+
+            let spin_speed = (11.5 + 10.5 * eccentricity) * self.rng.range(0.92, 1.08);
+            let vel = Vec3::new(horiz_dir.x * horiz_speed, vy, horiz_dir.y * horiz_speed);
+            let ang = spin_dir * spin_speed;
+            let intensity = (0.68 + 0.24 * (1.0 - eccentricity * 0.4)).clamp(0.4, 1.0);
+            let spininess = (0.18 + 0.80 * eccentricity).clamp(0.0, 1.0);
+            (vel, ang, intensity, spininess)
+        } else {
+            // === SIDE FACE HIT ===
+            // Flicks the die inward opposite the face normal, with authentic `r × J` torque.
+            let inward_xz = Vec2::new(-n.x, -n.z);
+            let push_xz = if inward_xz.length_squared() > 1e-4 {
+                inward_xz.normalize()
+            } else {
+                rand_xz
+            };
+            let horiz_dir = (push_xz * 0.86 + rand_xz * 0.14).normalize_or(push_xz);
+            let horiz_speed = (4.1 + 1.8 * eccentricity) * self.rng.range(0.92, 1.10);
+
+            // Hitting lower on a side face scoops the die higher; hitting upper skims flatter.
+            let low_scoop = (-r.y / DIE_HALF_SIZE).clamp(-1.0, 1.0) * 0.5 + 0.5;
+            let vy = (5.8 + 2.7 * low_scoop) * self.rng.range(0.93, 1.07);
+
+            // True lever-arm torque: side-left/right edges impart real helicopter yaw spin;
+            // top/bottom edges impart forward topspin or snappy backspin.
+            let impulse_dir = Vec3::new(horiz_dir.x, 0.30, horiz_dir.y).normalize();
+            let lever_torque = r.cross(impulse_dir);
+            let roll_axis = Vec3::Y
+                .cross(Vec3::new(horiz_dir.x, 0.0, horiz_dir.y))
+                .normalize_or(Vec3::X);
+
+            let spin_dir =
+                (lever_torque * 1.95 + roll_axis * 0.55 + rand_3d * 0.24).normalize_or(roll_axis);
+            let spin_speed = (14.5 + 9.0 * eccentricity) * self.rng.range(0.92, 1.08);
+
+            let vel = Vec3::new(horiz_dir.x * horiz_speed, vy, horiz_dir.y * horiz_speed);
+            let ang = spin_dir * spin_speed;
+            let intensity = (0.76 + 0.20 * eccentricity).clamp(0.45, 1.0);
+            let spininess = (0.48 + 0.50 * eccentricity).clamp(0.0, 1.0);
+            (vel, ang, intensity, spininess)
+        };
+
+        if was_resting {
+            self.velocity = new_vel;
+            self.angular_velocity = new_ang;
+        } else {
+            // Mid-air slap / juggle: blend with existing momentum while staying controllable.
+            let combined_vel = Vec3::new(
+                self.velocity.x * 0.32 + new_vel.x,
+                self.velocity.y.max(0.0) * 0.28 + new_vel.y * 0.88,
+                self.velocity.z * 0.32 + new_vel.z,
+            );
+            let vel_len = combined_vel.length();
+            self.velocity = if vel_len > 14.0 {
+                combined_vel * (14.0 / vel_len)
+            } else {
+                combined_vel
+            };
+
+            let combined_ang = self.angular_velocity * 0.28 + new_ang;
+            let ang_len = combined_ang.length();
+            self.angular_velocity = if ang_len > 28.0 {
+                combined_ang * (28.0 / ang_len)
+            } else {
+                combined_ang
+            };
+        }
+
+        if self.position.y < DIE_HALF_SIZE + 0.02 {
+            self.position.y = DIE_HALF_SIZE + 0.02;
+        }
+
+        // Ink stamp biased subtly toward the tapped side.
+        let stamp_xz = Vec2::new(self.position.x + r.x * 0.35, self.position.z + r.z * 0.35);
+        self.spawn_ripple(stamp_xz, 0.38 + intensity * 0.35);
+        self.impact_jolt = (self.impact_jolt + 0.28 + intensity * 0.24).min(1.0);
+
+        TossFeedback {
+            intensity,
+            spininess,
+        }
+    }
+
+    /// Spawns an expanding ink wave on the paper tabletop at `world_xz`.
+    /// The wave propagates outward at `TABLE_WAVE_SPEED` and rolls the die upon arrival.
+    pub fn tap_table(&mut self, world_xz: Vec2) {
+        self.table_waves[self.table_wave_cursor] = TableWave {
+            origin_xz: world_xz,
+            age: 0.0,
+            strength: 1.0,
+            hit_die: false,
+            active: true,
+        };
+        self.table_wave_cursor = (self.table_wave_cursor + 1) % MAX_TABLE_WAVES;
+        // Subtle tactile micro-jolt on table press; full jolt lands when the wave reaches the die.
+        self.impact_jolt = (self.impact_jolt + 0.06).min(1.0);
+    }
+
+    /// Applies the physical crest of an arriving tabletop wave to the die.
+    fn apply_table_wave(&mut self, origin_xz: Vec2, strength: f32) -> TossFeedback {
+        let was_resting = self.is_resting;
+        self.roll_count += 1;
+        self.is_resting = false;
+        self.rest_timer = 0.0;
+        self.settle_pulse = 0.0;
+
+        let die_xz = Vec2::new(self.position.x, self.position.z);
+        let to_die = die_xz - origin_xz;
+        let dist = to_die.length();
+        let rand_xz = self.random_unit_xz();
+        let away = if dist > 1e-3 { to_die / dist } else { rand_xz };
+
+        // Closer taps carry a sharper punch; distant taps arrive as a broader, gentler swell
+        // while keeping enough energy to always turn the die over cleanly.
+        let dist_factor = (1.16 / (1.0 + (dist - 0.5).max(0.0) * 0.24)).clamp(0.64, 1.15);
+        // A resting or low-bouncing die catches the full surface wave; a high airborne die feels a lighter gust.
+        let height_above = (self.position.y - DIE_HALF_SIZE).max(0.0);
+        let height_factor = (-height_above * 0.55).exp().clamp(0.28, 1.0);
+        let power = (dist_factor * height_factor * strength).clamp(0.32, 1.18);
+
+        let dir = (away * 0.86 + rand_xz * 0.14).normalize_or(away);
+        let horiz_speed = (2.5 + 2.5 * power) * self.rng.range(0.92, 1.08);
+        let vy = (5.4 + 3.6 * power) * self.rng.range(0.93, 1.07);
+
+        // The approaching wave lifts the near edge first, rolling the die forward away from the tap.
+        let roll_axis = Vec3::Y
+            .cross(Vec3::new(dir.x, 0.0, dir.y))
+            .normalize_or(Vec3::X);
+        let jitter = Vec3::new(
+            self.rng.range(-0.42, 0.42),
+            self.rng.range(-0.55, 0.55),
+            self.rng.range(-0.42, 0.42),
+        );
+        let spin_axis = (roll_axis * 1.18 + jitter).normalize_or(roll_axis);
+        let spin_speed = (10.5 + 8.2 * power) * self.rng.range(0.92, 1.08);
+
+        let wave_vel = Vec3::new(dir.x * horiz_speed, vy, dir.y * horiz_speed);
+        let wave_ang = spin_axis * spin_speed;
+
+        if was_resting {
+            self.velocity = wave_vel;
+            self.angular_velocity = wave_ang;
+        } else {
+            let combined_vel = Vec3::new(
+                self.velocity.x * 0.45 + wave_vel.x * 0.82,
+                self.velocity.y.max(0.0) * 0.35 + wave_vel.y * 0.78,
+                self.velocity.z * 0.45 + wave_vel.z * 0.82,
+            );
+            let vel_len = combined_vel.length();
+            self.velocity = if vel_len > 14.0 {
+                combined_vel * (14.0 / vel_len)
+            } else {
+                combined_vel
+            };
+
+            let combined_ang = self.angular_velocity * 0.40 + wave_ang * 0.80;
+            let ang_len = combined_ang.length();
+            self.angular_velocity = if ang_len > 28.0 {
+                combined_ang * (28.0 / ang_len)
+            } else {
+                combined_ang
+            };
+        }
+
+        if self.position.y < DIE_HALF_SIZE + 0.02 {
+            self.position.y = DIE_HALF_SIZE + 0.02;
+        }
+
+        // Ink splash right on the near edge where the wave caught the die.
+        let strike_xz = die_xz - away * 0.30;
+        self.spawn_ripple(strike_xz, (0.35 + power * 0.45).clamp(0.25, 0.95));
+        self.impact_jolt = (self.impact_jolt + 0.22 + power * 0.30).min(1.0);
+
+        TossFeedback {
+            intensity: (power * 0.82).clamp(0.30, 1.0),
+            spininess: (0.30 + power * 0.28).clamp(0.2, 0.85),
+        }
+    }
+
+    /// Advances simulation by `dt` seconds and returns ground impacts and any wave-triggered launches.
+    pub fn step(&mut self, dt: f32) -> StepEvents {
         let dt = dt.clamp(0.0, 0.05);
-        let mut impacts = Vec::new();
+        let mut events = StepEvents::default();
 
         // Age existing tabletop ink ripples.
         for r in &mut self.ripples {
@@ -181,6 +447,37 @@ impl DiePhysics {
                     r.active = false;
                 }
             }
+        }
+
+        // Advance traveling tabletop waves and trigger wave-roll the instant a crest reaches the die.
+        let mut arrived_waves: [(Vec2, f32); MAX_TABLE_WAVES] =
+            [(Vec2::ZERO, 0.0); MAX_TABLE_WAVES];
+        let mut arrived_count = 0usize;
+        let die_xz = Vec2::new(self.position.x, self.position.z);
+
+        for w in &mut self.table_waves {
+            if !w.active {
+                continue;
+            }
+            w.age += dt;
+            let radius = w.age * TABLE_WAVE_SPEED;
+            if !w.hit_die {
+                let dist = die_xz.distance(w.origin_xz);
+                let trigger_r = (dist - DIE_FOOTPRINT_RADIUS).max(0.0);
+                if radius >= trigger_r {
+                    w.hit_die = true;
+                    arrived_waves[arrived_count] = (w.origin_xz, w.strength);
+                    arrived_count += 1;
+                }
+            }
+            if w.age > TABLE_WAVE_MAX_AGE {
+                w.active = false;
+            }
+        }
+
+        for &(origin_xz, strength) in &arrived_waves[..arrived_count] {
+            let feedback = self.apply_table_wave(origin_xz, strength);
+            events.wave_tosses.push(feedback);
         }
 
         // Decay visual jolt & settle pulse.
@@ -194,7 +491,7 @@ impl DiePhysics {
         }
 
         if self.is_resting {
-            return impacts;
+            return events;
         }
 
         let sub_dt = dt / SUBSTEPS as f32;
@@ -318,7 +615,7 @@ impl DiePhysics {
         if let Some(ev) = strongest_impact {
             self.impact_jolt = (self.impact_jolt + ev.intensity * 0.85).min(1.0);
             self.spawn_ripple(Vec2::new(ev.position.x, ev.position.z), ev.intensity);
-            impacts.push(ev);
+            events.impacts.push(ev);
         }
 
         // Check settling condition: close to resting height and low kinetic energy.
@@ -357,7 +654,26 @@ impl DiePhysics {
             self.rest_timer = 0.0;
         }
 
-        impacts
+        events
+    }
+
+    fn random_unit_xz(&mut self) -> Vec2 {
+        let angle = self.rng.range(0.0, std::f32::consts::TAU);
+        Vec2::new(angle.cos(), angle.sin())
+    }
+
+    fn random_spin_axis(&mut self) -> Vec3 {
+        let axis = Vec3::new(
+            self.rng.range(-1.0, 1.0),
+            self.rng.range(-0.65, 0.65),
+            self.rng.range(-1.0, 1.0),
+        )
+        .normalize_or_zero();
+        if axis.length_squared() < 1e-4 {
+            Vec3::new(1.0, 0.3, 0.5).normalize()
+        } else {
+            axis
+        }
     }
 
     fn spawn_ripple(&mut self, pos_xz: Vec2, strength: f32) {
@@ -443,8 +759,8 @@ mod tests {
 
             let mut total_impacts = 0;
             for _ in 0..600 {
-                let impacts = die.step(1.0 / 60.0);
-                total_impacts += impacts.len();
+                let events = die.step(1.0 / 60.0);
+                total_impacts += events.impacts.len();
                 assert!(
                     die.position.y >= DIE_HALF_SIZE - 0.05,
                     "die tunneled below table: y={}",
@@ -471,5 +787,101 @@ mod tests {
             unique_count >= 4,
             "expected varied roll outcomes, got {unique_count} unique faces"
         );
+    }
+
+    #[test]
+    fn direct_die_taps_vary_by_hit_zone() {
+        // Center top tap vs corner top tap vs side face tap.
+        let mut center_die = DiePhysics::with_rng(Rng::from_seed(101));
+        let center_fb = center_die.tap_die(
+            center_die.position + Vec3::new(0.0, DIE_HALF_SIZE, 0.0),
+            Vec3::Y,
+        );
+
+        let mut corner_die = DiePhysics::with_rng(Rng::from_seed(101));
+        let corner_fb = corner_die.tap_die(
+            corner_die.position + Vec3::new(0.45, DIE_HALF_SIZE, 0.45),
+            Vec3::Y,
+        );
+
+        let mut side_die = DiePhysics::with_rng(Rng::from_seed(101));
+        let side_fb = side_die.tap_die(
+            side_die.position + Vec3::new(DIE_HALF_SIZE, 0.0, 0.38),
+            Vec3::X,
+        );
+
+        // Center top tap pops higher and travels less horizontally than a corner tap.
+        let center_horiz = Vec2::new(center_die.velocity.x, center_die.velocity.z).length();
+        let corner_horiz = Vec2::new(corner_die.velocity.x, corner_die.velocity.z).length();
+        assert!(
+            center_die.velocity.y > corner_die.velocity.y,
+            "center tap should pop higher ({} vs {})",
+            center_die.velocity.y,
+            corner_die.velocity.y
+        );
+        assert!(
+            corner_horiz > center_horiz * 1.8,
+            "corner tap should kick further horizontally ({corner_horiz} vs {center_horiz})"
+        );
+        assert!(
+            corner_die.angular_velocity.length() > center_die.angular_velocity.length(),
+            "corner tap should impart stronger spin"
+        );
+        assert!(corner_fb.spininess > center_fb.spininess);
+
+        // Corner tap on (+x, +z) should kick toward (-x, -z).
+        assert!(corner_die.velocity.x < 0.0 && corner_die.velocity.z < 0.0);
+
+        // Side tap on +X face should shove strongly toward -X and impart noticeable spin.
+        assert!(
+            side_die.velocity.x < -3.0,
+            "side tap on +X should push toward -X, got vx={}",
+            side_die.velocity.x
+        );
+        assert!(side_fb.spininess > 0.5);
+    }
+
+    #[test]
+    fn table_tap_wave_travels_then_rolls_die_away() {
+        let mut die = DiePhysics::with_rng(Rng::from_seed(2026));
+        let tap_origin = Vec2::new(-2.0, 0.0);
+        die.tap_table(tap_origin);
+
+        // Immediately after tapping 2 units away, the die is still resting waiting for the wave.
+        assert!(die.is_resting);
+
+        // Step just a couple frames: wave hasn't arrived yet (~0.30s expected).
+        for _ in 0..5 {
+            let ev = die.step(1.0 / 60.0);
+            assert!(ev.wave_tosses.is_empty());
+            assert!(die.is_resting);
+        }
+
+        // Advance until the wave hits the die.
+        let mut wave_hit = false;
+        for _ in 0..40 {
+            let ev = die.step(1.0 / 60.0);
+            if !ev.wave_tosses.is_empty() {
+                wave_hit = true;
+                break;
+            }
+        }
+        assert!(wave_hit, "table wave should arrive and launch the die");
+        assert!(!die.is_resting);
+        assert!(
+            die.velocity.x > 1.5,
+            "wave from -X should push die toward +X, got vx={}",
+            die.velocity.x
+        );
+
+        // And the wave-launched roll should settle cleanly on a valid face.
+        for _ in 0..600 {
+            die.step(1.0 / 60.0);
+            if die.is_resting {
+                break;
+            }
+        }
+        assert!(die.is_resting, "wave-launched die should settle cleanly");
+        assert!((1..=6).contains(&die.top_face()));
     }
 }

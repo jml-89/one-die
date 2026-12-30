@@ -9,7 +9,7 @@ use web_sys::{
 };
 
 use crate::audio::DieAudio;
-use crate::camera::DieCamera;
+use crate::camera::{DieCamera, TapTarget};
 use crate::physics::DiePhysics;
 use crate::renderer::RisographRenderer;
 
@@ -41,14 +41,27 @@ impl AppState {
         }
     }
 
-    fn trigger_roll(&mut self, tap_ndc: Option<Vec2>) {
+    fn handle_tap(&mut self, tap_ndc: Vec2) {
         let aspect = (self.canvas.width().max(1) as f32) / (self.canvas.height().max(1) as f32);
-        let dir = tap_ndc.and_then(|ndc| {
-            self.camera
-                .tap_throw_direction(ndc, aspect, self.die.position)
-        });
-        self.die.roll(dir);
-        self.audio.play_toss();
+        match self.camera.classify_tap(tap_ndc, aspect, &self.die) {
+            Some(TapTarget::Die(hit)) => {
+                let fb = self.die.tap_die(hit.world_point, hit.world_normal);
+                self.audio.play_toss(fb.intensity, fb.spininess);
+            }
+            Some(TapTarget::Table(world_xz)) => {
+                self.die.tap_table(world_xz);
+                self.audio.play_table_tap();
+            }
+            None => {
+                let fb = self.die.roll(None);
+                self.audio.play_toss(fb.intensity, fb.spininess);
+            }
+        }
+    }
+
+    fn trigger_keyboard_roll(&mut self) {
+        let fb = self.die.roll(None);
+        self.audio.play_toss(fb.intensity, fb.spininess);
     }
 
     fn frame(&mut self, now_ms: f64) {
@@ -61,8 +74,11 @@ impl AppState {
         self.last_time_ms = Some(now_ms);
         self.elapsed_sec += dt;
 
-        let impacts = self.die.step(dt);
-        for ev in impacts {
+        let events = self.die.step(dt);
+        for toss in events.wave_tosses {
+            self.audio.play_toss(toss.intensity, toss.spininess);
+        }
+        for ev in events.impacts {
             self.audio.play_impact(ev.intensity);
         }
 
@@ -121,7 +137,7 @@ pub fn run() -> Result<(), JsValue> {
         elapsed_sec: 0.0,
     }));
 
-    // Tap / click anywhere on the canvas to roll.
+    // Tap / click the die directly for hit-point torque impulses, or the table to send out a wave.
     {
         let state = Rc::clone(&state);
         let canvas_for_cb = canvas.clone();
@@ -132,9 +148,7 @@ pub fn run() -> Result<(), JsValue> {
             let h = rect.height().max(1.0);
             let x = ((ev.client_x() as f64 - rect.left()) / w) * 2.0 - 1.0;
             let y = 1.0 - ((ev.client_y() as f64 - rect.top()) / h) * 2.0;
-            state
-                .borrow_mut()
-                .trigger_roll(Some(Vec2::new(x as f32, y as f32)));
+            state.borrow_mut().handle_tap(Vec2::new(x as f32, y as f32));
         });
         canvas.add_event_listener_with_callback(
             "pointerdown",
@@ -153,7 +167,7 @@ pub fn run() -> Result<(), JsValue> {
             let code = ev.code();
             if code == "Space" || code == "Enter" {
                 ev.prevent_default();
-                state.borrow_mut().trigger_roll(None);
+                state.borrow_mut().trigger_keyboard_roll();
             }
         });
         window.add_event_listener_with_callback("keydown", on_key_down.as_ref().unchecked_ref())?;

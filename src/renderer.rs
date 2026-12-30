@@ -8,7 +8,7 @@ use web_sys::{
 
 use crate::camera::DieCamera;
 use crate::die_mesh::{build_die_mesh, build_table_mesh, DieMesh, VERTEX_STRIDE_FLOATS};
-use crate::physics::{DiePhysics, MAX_RIPPLES};
+use crate::physics::{DiePhysics, MAX_RIPPLES, MAX_TABLE_WAVES};
 
 const SHADOW_MAP_SIZE: i32 = 1024;
 
@@ -43,6 +43,7 @@ struct SceneUniforms {
     time: Option<WebGlUniformLocation>,
     settle_pulse: Option<WebGlUniformLocation>,
     ripples: Option<WebGlUniformLocation>,
+    table_waves: Option<WebGlUniformLocation>,
 }
 
 struct RisoUniforms {
@@ -104,6 +105,7 @@ impl RisographRenderer {
             time: gl.get_uniform_location(&scene_program, "u_time"),
             settle_pulse: gl.get_uniform_location(&scene_program, "u_settle_pulse"),
             ripples: gl.get_uniform_location(&scene_program, "u_ripples[0]"),
+            table_waves: gl.get_uniform_location(&scene_program, "u_table_waves[0]"),
         };
 
         let riso_uniforms = RisoUniforms {
@@ -370,6 +372,16 @@ impl RisographRenderer {
             ripples_flat[base + 3] = rip.strength;
         }
         gl.uniform4fv_with_f32_array(self.scene_uniforms.ripples.as_ref(), &ripples_flat);
+
+        let mut waves_flat = [0.0_f32; MAX_TABLE_WAVES * 4];
+        for (i, wave) in die.table_waves.iter().enumerate() {
+            let base = i * 4;
+            waves_flat[base] = wave.origin_xz.x;
+            waves_flat[base + 1] = wave.origin_xz.y;
+            waves_flat[base + 2] = if wave.active { wave.age } else { -1.0 };
+            waves_flat[base + 3] = wave.strength;
+        }
+        gl.uniform4fv_with_f32_array(self.scene_uniforms.table_waves.as_ref(), &waves_flat);
 
         gl.active_texture(GL::TEXTURE0);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow_depth_tex));
