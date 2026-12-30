@@ -42,6 +42,7 @@ impl MeshBuilder {
     }
 
     /// Emits a vertical regular n-gon frustum from `(y0, r0)` to `(y1, r1)` with optional caps.
+    #[allow(clippy::too_many_arguments)]
     fn frustum(
         &mut self,
         sides: usize,
@@ -79,6 +80,7 @@ impl MeshBuilder {
     }
 
     /// Emits a pyramid from an n-gon ring at `(y0, r0)` up to apex `(0, y_apex, 0)`.
+    #[allow(clippy::too_many_arguments)]
     fn pyramid(
         &mut self,
         sides: usize,

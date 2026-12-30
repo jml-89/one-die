@@ -518,11 +518,12 @@ impl WorldState {
 
                 // Breeze gently nudges nearby free stars along the current.
                 for s in &mut self.stars {
-                    if s.active && s.behavior == StarBehavior::OrbitMark {
-                        if s.home_xz.distance(pos_xz) < 4.5 {
-                            s.home_xz += flow * 0.65;
-                            s.pulse = 1.0;
-                        }
+                    if s.active
+                        && s.behavior == StarBehavior::OrbitMark
+                        && s.home_xz.distance(pos_xz) < 4.5
+                    {
+                        s.home_xz += flow * 0.65;
+                        s.pulse = 1.0;
                     }
                 }
             }
@@ -701,20 +702,24 @@ impl WorldState {
             m.cooldown = (m.cooldown - dt).max(0.0);
 
             // Loom shrine resonance when a moving die crosses through its courtyard.
-            if m.face == 4 && !die_is_resting && die_speed > 0.8 && m.age > 0.7 && m.cooldown <= 0.0
+            if m.face == 4
+                && !die_is_resting
+                && die_speed > 0.8
+                && m.age > 0.7
+                && m.cooldown <= 0.0
+                && m.pos_xz.distance(die_xz) < 1.25
+                && die_pos.y < 1.8
             {
-                if m.pos_xz.distance(die_xz) < 1.25 && die_pos.y < 1.8 {
-                    m.pulse = 1.0;
-                    m.cooldown = 1.8;
-                    let mut conn = 0u8;
-                    for t in &mut self.threads {
-                        if t.active && t.owner_mark_id == m.id {
-                            t.pulse = 1.0;
-                            conn = conn.saturating_add(1);
-                        }
+                m.pulse = 1.0;
+                m.cooldown = 1.8;
+                let mut conn = 0u8;
+                for t in &mut self.threads {
+                    if t.active && t.owner_mark_id == m.id {
+                        t.pulse = 1.0;
+                        conn = conn.saturating_add(1);
                     }
-                    events.push(WorldEvent::LoomResonance { connections: conn });
                 }
+                events.push(WorldEvent::LoomResonance { connections: conn });
             }
         }
 
