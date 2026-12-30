@@ -42,3 +42,9 @@ trunk build --release
 ```
 
 The optimized static WebGL build is emitted to `dist/`.
+
+## Deployment
+
+Pushes to `main` automatically build the release WebAssembly bundle with Trunk and deploy `dist/` to GitHub Pages via [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+
+Play live at https://jml-89.github.io/one-die/.
