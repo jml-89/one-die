@@ -1,0 +1,182 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use glam::Vec2;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::{
+    console, HtmlCanvasElement, KeyboardEvent, PointerEvent, WebGl2RenderingContext, Window,
+};
+
+use crate::audio::DieAudio;
+use crate::camera::DieCamera;
+use crate::physics::DiePhysics;
+use crate::renderer::RisographRenderer;
+
+struct AppState {
+    window: Window,
+    canvas: HtmlCanvasElement,
+    die: DiePhysics,
+    camera: DieCamera,
+    renderer: RisographRenderer,
+    audio: DieAudio,
+    last_time_ms: Option<f64>,
+    elapsed_sec: f32,
+}
+
+impl AppState {
+    fn sync_canvas_size(&mut self) {
+        let dpr = self.window.device_pixel_ratio().clamp(1.0, 2.0);
+        let css_w = self.canvas.client_width().max(1) as f64;
+        let css_h = self.canvas.client_height().max(1) as f64;
+        let target_w = (css_w * dpr).round() as u32;
+        let target_h = (css_h * dpr).round() as u32;
+
+        if self.canvas.width() != target_w || self.canvas.height() != target_h {
+            self.canvas.set_width(target_w);
+            self.canvas.set_height(target_h);
+            if let Err(err) = self.renderer.resize(target_w as i32, target_h as i32) {
+                console::error_1(&JsValue::from_str(&format!("resize error: {err}")));
+            }
+        }
+    }
+
+    fn trigger_roll(&mut self, tap_ndc: Option<Vec2>) {
+        let aspect = (self.canvas.width().max(1) as f32) / (self.canvas.height().max(1) as f32);
+        let dir = tap_ndc.and_then(|ndc| {
+            self.camera
+                .tap_throw_direction(ndc, aspect, self.die.position)
+        });
+        self.die.roll(dir);
+        self.audio.play_toss();
+    }
+
+    fn frame(&mut self, now_ms: f64) {
+        self.sync_canvas_size();
+
+        let dt = match self.last_time_ms {
+            Some(prev) => ((now_ms - prev) * 0.001).clamp(0.0, 0.05) as f32,
+            None => 1.0 / 60.0,
+        };
+        self.last_time_ms = Some(now_ms);
+        self.elapsed_sec += dt;
+
+        let impacts = self.die.step(dt);
+        for ev in impacts {
+            self.audio.play_impact(ev.intensity);
+        }
+
+        self.camera.update(&self.die, dt);
+        self.renderer
+            .render(&self.die, &self.camera, self.elapsed_sec);
+    }
+}
+
+pub fn run() -> Result<(), JsValue> {
+    console_error_panic_hook::set_once();
+
+    let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
+    let document = window
+        .document()
+        .ok_or_else(|| JsValue::from_str("no document"))?;
+    let canvas = document
+        .get_element_by_id("canvas")
+        .ok_or_else(|| JsValue::from_str("missing #canvas element"))?
+        .dyn_into::<HtmlCanvasElement>()?;
+
+    let dpr = window.device_pixel_ratio().clamp(1.0, 2.0);
+    let init_w = ((canvas.client_width().max(1) as f64) * dpr).round() as u32;
+    let init_h = ((canvas.client_height().max(1) as f64) * dpr).round() as u32;
+    canvas.set_width(init_w);
+    canvas.set_height(init_h);
+
+    let context_opts = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&context_opts, &"antialias".into(), &JsValue::FALSE);
+    let _ = js_sys::Reflect::set(&context_opts, &"alpha".into(), &JsValue::FALSE);
+    let _ = js_sys::Reflect::set(
+        &context_opts,
+        &"powerPreference".into(),
+        &JsValue::from_str("high-performance"),
+    );
+
+    let gl = canvas
+        .get_context_with_context_options("webgl2", &context_opts)?
+        .ok_or_else(|| JsValue::from_str("WebGL2 is not available"))?
+        .dyn_into::<WebGl2RenderingContext>()?;
+
+    let die = DiePhysics::new();
+    let camera = DieCamera::new(die.position);
+    let renderer = RisographRenderer::new(gl, init_w as i32, init_h as i32)
+        .map_err(|e| JsValue::from_str(&e))?;
+    let audio = DieAudio::new();
+
+    let state = Rc::new(RefCell::new(AppState {
+        window: window.clone(),
+        canvas: canvas.clone(),
+        die,
+        camera,
+        renderer,
+        audio,
+        last_time_ms: None,
+        elapsed_sec: 0.0,
+    }));
+
+    // Tap / click anywhere on the canvas to roll.
+    {
+        let state = Rc::clone(&state);
+        let canvas_for_cb = canvas.clone();
+        let on_pointer_down = Closure::<dyn FnMut(PointerEvent)>::new(move |ev: PointerEvent| {
+            ev.prevent_default();
+            let rect = canvas_for_cb.get_bounding_client_rect();
+            let w = rect.width().max(1.0);
+            let h = rect.height().max(1.0);
+            let x = ((ev.client_x() as f64 - rect.left()) / w) * 2.0 - 1.0;
+            let y = 1.0 - ((ev.client_y() as f64 - rect.top()) / h) * 2.0;
+            state
+                .borrow_mut()
+                .trigger_roll(Some(Vec2::new(x as f32, y as f32)));
+        });
+        canvas.add_event_listener_with_callback(
+            "pointerdown",
+            on_pointer_down.as_ref().unchecked_ref(),
+        )?;
+        on_pointer_down.forget();
+    }
+
+    // Space / Enter keyboard support for accessibility and desktop play.
+    {
+        let state = Rc::clone(&state);
+        let on_key_down = Closure::<dyn FnMut(KeyboardEvent)>::new(move |ev: KeyboardEvent| {
+            if ev.repeat() {
+                return;
+            }
+            let code = ev.code();
+            if code == "Space" || code == "Enter" {
+                ev.prevent_default();
+                state.borrow_mut().trigger_roll(None);
+            }
+        });
+        window.add_event_listener_with_callback("keydown", on_key_down.as_ref().unchecked_ref())?;
+        on_key_down.forget();
+    }
+
+    // Main requestAnimationFrame loop.
+    type RafClosure = Closure<dyn FnMut(f64)>;
+    let raf_cell: Rc<RefCell<Option<RafClosure>>> = Rc::new(RefCell::new(None));
+    let raf_cell_inner = Rc::clone(&raf_cell);
+    let state_for_raf = Rc::clone(&state);
+    let window_for_raf = window.clone();
+
+    *raf_cell.borrow_mut() = Some(Closure::new(move |now_ms: f64| {
+        state_for_raf.borrow_mut().frame(now_ms);
+        if let Some(cb) = raf_cell_inner.borrow().as_ref() {
+            let _ = window_for_raf.request_animation_frame(cb.as_ref().unchecked_ref());
+        }
+    }));
+
+    if let Some(cb) = raf_cell.borrow().as_ref() {
+        window.request_animation_frame(cb.as_ref().unchecked_ref())?;
+    }
+
+    Ok(())
+}
