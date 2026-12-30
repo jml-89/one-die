@@ -29,23 +29,37 @@ Too many dice-based roguelikes bury the object itself under rules, pools, counte
 ### Prerequisites
 
 ```bash
-rustup target add wasm32-unknown-unknown
-cargo install trunk
+make setup
+# or directly:
+# rustup component add rustfmt clippy
+# rustup target add wasm32-unknown-unknown
+# cargo install --locked trunk
 ```
 
 ### Run locally
 
 ```bash
-trunk serve
+make serve   # or: trunk serve
 ```
 
 Then open `http://127.0.0.1:8080`. Tap or click anywhere (or press `Space` / `Enter`) to roll.
 
-### Production build & tests
+### Local CI, production build & tests
+
+Run the exact remote CI suite locally (formatting check, unit tests, native & wasm32 Clippy, and release WASM build):
 
 ```bash
-cargo test
-trunk build --release
+make ci      # or: ./scripts/ci.sh
+```
+
+You can also run individual steps (see `make help` or `./scripts/ci.sh --help`):
+
+```bash
+make check   # fmt-check, test, clippy (native + wasm32)
+make fmt     # auto-format Rust code
+make test    # cargo test
+make clippy  # native + wasm32 clippy (-D warnings)
+make build   # trunk build --release
 ```
 
 The optimized static WebGL build is emitted to `dist/`.

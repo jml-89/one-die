@@ -36,7 +36,7 @@ jobs:
         uses: actions/configure-pages@v6
 
       - name: Build release WASM bundle
-        run: trunk build --release
+        run: ./scripts/ci.sh build
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v5

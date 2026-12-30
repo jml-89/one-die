@@ -22,19 +22,19 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: ./scripts/ci.sh fmt-check
 
       - name: Run unit tests
-        run: cargo test
+        run: ./scripts/ci.sh test
 
       - name: Clippy (native)
-        run: cargo clippy --all-targets -- -D warnings
+        run: ./scripts/ci.sh clippy-native
 
       - name: Clippy (wasm32)
-        run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
+        run: ./scripts/ci.sh clippy-wasm
 
       - name: Install Trunk
         uses: jetli/trunk-action@v0.5.0
 
       - name: Build release WASM bundle
-        run: trunk build --release
+        run: ./scripts/ci.sh build
