@@ -67,7 +67,9 @@ impl DieAudio {
 
             let peak_gain = 0.04 + intensity * 0.045;
             let _ = gain.gain().set_value_at_time(0.0001, now);
-            let _ = gain.gain().linear_ramp_to_value_at_time(peak_gain, now + 0.007);
+            let _ = gain
+                .gain()
+                .linear_ramp_to_value_at_time(peak_gain, now + 0.007);
             let _ = gain
                 .gain()
                 .exponential_ramp_to_value_at_time(0.0001, now + 0.078);
@@ -157,7 +159,9 @@ impl DieAudio {
                 .exponential_ramp_to_value_at_time(510.0 * pitch_jitter, now + 0.09);
 
             filter.set_type(BiquadFilterType::Bandpass);
-            let _ = filter.frequency().set_value_at_time(440.0 * pitch_jitter, now);
+            let _ = filter
+                .frequency()
+                .set_value_at_time(440.0 * pitch_jitter, now);
             let _ = filter.q().set_value_at_time(2.0, now);
 
             let _ = gain.gain().set_value_at_time(0.0001, now);

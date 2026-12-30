@@ -218,7 +218,8 @@ impl DiePhysics {
         let r = world_point - self.position;
         // Offset along the tapped face plane: 0 at face center, ~1 at cube corners.
         let r_tan = r - n * r.dot(n);
-        let eccentricity = (r_tan.length() / (DIE_HALF_SIZE * std::f32::consts::SQRT_2)).clamp(0.0, 1.0);
+        let eccentricity =
+            (r_tan.length() / (DIE_HALF_SIZE * std::f32::consts::SQRT_2)).clamp(0.0, 1.0);
 
         let rand_xz = self.random_unit_xz();
         let rand_3d = Vec3::new(
@@ -239,7 +240,8 @@ impl DiePhysics {
             };
 
             let user_weight = 0.25 + 0.65 * eccentricity;
-            let horiz_dir = (away_xz * user_weight + rand_xz * (1.0 - user_weight)).normalize_or(rand_xz);
+            let horiz_dir =
+                (away_xz * user_weight + rand_xz * (1.0 - user_weight)).normalize_or(rand_xz);
             let horiz_speed = (1.1 + 3.6 * eccentricity) * self.rng.range(0.90, 1.12);
             let vy = (9.4 - 2.1 * eccentricity) * self.rng.range(0.94, 1.07);
 
@@ -252,7 +254,7 @@ impl DiePhysics {
             let spin_dir = (roll_axis * (0.45 + 1.15 * eccentricity)
                 + corner_twist * (0.55 * eccentricity)
                 + rand_3d * (0.75 - 0.45 * eccentricity))
-            .normalize_or(roll_axis);
+                .normalize_or(roll_axis);
 
             let spin_speed = (11.5 + 10.5 * eccentricity) * self.rng.range(0.92, 1.08);
             let vel = Vec3::new(horiz_dir.x * horiz_speed, vy, horiz_dir.y * horiz_speed);
@@ -284,8 +286,8 @@ impl DiePhysics {
                 .cross(Vec3::new(horiz_dir.x, 0.0, horiz_dir.y))
                 .normalize_or(Vec3::X);
 
-            let spin_dir = (lever_torque * 1.95 + roll_axis * 0.55 + rand_3d * 0.24)
-                .normalize_or(roll_axis);
+            let spin_dir =
+                (lever_torque * 1.95 + roll_axis * 0.55 + rand_3d * 0.24).normalize_or(roll_axis);
             let spin_speed = (14.5 + 9.0 * eccentricity) * self.rng.range(0.92, 1.08);
 
             let vel = Vec3::new(horiz_dir.x * horiz_speed, vy, horiz_dir.y * horiz_speed);
@@ -448,7 +450,8 @@ impl DiePhysics {
         }
 
         // Advance traveling tabletop waves and trigger wave-roll the instant a crest reaches the die.
-        let mut arrived_waves: [(Vec2, f32); MAX_TABLE_WAVES] = [(Vec2::ZERO, 0.0); MAX_TABLE_WAVES];
+        let mut arrived_waves: [(Vec2, f32); MAX_TABLE_WAVES] =
+            [(Vec2::ZERO, 0.0); MAX_TABLE_WAVES];
         let mut arrived_count = 0usize;
         let die_xz = Vec2::new(self.position.x, self.position.z);
 

@@ -148,9 +148,7 @@ pub fn run() -> Result<(), JsValue> {
             let h = rect.height().max(1.0);
             let x = ((ev.client_x() as f64 - rect.left()) / w) * 2.0 - 1.0;
             let y = 1.0 - ((ev.client_y() as f64 - rect.top()) / h) * 2.0;
-            state
-                .borrow_mut()
-                .handle_tap(Vec2::new(x as f32, y as f32));
+            state.borrow_mut().handle_tap(Vec2::new(x as f32, y as f32));
         });
         canvas.add_event_listener_with_callback(
             "pointerdown",
