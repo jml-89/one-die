@@ -12,14 +12,15 @@ Run remote CI suite operations locally (single source of truth shared with
 .github/workflows/ci.yml). With no arguments, runs the full CI suite (`all`).
 
 Commands:
-  all            Run full CI suite: fmt-check, test, clippy-native, clippy-wasm, build
+  all            Run full CI suite: fmt-check, test, clippy-native, clippy-wasm, doc, build
   check          Run fast checks (everything except release Trunk build)
   fmt            Format all Rust code with rustfmt
   fmt-check      Check formatting (cargo fmt --all -- --check)
-  test           Run unit tests (cargo test)
+  test           Run unit tests (cargo test --locked)
   clippy         Run Clippy for both native and wasm32 targets
-  clippy-native  Run Clippy for native targets (-D warnings)
-  clippy-wasm    Run Clippy for wasm32-unknown-unknown (-D warnings)
+  clippy-native  Run Clippy for native targets (--locked --all-targets --all-features -D warnings)
+  clippy-wasm    Run Clippy for wasm32-unknown-unknown (--locked --all-features -D warnings)
+  doc            Check rustdoc warnings on native and wasm32 targets
   build          Build release WASM bundle (trunk build --release)
   setup          Install required Rust components, wasm32 target, and trunk
   help           Show this help message
@@ -114,18 +115,25 @@ run_fmt_check() {
 
 run_test() {
   step "Running unit tests"
-  cargo test
+  cargo test --locked
 }
 
 run_clippy_native() {
   step "Running Clippy (native)"
-  cargo clippy --all-targets -- -D warnings
+  cargo clippy --locked --all-targets --all-features -- -D warnings
 }
 
 run_clippy_wasm() {
   require_wasm_target
   step "Running Clippy (wasm32)"
-  cargo clippy --target wasm32-unknown-unknown -- -D warnings
+  cargo clippy --locked --target wasm32-unknown-unknown --all-features -- -D warnings
+}
+
+run_doc() {
+  require_wasm_target
+  step "Checking rustdoc (native & wasm32)"
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items --target wasm32-unknown-unknown
 }
 
 run_build() {
@@ -142,6 +150,7 @@ run_command() {
       run_test
       run_clippy_native
       run_clippy_wasm
+      run_doc
       run_build
       ;;
     check)
@@ -149,6 +158,7 @@ run_command() {
       run_test
       run_clippy_native
       run_clippy_wasm
+      run_doc
       ;;
     fmt)
       run_fmt
@@ -168,6 +178,9 @@ run_command() {
       ;;
     clippy-wasm)
       run_clippy_wasm
+      ;;
+    doc)
+      run_doc
       ;;
     build)
       run_build

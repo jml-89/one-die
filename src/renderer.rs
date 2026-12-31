@@ -78,7 +78,7 @@ struct RisoUniforms {
     impact_jolt: Option<WebGlUniformLocation>,
 }
 
-pub struct RisographRenderer {
+pub(crate) struct RisographRenderer {
     gl: GL,
     width: i32,
     height: i32,
@@ -114,7 +114,11 @@ pub struct RisographRenderer {
 }
 
 impl RisographRenderer {
-    pub fn new(gl: GL, width: i32, height: i32) -> Result<Self, String> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing WebGL2 pipeline and mesh initialization; slated for decomposition"
+    )]
+    pub(crate) fn new(gl: GL, width: i32, height: i32) -> Result<Self, String> {
         let width = width.max(1);
         let height = height.max(1);
 
@@ -174,7 +178,7 @@ impl RisographRenderer {
         gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(
             GL::TEXTURE_2D,
             0,
-            GL::DEPTH_COMPONENT24 as i32,
+            GL::DEPTH_COMPONENT24.cast_signed(),
             SHADOW_MAP_SIZE,
             SHADOW_MAP_SIZE,
             0,
@@ -183,10 +187,26 @@ impl RisographRenderer {
             None,
         )
         .map_err(|e| format!("shadow texture alloc failed: {e:?}"))?;
-        gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_MIN_FILTER, GL::NEAREST as i32);
-        gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_MAG_FILTER, GL::NEAREST as i32);
-        gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE as i32);
-        gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE as i32);
+        gl.tex_parameteri(
+            GL::TEXTURE_2D,
+            GL::TEXTURE_MIN_FILTER,
+            GL::NEAREST.cast_signed(),
+        );
+        gl.tex_parameteri(
+            GL::TEXTURE_2D,
+            GL::TEXTURE_MAG_FILTER,
+            GL::NEAREST.cast_signed(),
+        );
+        gl.tex_parameteri(
+            GL::TEXTURE_2D,
+            GL::TEXTURE_WRAP_S,
+            GL::CLAMP_TO_EDGE.cast_signed(),
+        );
+        gl.tex_parameteri(
+            GL::TEXTURE_2D,
+            GL::TEXTURE_WRAP_T,
+            GL::CLAMP_TO_EDGE.cast_signed(),
+        );
 
         gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&shadow_fbo));
         gl.framebuffer_texture_2d(
@@ -237,7 +257,7 @@ impl RisographRenderer {
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);
         gl.bind_texture(GL::TEXTURE_2D, None);
 
-        let mut renderer = Self {
+        let renderer = Self {
             gl,
             width,
             height,
@@ -272,7 +292,7 @@ impl RisographRenderer {
         Ok(renderer)
     }
 
-    pub fn resize(&mut self, width: i32, height: i32) -> Result<(), String> {
+    pub(crate) fn resize(&mut self, width: i32, height: i32) -> Result<(), String> {
         let width = width.max(1);
         let height = height.max(1);
         if width == self.width && height == self.height {
@@ -283,14 +303,14 @@ impl RisographRenderer {
         self.allocate_scene_targets(width, height)
     }
 
-    fn allocate_scene_targets(&mut self, width: i32, height: i32) -> Result<(), String> {
+    fn allocate_scene_targets(&self, width: i32, height: i32) -> Result<(), String> {
         let gl = &self.gl;
         for tex in [&self.scene_inks_tex, &self.scene_normal_depth_tex] {
             gl.bind_texture(GL::TEXTURE_2D, Some(tex));
             gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(
                 GL::TEXTURE_2D,
                 0,
-                GL::RGBA8 as i32,
+                GL::RGBA8.cast_signed(),
                 width,
                 height,
                 0,
@@ -299,10 +319,26 @@ impl RisographRenderer {
                 None,
             )
             .map_err(|e| format!("scene attachment alloc failed: {e:?}"))?;
-            gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_MIN_FILTER, GL::LINEAR as i32);
-            gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_MAG_FILTER, GL::LINEAR as i32);
-            gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE as i32);
-            gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE as i32);
+            gl.tex_parameteri(
+                GL::TEXTURE_2D,
+                GL::TEXTURE_MIN_FILTER,
+                GL::LINEAR.cast_signed(),
+            );
+            gl.tex_parameteri(
+                GL::TEXTURE_2D,
+                GL::TEXTURE_MAG_FILTER,
+                GL::LINEAR.cast_signed(),
+            );
+            gl.tex_parameteri(
+                GL::TEXTURE_2D,
+                GL::TEXTURE_WRAP_S,
+                GL::CLAMP_TO_EDGE.cast_signed(),
+            );
+            gl.tex_parameteri(
+                GL::TEXTURE_2D,
+                GL::TEXTURE_WRAP_T,
+                GL::CLAMP_TO_EDGE.cast_signed(),
+            );
         }
 
         gl.bind_renderbuffer(GL::RENDERBUFFER, Some(&self.scene_depth_rb));
@@ -347,7 +383,7 @@ impl RisographRenderer {
         Ok(())
     }
 
-    fn creature_mesh(&self, kind: CreatureKind) -> &MeshGpu {
+    const fn creature_mesh(&self, kind: CreatureKind) -> &MeshGpu {
         match kind {
             CreatureKind::Koi => &self.koi_mesh,
             CreatureKind::Minnow => &self.minnow_mesh,
@@ -356,7 +392,17 @@ impl RisographRenderer {
         }
     }
 
-    pub fn render(&self, die: &DiePhysics, world: &WorldState, camera: &DieCamera, time: f32) {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing 3-pass WebGL2 render pipeline; slated for decomposition"
+    )]
+    pub(crate) fn render(
+        &self,
+        die: &DiePhysics,
+        world: &WorldState,
+        camera: &DieCamera,
+        time: f32,
+    ) {
         let gl = &self.gl;
         let aspect = self.width as f32 / self.height.max(1) as f32;
         let focus_xz = Vec2::new(camera.focus.x, camera.focus.z);
@@ -609,7 +655,7 @@ impl RisographRenderer {
         gl.uniform1f(self.scene_uniforms.settle_pulse.as_ref(), die.settle_pulse);
         gl.uniform1f(
             self.scene_uniforms.settle_face.as_ref(),
-            world.last_settled_face as f32,
+            f32::from(world.last_settled_face),
         );
         gl.uniform4f(
             self.scene_uniforms.basin_info.as_ref(),
@@ -699,12 +745,12 @@ impl RisographRenderer {
 
             pond_rip_b[base] = r.max_age;
             pond_rip_b[base + 1] = r.strength;
-            pond_rip_b[base + 2] = r.kind as f32;
+            pond_rip_b[base + 2] = f32::from(r.kind);
             pond_rip_count += 1;
         }
         gl.uniform1i(
             self.scene_uniforms.pond_ripple_count.as_ref(),
-            pond_rip_count as i32,
+            i32::try_from(pond_rip_count).unwrap_or(i32::MAX),
         );
         if pond_rip_count > 0 {
             gl.uniform4fv_with_f32_array(
@@ -969,19 +1015,35 @@ fn upload_mesh(gl: &GL, mesh: &DieMesh) -> Result<MeshGpu, String> {
     gl.bind_vertex_array(Some(&vao));
 
     gl.bind_buffer(GL::ARRAY_BUFFER, Some(&vbo));
+    #[expect(
+        unsafe_code,
+        reason = "js_sys::Float32Array::view borrows WASM linear memory directly for zero-copy WebGL buffer upload"
+    )]
+    // SAFETY: No WASM memory allocation occurs between creating `view` and finishing the
+    // synchronous `buffer_data_with_array_buffer_view` copy, and `view` is dropped immediately.
     unsafe {
         let view = Float32Array::view(&mesh.vertices);
         gl.buffer_data_with_array_buffer_view(GL::ARRAY_BUFFER, &view, GL::STATIC_DRAW);
     }
 
     gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(&ibo));
+    #[expect(
+        unsafe_code,
+        reason = "js_sys::Uint32Array::view borrows WASM linear memory directly for zero-copy WebGL index upload"
+    )]
+    // SAFETY: No WASM memory allocation occurs between creating `view` and finishing the
+    // synchronous `buffer_data_with_array_buffer_view` copy, and `view` is dropped immediately.
     unsafe {
         let view = Uint32Array::view(&mesh.indices);
         gl.buffer_data_with_array_buffer_view(GL::ELEMENT_ARRAY_BUFFER, &view, GL::STATIC_DRAW);
     }
 
-    let stride = (VERTEX_STRIDE_FLOATS * std::mem::size_of::<f32>()) as i32;
-    let f32_size = std::mem::size_of::<f32>() as i32;
+    let f32_size =
+        i32::try_from(size_of::<f32>()).map_err(|_| "f32 size overflows i32".to_owned())?;
+    let stride = i32::try_from(VERTEX_STRIDE_FLOATS * size_of::<f32>())
+        .map_err(|_| "vertex stride overflows i32".to_owned())?;
+    let index_count = i32::try_from(mesh.indices.len())
+        .map_err(|_| "mesh index count overflows i32".to_owned())?;
 
     // location 0: position (vec3)
     gl.enable_vertex_attrib_array(0);
@@ -1005,7 +1067,7 @@ fn upload_mesh(gl: &GL, mesh: &DieMesh) -> Result<MeshGpu, String> {
         vao,
         _vbo: vbo,
         _ibo: ibo,
-        index_count: mesh.indices.len() as i32,
+        index_count,
     })
 }
 
@@ -1025,7 +1087,7 @@ fn compile_shader(gl: &GL, shader_type: u32, source: &str) -> Result<WebGlShader
     } else {
         let log = gl
             .get_shader_info_log(&shader)
-            .unwrap_or_else(|| "unknown shader compile error".to_string());
+            .unwrap_or_else(|| "unknown shader compile error".to_owned());
         gl.delete_shader(Some(&shader));
         Err(log)
     }
@@ -1053,7 +1115,7 @@ fn link_program(gl: &GL, vert_src: &str, frag_src: &str) -> Result<WebGlProgram,
     } else {
         let log = gl
             .get_program_info_log(&program)
-            .unwrap_or_else(|| "unknown program link error".to_string());
+            .unwrap_or_else(|| "unknown program link error".to_owned());
         gl.delete_program(Some(&program));
         Err(log)
     }

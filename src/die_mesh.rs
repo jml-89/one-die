@@ -16,12 +16,13 @@ pub const PIP_DEPTH: f32 = 0.032;
 pub const ACE_PIP_DEPTH: f32 = 0.044;
 
 /// Number of grid subdivisions per face edge.
-const FACE_SUBDIVS: usize = 32;
+const FACE_SUBDIVS: u32 = 32;
 
-/// Interleaved vertex layout: position (3), normal (3), local_pos (3), face_id (1).
+/// Interleaved vertex layout: position (3), normal (3), `local_pos` (3), `face_id` (1).
 /// Total = 10 floats per vertex.
 pub const VERTEX_STRIDE_FLOATS: usize = 10;
 
+#[derive(Debug)]
 pub struct DieMesh {
     pub vertices: Vec<f32>,
     pub indices: Vec<u32>,
@@ -83,7 +84,8 @@ pub const FACES: [FaceSpec; 6] = [
 ];
 
 /// Returns local 2D pip coordinates (u, v) for face value 1..=6.
-pub fn face_pips(value: u8) -> &'static [(f32, f32)] {
+#[must_use]
+pub const fn face_pips(value: u8) -> &'static [(f32, f32)] {
     const S: f32 = PIP_OFFSET;
     match value {
         1 => &[(0.0, 0.0)],
@@ -123,20 +125,25 @@ fn pip_recess_depth(face_value: u8, uv: Vec2) -> f32 {
 }
 
 /// Generates a watertight, smoothly beveled 3D rounded-cube die mesh with sculpted recessed pips.
+#[must_use]
 pub fn build_die_mesh() -> DieMesh {
     let inner = DIE_HALF_SIZE - DIE_BEVEL_RADIUS;
     let ring = FACE_SUBDIVS + 1;
-    let verts_per_face = ring * ring;
+    let verts_per_face = (ring * ring) as usize;
     let total_verts = verts_per_face * 6;
 
     let mut positions = Vec::with_capacity(total_verts);
     let mut normals = Vec::with_capacity(total_verts);
     let mut local_coords = Vec::with_capacity(total_verts);
     let mut face_ids = Vec::with_capacity(total_verts);
-    let mut indices = Vec::with_capacity(6 * FACE_SUBDIVS * FACE_SUBDIVS * 6);
+    let mut indices = Vec::with_capacity(6 * (FACE_SUBDIVS * FACE_SUBDIVS) as usize * 6);
 
-    for face in &FACES {
-        let base_vertex = positions.len() as u32;
+    for (face_idx, face) in FACES.iter().enumerate() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "face_idx is 0..6 and ring*ring is 1,089, always fitting in u32"
+        )]
+        let base_vertex = (face_idx as u32) * ring * ring;
 
         for iy in 0..=FACE_SUBDIVS {
             let ty = (iy as f32 / FACE_SUBDIVS as f32) * 2.0 - 1.0;
@@ -166,16 +173,16 @@ pub fn build_die_mesh() -> DieMesh {
                 positions.push(pos);
                 normals.push(base_normal);
                 local_coords.push(pos);
-                face_ids.push(face.value as f32);
+                face_ids.push(f32::from(face.value));
             }
         }
 
         // Emit counter-clockwise triangles for outward-facing winding.
         for iy in 0..FACE_SUBDIVS {
             for ix in 0..FACE_SUBDIVS {
-                let i0 = base_vertex + (iy * ring + ix) as u32;
+                let i0 = base_vertex + iy * ring + ix;
                 let i1 = i0 + 1;
-                let i2 = i0 + ring as u32;
+                let i2 = i0 + ring;
                 let i3 = i2 + 1;
 
                 // Check face orientation: right x up should align with normal.
@@ -228,7 +235,8 @@ pub fn build_die_mesh() -> DieMesh {
 }
 
 /// Builds a large paper tabletop quad centered at the origin on y = 0.
-/// Layout matches `VERTEX_STRIDE_FLOATS` (pos, normal, local_pos, face_id = 0.0 for paper).
+/// Layout matches `VERTEX_STRIDE_FLOATS` (pos, normal, `local_pos`, `face_id` = 0.0 for paper).
+#[must_use]
 pub fn build_table_mesh(half_extent: f32) -> DieMesh {
     let e = half_extent;
     let corners = [
@@ -264,7 +272,10 @@ mod tests {
     #[test]
     fn die_mesh_has_valid_bounds_and_normals() {
         let mesh = build_die_mesh();
-        assert!(!mesh.vertices.is_empty());
+        assert!(
+            !mesh.vertices.is_empty(),
+            "die mesh should contain vertices"
+        );
         assert_eq!(mesh.vertices.len() % VERTEX_STRIDE_FLOATS, 0);
         assert_eq!(mesh.indices.len() % 3, 0);
 

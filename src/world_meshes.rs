@@ -30,6 +30,10 @@ impl MeshBuilder {
         if n.length_squared() < 1e-6 {
             return;
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "procedural origami meshes contain far fewer than u32::MAX vertices"
+        )]
         let base = (self.vertices.len() / VERTEX_STRIDE_FLOATS) as u32;
         for p in [a, b, c] {
             self.vertices
@@ -111,7 +115,10 @@ impl MeshBuilder {
     }
 
     /// Emits a vertical regular n-gon frustum from `(y0, r0)` to `(y1, r1)` with optional caps.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "procedural frustum geometry helper parameterized by top/bottom ring dimensions and caps"
+    )]
     fn frustum(
         &mut self,
         sides: usize,
@@ -156,7 +163,7 @@ impl MeshBuilder {
 
 /// Builds a 4-point diamond cross-section at `x` with vertical bounds `(y_top, y_bot)` and half-width `w`.
 fn x_ring(x: f32, y_top: f32, y_bot: f32, w: f32) -> [Vec3; 4] {
-    let ym = (y_top + y_bot) * 0.5;
+    let ym = f32::midpoint(y_top, y_bot);
     [
         Vec3::new(x, y_top, 0.0),
         Vec3::new(x, ym, w),
@@ -183,8 +190,16 @@ fn build_subdivided_plane(half_extent: f32, segments: usize, mat_id: f32) -> Die
 
     for iz in 0..segs {
         for ix in 0..segs {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "subdivided pond planes have at most a few thousand vertices"
+            )]
             let i00 = (iz * stride + ix) as u32;
             let i10 = i00 + 1;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "subdivided pond planes have at most a few thousand vertices"
+            )]
             let i01 = ((iz + 1) * stride + ix) as u32;
             let i11 = i01 + 1;
             // CCW upward-facing triangles (+Y normal).
@@ -196,22 +211,26 @@ fn build_subdivided_plane(half_extent: f32, segments: usize, mat_id: f32) -> Die
 }
 
 /// Builds the subdivided 3D pond-bed grid (`a_face_id = 0.0`) displaced by bathymetry in the vertex shader.
+#[must_use]
 pub fn build_pond_bed_mesh(half_extent: f32, segments: usize) -> DieMesh {
     build_subdivided_plane(half_extent, segments, 0.0)
 }
 
 /// Builds the subdivided living water-skin mesh (`a_face_id = MAT_GLASS`) that undulates softly with swells.
+#[must_use]
 pub fn build_water_skin_mesh(half_extent: f32, segments: usize) -> DieMesh {
     build_subdivided_plane(half_extent, segments, MAT_GLASS)
 }
 
 /// Builds the translucent surface quad (`a_face_id = MAT_GLASS`) centered at origin on `y = 0`.
+#[must_use]
 pub fn build_glass_mesh(half_extent: f32) -> DieMesh {
     build_subdivided_plane(half_extent, 1, MAT_GLASS)
 }
 
 /// Builds a weathered Sunken Stone Ring resting deep inside each Spiral Basin's Quiet Eye.
 /// Unit ring radius `~1.0`, rooted at `y = 0` so scaling by `basin.eye_radius * 0.78` frames the eye.
+#[must_use]
 pub fn build_stone_ring_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
     let stone_count = 9usize;
@@ -272,6 +291,7 @@ pub fn build_stone_ring_mesh() -> DieMesh {
 }
 
 /// Native Pond Inhabitant: Sculpted Origami Calico Koi (facing `+X`, ivory stock with bold vermilion patches & swept fins).
+#[must_use]
 pub fn build_koi_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -340,6 +360,7 @@ pub fn build_koi_mesh() -> DieMesh {
 }
 
 /// Native Pond Inhabitant: Zippy Schooling Minnow / Tadpole (facing `+X`, deep cobalt back, ivory belly, vermilion tail flick).
+#[must_use]
 pub fn build_minnow_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -396,6 +417,7 @@ pub fn build_minnow_mesh() -> DieMesh {
 }
 
 /// Native Pond Inhabitant: Charming Domed-Shell Pond Turtle (facing `+X`, 4 paddling flippers animated in Mode 2).
+#[must_use]
 pub fn build_turtle_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -484,6 +506,7 @@ pub fn build_turtle_mesh() -> DieMesh {
 }
 
 /// Native Deep Basin Inhabitant: Giant Whiskered Mystery Carp / Royal Pond Leviathan (facing `+X`).
+#[must_use]
 pub fn build_leviathan_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -558,19 +581,20 @@ pub fn build_leviathan_mesh() -> DieMesh {
     // Grand sweeping double-lobed ribbon tail!
     let t_root = Vec3::new(-0.72, 0.0, 0.0);
     let t_mid = Vec3::new(-0.92, 0.0, 0.0);
-    let t_u1 = Vec3::new(-1.18, 0.18, 0.15);
-    let t_u2 = Vec3::new(-1.18, 0.18, -0.15);
-    let t_d1 = Vec3::new(-1.14, -0.10, 0.14);
-    let t_d2 = Vec3::new(-1.14, -0.10, -0.14);
-    b.fin_tri(t_root, t_u1, t_mid, MAT_VERMILION, MAT_STOCK);
-    b.fin_tri(t_root, t_u2, t_mid, MAT_VERMILION, MAT_STOCK);
-    b.fin_tri(t_root, t_mid, t_d1, MAT_STOCK, MAT_VERMILION);
-    b.fin_tri(t_root, t_mid, t_d2, MAT_STOCK, MAT_VERMILION);
+    let upper_left = Vec3::new(-1.18, 0.18, 0.15);
+    let upper_right = Vec3::new(-1.18, 0.18, -0.15);
+    let lower_left = Vec3::new(-1.14, -0.10, 0.14);
+    let lower_right = Vec3::new(-1.14, -0.10, -0.14);
+    b.fin_tri(t_root, upper_left, t_mid, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(t_root, upper_right, t_mid, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(t_root, t_mid, lower_left, MAT_STOCK, MAT_VERMILION);
+    b.fin_tri(t_root, t_mid, lower_right, MAT_STOCK, MAT_VERMILION);
 
     b.build()
 }
 
 /// Native Floating Sanctuary: Notched Origami Lily Pad with a Cupped Vermilion Lotus Blossom.
+#[must_use]
 pub fn build_lily_pad_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -634,6 +658,7 @@ pub fn build_lily_pad_mesh() -> DieMesh {
 }
 
 /// Native Pond Bed Flora: Swaying Aquatic Kelp & Reeds anchored in smooth river stones (y = 0 at pond bed).
+#[must_use]
 pub fn build_kelp_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -677,6 +702,7 @@ pub fn build_kelp_mesh() -> DieMesh {
 }
 
 /// Face 1 (Vermilion Offering): Plump Faceted Vermilion Food Pellet (unit radius ~1.0, scaled by pellet).
+#[must_use]
 pub fn build_pellet_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
     let sides = 6usize;
@@ -706,6 +732,7 @@ pub fn build_pellet_mesh() -> DieMesh {
 }
 
 /// Rising Underwater Air Bubble (unit radius ~1.0, scaled small).
+#[must_use]
 pub fn build_bubble_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
     let sides = 6usize;

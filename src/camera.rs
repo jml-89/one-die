@@ -26,6 +26,7 @@ pub enum TapTarget {
 }
 
 /// Intimate, spring-damped cinema camera permanently focused on the single die.
+#[derive(Debug)]
 pub struct DieCamera {
     pub focus: Vec3,
     pub focus_vel: Vec3,
@@ -39,6 +40,7 @@ pub struct DieCamera {
 }
 
 impl DieCamera {
+    #[must_use]
     pub fn new(initial_target: Vec3) -> Self {
         // Elevated 3/4 isometric-cinema framing: shows top face clearly + two side faces for rich 3D volume.
         let base_dir = Vec3::new(0.42, 0.86, 0.56).normalize();
@@ -85,22 +87,19 @@ impl DieCamera {
         let airborne_boost = (die.position.y - 0.5).max(0.0) * 0.72;
         let speed_boost = (die.velocity.length() * 0.075).min(0.65);
         let rest_lean_in = if die.is_resting { -0.18 } else { 0.0 };
-        let world_breath = match world {
-            Some(w) => {
-                let die_xz = Vec2::new(die.position.x, die.position.z);
-                let richness = w.local_richness(die_xz);
-                let deep_open = depth_norm(die_xz) * 0.85;
-                let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
-                let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.22;
-                richness * 0.72
-                    + w.feeding_excitement * 0.32
-                    + w.camera_awe * 0.65
-                    + deep_open
-                    + eye_open
-                    + portal_open
-            }
-            None => 0.0,
-        };
+        let world_breath = world.map_or(0.0, |w| {
+            let die_xz = Vec2::new(die.position.x, die.position.z);
+            let richness = w.local_richness(die_xz);
+            let deep_open = depth_norm(die_xz) * 0.85;
+            let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
+            let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.22;
+            richness * 0.72
+                + w.feeding_excitement * 0.32
+                + w.camera_awe * 0.65
+                + deep_open
+                + eye_open
+                + portal_open
+        });
         let desired_zoom =
             (4.45 + airborne_boost + speed_boost + rest_lean_in + world_breath).clamp(3.95, 7.75);
 
@@ -123,6 +122,7 @@ impl DieCamera {
     }
 
     /// World-space camera eye position with subtle living breathing drift.
+    #[must_use]
     pub fn eye_position(&self) -> Vec3 {
         let breath_x = (self.time * 0.42).sin() * 0.055;
         let breath_y = (self.time * 0.31 + 1.1).cos() * 0.035;
@@ -131,10 +131,12 @@ impl DieCamera {
         self.focus + dir * self.zoom_distance + self.shake
     }
 
+    #[must_use]
     pub fn view_matrix(&self) -> Mat4 {
         Mat4::look_at_rh(self.eye_position(), self.focus + self.shake * 0.35, Vec3::Y)
     }
 
+    #[must_use]
     pub fn projection_matrix(&self, aspect: f32) -> Mat4 {
         // Slightly narrow cinema lens (34 deg vertical FOV) reduces perspective distortion and gives
         // a tactile editorial tabletop feel. On portrait viewports, widen vertical FOV gently so the
@@ -149,6 +151,7 @@ impl DieCamera {
     }
 
     /// Builds a world-space ray `(origin, unit_dir)` from normalized device coordinates `[-1, 1]^2`.
+    #[must_use]
     pub fn screen_ray(&self, ndc: Vec2, aspect: f32) -> (Vec3, Vec3) {
         let inv_vp = (self.projection_matrix(aspect) * self.view_matrix()).inverse();
         let near_p = inv_vp.project_point3(Vec3::new(ndc.x, ndc.y, -1.0));
@@ -160,6 +163,7 @@ impl DieCamera {
     /// Classifies a screen tap in normalized device coordinates `[-1, 1]^2`:
     /// first tests exact intersection against the oriented 3D die, and otherwise projects onto
     /// the tabletop plane `y = 0`.
+    #[must_use]
     pub fn classify_tap(&self, ndc: Vec2, aspect: f32, die: &DiePhysics) -> Option<TapTarget> {
         let (ray_origin, ray_dir) = self.screen_ray(ndc, aspect);
         if ray_dir.length_squared() < 1e-6 {
@@ -189,6 +193,7 @@ impl DieCamera {
 }
 
 /// Exact slab ray–OBB intersection against the die in local coordinates.
+#[must_use]
 pub fn ray_intersect_die(
     ray_origin: Vec3,
     ray_dir: Vec3,
@@ -218,13 +223,13 @@ pub fn ray_intersect_die(
             continue;
         }
         let inv_d = 1.0 / d;
-        let mut t1 = (-half_extent - o) * inv_d;
-        let mut t2 = (half_extent - o) * inv_d;
-        let mut n = -axes[i];
-        if t1 > t2 {
-            std::mem::swap(&mut t1, &mut t2);
-            n = axes[i];
-        }
+        let t_near = (-half_extent - o) * inv_d;
+        let t_far = (half_extent - o) * inv_d;
+        let (t1, t2, n) = if t_near > t_far {
+            (t_far, t_near, axes[i])
+        } else {
+            (t_near, t_far, -axes[i])
+        };
         if t1 > t_min {
             t_min = t1;
             local_normal = n;

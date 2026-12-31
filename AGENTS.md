@@ -59,14 +59,15 @@ Installs the `rustfmt` and `clippy` components, the `wasm32-unknown-unknown` tar
 
 | Command | Equivalent | What it runs |
 | --- | --- | --- |
-| `make ci` | `./scripts/ci.sh` | Full CI suite: `fmt-check`, `test`, `clippy-native`, `clippy-wasm`, `build` |
+| `make ci` | `./scripts/ci.sh` | Full CI suite: `fmt-check`, `test`, `clippy-native`, `clippy-wasm`, `doc`, `build` |
 | `make check` | `./scripts/ci.sh check` | Everything in CI except the release Trunk build |
 | `make fmt` | `./scripts/ci.sh fmt` | `cargo fmt --all` |
 | `make fmt-check` | `./scripts/ci.sh fmt-check` | `cargo fmt --all -- --check` |
-| `make test` | `./scripts/ci.sh test` | `cargo test` |
+| `make test` | `./scripts/ci.sh test` | `cargo test --locked` |
 | `make clippy` | `./scripts/ci.sh clippy` | Native and `wasm32-unknown-unknown` Clippy (`-D warnings`) |
-| `make clippy-native` | `./scripts/ci.sh clippy-native` | `cargo clippy --all-targets -- -D warnings` |
-| `make clippy-wasm` | `./scripts/ci.sh clippy-wasm` | `cargo clippy --target wasm32-unknown-unknown -- -D warnings` |
+| `make clippy-native` | `./scripts/ci.sh clippy-native` | `cargo clippy --locked --all-targets --all-features -- -D warnings` |
+| `make clippy-wasm` | `./scripts/ci.sh clippy-wasm` | `cargo clippy --locked --target wasm32-unknown-unknown --all-features -- -D warnings` |
+| `make doc` | `./scripts/ci.sh doc` | Rustdoc warnings check (`-D warnings`, private items included) on native & wasm32 |
 | `make build` | `./scripts/ci.sh build` | `trunk build --release` |
 | `make serve` | `trunk serve` | Local dev server on `http://127.0.0.1:8080` |
 
@@ -74,5 +75,7 @@ Multiple operations can also be chained with `./scripts/ci.sh`, e.g. `./scripts/
 
 ## Code Quality Notes
 
-- Both native (`--all-targets`) and `wasm32-unknown-unknown` targets must compile with zero Clippy warnings (`-D warnings`), since browser bindings are gated behind `#[cfg(target_arch = "wasm32")]`.
+- Strict `rustc`, `rustdoc`, and `clippy` lints (`all`, `pedantic`, `nursery`, `cargo`, plus targeted restriction and module-hygiene lints) are configured as the baseline in `Cargo.toml` (`[lints.*]`), `clippy.toml`, and `rustfmt.toml`.
+- Both native (`--all-targets --all-features`) and `wasm32-unknown-unknown` targets must pass Clippy and rustdoc with zero warnings (`-D warnings`), since browser bindings are gated behind `#[cfg(target_arch = "wasm32")]`.
+- Never use bare `#[allow(...)]`; when a local override is genuinely required, use `#[expect(..., reason = "...")]` so stale suppressions fail CI automatically.
 - Always run `make fmt` before committing Rust edits so `fmt-check` passes cleanly.

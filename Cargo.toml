@@ -2,7 +2,9 @@
 name = "one-die"
 version = "0.1.0"
 edition = "2021"
+publish = false
 description = "One die. Living risograph ink on paper. Tap to roll. No UI."
+repository = "https://github.com/jml-89/one-die"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -48,6 +50,67 @@ web-sys = { version = "0.3", features = [
     "BiquadFilterType",
     "console",
 ] }
+
+[lints.rust]
+# Strict compiler and module-hygiene baseline (CI runs with -D warnings).
+rust_2018_idioms = { level = "warn", priority = -1 }
+unsafe_code = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+unused_crate_dependencies = "warn"
+missing_debug_implementations = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+single_use_lifetimes = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+noop_method_call = "warn"
+explicit_outlives_requirements = "warn"
+macro_use_extern_crate = "warn"
+meta_variable_misuse = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+invalid_html_tags = "warn"
+bare_urls = "warn"
+
+[lints.clippy]
+# Full strict Clippy groups; intentional project-wide overrides are listed explicitly below.
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+
+# High-signal restriction lints for safety, determinism, and module hygiene.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+exit = "warn"
+lossy_float_literal = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+self_named_module_files = "warn"
+str_to_string = "warn"
+verbose_file_reads = "warn"
+
+# Intentional project-wide exceptions for a 3D math / WebGL2 WASM codebase:
+# 1. `clippy::redundant_pub_crate` (nursery) directly contradicts `rustc`'s `unreachable_pub`.
+#    We enforce `unreachable_pub` so crate-internal items are always explicitly `pub(crate)`.
+redundant_pub_crate = "allow"
+# 2. WASM targets lack native FMA instructions by default, so `f32::mul_add` falls back to
+#    software libm calls (larger/slower WASM) and obscures 3D math expressions.
+suboptimal_flops = "allow"
+# 3. Loop indices, vertex counts, and canvas pixel dimensions are routinely converted to `f32`
+#    in procedural geometry, shaders, and Web Audio synthesis where 24-bit mantissa precision is exact.
+cast_precision_loss = "allow"
 
 [profile.release]
 opt-level = "z"

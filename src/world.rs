@@ -63,6 +63,7 @@ pub enum WorldEvent {
 }
 
 /// Autonomous native species inhabiting the mystery pond beneath the water-skin.
+///
 /// The die is a portal between above and below and never spawns creatures out of thin air;
 /// every inhabitant belongs to its own shoal, drop-off shelf, or deep Spiral Basin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,11 +143,13 @@ pub struct PondCreature {
 
 impl PondCreature {
     /// Unit horizontal forward direction matching `Quat::from_rotation_y(self.heading) * Vec3::X`.
+    #[must_use]
     pub fn forward_xz(&self) -> Vec2 {
         Vec2::new(self.heading.cos(), -self.heading.sin())
     }
 
     /// World transform matrix for rendering this creature.
+    #[must_use]
     pub fn model_matrix(&self) -> Mat4 {
         let ease = ease_out_back(self.emerge);
         let s = (self.base_scale * self.growth * ease.max(0.05)).max(0.02);
@@ -161,6 +164,7 @@ impl PondCreature {
     }
 
     /// Vertex-shader animation parameters `[phase, amp, freq, mode]`.
+    #[must_use]
     pub fn anim_params(&self) -> [f32; 4] {
         let excited = match self.mood {
             CreatureMood::Feeding => 1.45,
@@ -183,7 +187,7 @@ impl PondCreature {
         }
     }
 
-    fn base_cruise_speed(&self) -> f32 {
+    const fn base_cruise_speed(&self) -> f32 {
         match self.kind {
             CreatureKind::Koi => 0.92,
             CreatureKind::Minnow => 1.38,
@@ -192,7 +196,7 @@ impl PondCreature {
         }
     }
 
-    fn turn_rate(&self) -> f32 {
+    const fn turn_rate(&self) -> f32 {
         match self.kind {
             CreatureKind::Koi => 3.5,
             CreatureKind::Minnow => 6.4,
@@ -211,7 +215,7 @@ impl PondCreature {
         base * self.growth.sqrt()
     }
 
-    fn personal_radius(&self) -> f32 {
+    const fn personal_radius(&self) -> f32 {
         match self.kind {
             CreatureKind::Koi => 0.62,
             CreatureKind::Minnow => 0.34,
@@ -250,6 +254,7 @@ impl Default for FoodPellet {
 }
 
 impl FoodPellet {
+    #[must_use]
     pub fn model_matrix(&self, time: f32) -> Mat4 {
         let appear = (self.age / 0.18).clamp(0.0, 1.0);
         let fade_out = ((self.max_age - self.age) / 1.5).clamp(0.0, 1.0);
@@ -266,6 +271,7 @@ impl FoodPellet {
 }
 
 /// A native pond sanctuary: floating notched lotus lily pad beneath the water-skin + swaying kelp grove.
+///
 /// Native pads grow across shallow regions and bloom radiantly when warmed by Face 4's Sunbeam Hearth.
 #[derive(Clone, Copy, Debug)]
 pub struct PondHabitat {
@@ -286,6 +292,7 @@ pub struct PondHabitat {
 }
 
 impl PondHabitat {
+    #[must_use]
     pub fn lily_model_matrix(&self, time: f32) -> Mat4 {
         let ease = ease_out_back(self.rise);
         let bloom_scale = 0.92 + self.bloom * 0.22;
@@ -310,6 +317,7 @@ impl PondHabitat {
         )
     }
 
+    #[must_use]
     pub fn kelp_model_matrix(&self) -> Mat4 {
         let ease = ease_out_back(self.rise);
         let s = (self.scale * ease.max(0.02)).max(0.02);
@@ -325,6 +333,7 @@ impl PondHabitat {
         )
     }
 
+    #[must_use]
     pub fn kelp_anim_params(&self, time: f32, extra_current: f32) -> [f32; 4] {
         let phase = time * (1.45 + extra_current * 1.1) + self.pos_xz.x * 0.9 + self.pos_xz.y * 1.3;
         let amp = 0.075 + self.pulse * 0.065 + extra_current * 0.095;
@@ -345,6 +354,7 @@ pub struct PondBubble {
 }
 
 impl PondBubble {
+    #[must_use]
     pub fn model_matrix(&self, time: f32) -> Mat4 {
         let appear = (self.age / 0.10).clamp(0.0, 1.0);
         let flatten = if self.glass_cling > 0.0 {
@@ -363,6 +373,7 @@ impl PondBubble {
 }
 
 /// Expanding underwater/under-surface ripple ring.
+///
 /// `kind`: `0` = splash / rain / current / sonar reply (cobalt), `1` = food dinner-bell / hearth (vermilion),
 /// `2` = Face-6 Deep Bell / Spiral Basin call wave (double-plate).
 #[derive(Clone, Copy, Debug, Default)]
@@ -379,6 +390,7 @@ pub struct PondRipple {
 }
 
 /// Complete autonomous mystery pond ecosystem beneath the water-skin, mediated by the Portal Die.
+#[derive(Debug)]
 pub struct WorldState {
     pub creatures: Vec<PondCreature>,
     pub pellets: [FoodPellet; MAX_PELLETS],
@@ -442,6 +454,7 @@ pub struct WorldState {
 }
 
 impl WorldState {
+    #[must_use]
     pub fn new() -> Self {
         let mut world = Self {
             creatures: Vec::with_capacity(MAX_CREATURES),
@@ -491,7 +504,8 @@ impl WorldState {
     }
 
     /// Packed Mirror Window & Resonance shader uniform: `[clarity_x, clarity_z, clarity_window, resonance_pulse]`.
-    pub fn portal_clarity_uniform(&self) -> [f32; 4] {
+    #[must_use]
+    pub const fn portal_clarity_uniform(&self) -> [f32; 4] {
         [
             self.clarity_center_xz.x,
             self.clarity_center_xz.y,
@@ -501,6 +515,7 @@ impl WorldState {
     }
 
     /// Packed Sunbeam Hearth & Ink Rain shader uniform: `[hearth_x, hearth_z, hearth_glow, rain_norm]`.
+    #[must_use]
     pub fn portal_hearth_uniform(&self) -> [f32; 4] {
         [
             self.hearth_center_xz.x,
@@ -511,6 +526,7 @@ impl WorldState {
     }
 
     /// Packed Twin Current shader uniform: `[current_x, current_z, dir_x * strength, dir_z * strength]`.
+    #[must_use]
     pub fn portal_current_uniform(&self) -> [f32; 4] {
         [
             self.current_center_xz.x,
@@ -521,16 +537,19 @@ impl WorldState {
     }
 
     /// Vertical meniscus lift imparted to the resting die by creatures brushing beneath the water-skin.
-    pub fn under_nudge_lift(&self) -> f32 {
+    #[must_use]
+    pub const fn under_nudge_lift(&self) -> f32 {
         self.under_nudge_y
     }
 
     /// Gentle surface-normal tilt `(nx, nz)` imparted to the resting die by creatures brushing beneath it.
-    pub fn under_nudge_tilt(&self) -> Vec2 {
+    #[must_use]
+    pub const fn under_nudge_tilt(&self) -> Vec2 {
         self.under_nudge_tilt
     }
 
     /// Gentle horizontal portal current velocity at `pos_xz` (from Face 2's Twin Current).
+    #[must_use]
     pub fn portal_current_flow(&self, pos_xz: Vec2) -> Vec2 {
         if self.current_strength < 0.01 {
             return Vec2::ZERO;
@@ -553,11 +572,13 @@ impl WorldState {
     }
 
     /// Subtle silk-drift applied to the resting die itself when riding Face 2's Twin Current.
+    #[must_use]
     pub fn portal_die_drift(&self, die_xz: Vec2) -> Vec2 {
         self.portal_current_flow(die_xz) * 0.18
     }
 
     /// Local current intensity around a habitat for expressive swaying kelp reeds.
+    #[must_use]
     pub fn habitat_current_boost(&self, pos_xz: Vec2) -> f32 {
         self.portal_current_flow(pos_xz).length().clamp(0.0, 1.0)
     }
@@ -584,6 +605,7 @@ impl WorldState {
     /// Collects up to `MAX_SURFACE_DIMPLES` creatures currently brushing near the underside of the
     /// water-skin so the surface shader can render delicate meniscus bulges right above their backs.
     /// Each entry is `[world_x, world_z, strength (0..1), radius]`.
+    #[must_use]
     pub fn surface_dimples(&self, focus_xz: Vec2) -> [[f32; 4]; MAX_SURFACE_DIMPLES] {
         let mut out = [[0.0_f32; 4]; MAX_SURFACE_DIMPLES];
         let mut candidates: Vec<(f32, [f32; 4])> = Vec::new();
@@ -627,12 +649,12 @@ impl WorldState {
     /// Streams autonomous native pond regions around `die_xz` so every sunlit shelf, drop-off,
     /// and deep Spiral Basin already belongs to its own inhabitants before the die ever arrives.
     fn sync_native_ecology(&mut self, die_xz: Vec2) {
-        let (base_cx, base_cz) = cell_coords(die_xz);
+        let (cell_x, cell_z) = cell_coords(die_xz);
 
         // Hydrate the die's current macro-cell and any adjacent cell whose center/basin is approaching.
         for dz in -1..=1 {
             for dx in -1..=1 {
-                let cell = (base_cx + dx, base_cz + dz);
+                let cell = (cell_x + dx, cell_z + dz);
                 if self.populated_cells.contains(&cell) {
                     continue;
                 }
@@ -669,6 +691,10 @@ impl WorldState {
     }
 
     /// Deterministically populates one autonomous pond region `(cx, cz)` according to its bathymetry.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing regional ecology hydration; slated for decomposition"
+    )]
     fn hydrate_region(&mut self, cell: (i32, i32)) {
         self.populated_cells.push(cell);
         let (cx, cz) = cell;
@@ -883,8 +909,8 @@ impl WorldState {
     fn next_rand(&mut self) -> f32 {
         self.prng_state = self
             .prng_state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
         ((self.prng_state >> 40) as f32) / ((1u32 << 24) as f32)
     }
 
@@ -893,12 +919,14 @@ impl WorldState {
     }
 
     /// Number of currently active uneaten food pellets in the pond.
+    #[must_use]
     pub fn active_pellet_count(&self) -> usize {
         self.pellets.iter().filter(|p| p.active).count()
     }
 
     /// Local pond life richness around `pos_xz` (0..1) so the camera breathes out gently
     /// as native creatures gather around the portal.
+    #[must_use]
     pub fn local_richness(&self, pos_xz: Vec2) -> f32 {
         let mut score = 0.0_f32;
         for c in &self.creatures {
@@ -1001,6 +1029,10 @@ impl WorldState {
     /// - `1 ↔ 6`: Vermilion Offering ↔ The Deep Bell (Sonar & Summons)
     /// - `2 ↔ 5`: Twin Current (Vortex/Drift) ↔ Mirror Window (Clarity & Stillness)
     /// - `3 ↔ 4`: Ink Rain (Play/Shelter) ↔ Sunbeam Hearth (Warmth/Lotus Bloom)
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing 6-face portal settlement dispatcher; slated for decomposition"
+    )]
     pub fn on_die_settled(
         &mut self,
         face: u8,
@@ -1342,6 +1374,10 @@ impl WorldState {
 
     /// Advances autonomous regional ecology, portal fields, pond creatures, food pellets,
     /// habitats, bubbles, Spiral Basin resonance, two-way nudges, and underwater ripples.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing world tick orchestrator; slated for decomposition"
+    )]
     pub fn update(
         &mut self,
         dt: f32,
@@ -1670,6 +1706,10 @@ impl WorldState {
         events
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing creature steering and mood state machine; slated for decomposition"
+    )]
     fn update_creatures(
         &mut self,
         dt: f32,
@@ -1743,7 +1783,7 @@ impl WorldState {
                 }
                 let d = c.pos.distance(p.pos);
                 let score = d + ((p_idx as f32 * 1.73 + c.wander_seed * 9.0).sin() * 0.16);
-                if d < detect_r && best_pellet.map(|(_, bd)| score < bd).unwrap_or(true) {
+                if d < detect_r && best_pellet.is_none_or(|(_, bd)| score < bd) {
                     best_pellet = Some((p_idx, score));
                 }
             }
@@ -2236,14 +2276,14 @@ impl WorldState {
             c.bank += (target_bank - c.bank) * (6.0 * dt).min(1.0);
 
             let fwd = c.forward_xz();
-            let target_vx = fwd.x * desired_speed;
-            let target_vz = fwd.y * desired_speed;
-            let target_vy = ((target_y - c.pos.y) * 2.4).clamp(-1.35, 1.35);
+            let desired_vel = Vec3::new(
+                fwd.x * desired_speed,
+                ((target_y - c.pos.y) * 2.4).clamp(-1.35, 1.35),
+                fwd.y * desired_speed,
+            );
 
             let blend = (4.6 * dt).min(1.0);
-            c.vel.x += (target_vx - c.vel.x) * blend;
-            c.vel.z += (target_vz - c.vel.z) * blend;
-            c.vel.y += (target_vy - c.vel.y) * blend;
+            c.vel += (desired_vel - c.vel) * blend;
 
             c.pos += c.vel * dt;
             let floor_limit = (bed_y(Vec2::new(c.pos.x, c.pos.z)) + 0.36).min(-0.85);
@@ -2336,7 +2376,10 @@ impl WorldState {
         let _ = die_pos;
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pre-existing native creature constructor helper; slated for config struct"
+    )]
     fn spawn_native_creature(
         &mut self,
         kind: CreatureKind,
@@ -2363,8 +2406,7 @@ impl WorldState {
                     let db = Vec2::new(b.pos.x, b.pos.z).distance_squared(pos_xz);
                     da.total_cmp(&db)
                 })
-                .map(|(idx, _)| idx)
-                .unwrap_or(0);
+                .map_or(0, |(idx, _)| idx);
             self.creatures.remove(victim);
         }
 
@@ -2495,7 +2537,7 @@ impl WorldState {
         };
     }
 
-    fn spawn_pond_ripple(
+    const fn spawn_pond_ripple(
         &mut self,
         origin_xz: Vec2,
         kind: u8,
@@ -2543,14 +2585,8 @@ impl Default for WorldState {
     }
 }
 
-fn wrap_angle(mut a: f32) -> f32 {
-    while a > std::f32::consts::PI {
-        a -= std::f32::consts::TAU;
-    }
-    while a < -std::f32::consts::PI {
-        a += std::f32::consts::TAU;
-    }
-    a
+fn wrap_angle(a: f32) -> f32 {
+    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
 fn ease_out_back(t: f32) -> f32 {
@@ -2799,7 +2835,7 @@ mod tests {
     #[test]
     fn resting_calmly_in_spiral_basin_eye_awakens_deep_presence_without_spawning() {
         let mut world = WorldState::new();
-        let basin = crate::pond_field::basin_in_cell(0, 0);
+        let basin = basin_in_cell(0, 0);
         let eye_die = Vec3::new(basin.center.x, 0.5, basin.center.y);
         world.calmness = 0.85;
 

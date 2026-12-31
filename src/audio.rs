@@ -4,13 +4,13 @@ use crate::world::CreatureKind;
 
 /// Pure-Rust procedural Web Audio synthesizer for warm tactile glass-and-pond foley.
 /// Lazily initializes on the first user gesture so browsers never complain about autoplay.
-pub struct DieAudio {
+pub(crate) struct DieAudio {
     ctx: Option<AudioContext>,
     noise_phase: u32,
 }
 
 impl DieAudio {
-    pub fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             ctx: None,
             noise_phase: 0x1357_9BDF,
@@ -38,7 +38,7 @@ impl DieAudio {
     }
 
     /// Tactile lift/flick sound when the die is tapped directly or launched by a glass wave.
-    pub fn play_toss(&mut self, intensity: f32, spininess: f32) {
+    pub(crate) fn play_toss(&mut self, intensity: f32, spininess: f32) {
         let intensity = intensity.clamp(0.25, 1.0);
         let spininess = spininess.clamp(0.0, 1.0);
         let pitch_jitter = 0.92 + self.next_rand() * 0.16;
@@ -117,7 +117,7 @@ impl DieAudio {
     }
 
     /// Living water-skin tap knock + expanding ripple shimmer modulated by pond depth beneath the tap.
-    pub fn play_table_tap(&mut self, depth_norm: f32) {
+    pub(crate) fn play_table_tap(&mut self, depth_norm: f32) {
         let depth = depth_norm.clamp(0.0, 1.0);
         let pitch_jitter = 0.94 + self.next_rand() * 0.12;
         let depth_pitch = 1.0 - depth * 0.34;
@@ -136,7 +136,7 @@ impl DieAudio {
                 .frequency()
                 .exponential_ramp_to_value_at_time(86.0 * depth_pitch * pitch_jitter, now + 0.095);
 
-            let decay = 0.10 + (depth as f64) * 0.09;
+            let decay = 0.10 + f64::from(depth) * 0.09;
             let _ = gain.gain().set_value_at_time(0.0001, now);
             let _ = gain.gain().linear_ramp_to_value_at_time(0.068, now + 0.004);
             let _ = gain
@@ -155,7 +155,7 @@ impl DieAudio {
             now,
             (1380.0 - depth * 460.0) * pitch_jitter,
             0.020,
-            0.075 + (depth as f64) * 0.08,
+            0.075 + f64::from(depth) * 0.08,
             OscillatorType::Sine,
             3000.0 - depth * 1200.0,
         );
@@ -167,12 +167,12 @@ impl DieAudio {
             (325.0 - depth * 95.0) * pitch_jitter,
             (545.0 - depth * 140.0) * pitch_jitter,
             0.026,
-            0.09 + (depth as f64) * 0.04,
+            0.09 + f64::from(depth) * 0.04,
         );
     }
 
     /// Crisp skip in sunlit shallows morphing into a rounder, hollow resonant thrum over deep basins.
-    pub fn play_impact(&mut self, intensity: f32, depth_norm: f32) {
+    pub(crate) fn play_impact(&mut self, intensity: f32, depth_norm: f32) {
         let intensity = intensity.clamp(0.08, 1.0);
         let depth = depth_norm.clamp(0.0, 1.0);
         let pitch_var = 0.88 + self.next_rand() * 0.26;
@@ -208,7 +208,7 @@ impl DieAudio {
             let _ = gain.gain().linear_ramp_to_value_at_time(vol, now + 0.002);
             let _ = gain
                 .gain()
-                .exponential_ramp_to_value_at_time(0.0001, now + 0.040 + (depth as f64) * 0.02);
+                .exponential_ramp_to_value_at_time(0.0001, now + 0.040 + f64::from(depth) * 0.02);
 
             let _ = osc.connect_with_audio_node(&filter);
             let _ = filter.connect_with_audio_node(&gain);
@@ -224,7 +224,7 @@ impl DieAudio {
             now,
             (1560.0 - depth * 560.0 + intensity * 420.0) * pitch_var,
             (0.011 + intensity * 0.024).min(0.036),
-            0.055 + (depth as f64) * 0.095,
+            0.055 + f64::from(depth) * 0.095,
             OscillatorType::Sine,
             3600.0 - depth * 1500.0,
         );
@@ -234,7 +234,7 @@ impl DieAudio {
             osc.set_type(OscillatorType::Sine);
             let start_f = (150.0 - depth * 46.0) * body_var;
             let end_f = (60.0 - depth * 18.0) * body_var;
-            let decay = 0.075 + (depth as f64) * 0.14;
+            let decay = 0.075 + f64::from(depth) * 0.14;
             let _ = osc.frequency().set_value_at_time(start_f, now);
             let _ = osc
                 .frequency()
@@ -332,6 +332,11 @@ impl DieAudio {
         peak_gain: f32,
     ) {
         let sample_rate = ctx.sample_rate();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "short foley buffer duration at audio sample rate is positive and bounded well under u32::MAX"
+        )]
         let len = (sample_rate * duration).max(256.0) as u32;
         let seed_init = self.noise_phase ^ 0x5C5C_7891;
         let _ = self.next_rand();
@@ -358,7 +363,7 @@ impl DieAudio {
                 let _ = filter.frequency().set_value_at_time(520.0, when);
                 let _ = filter
                     .frequency()
-                    .exponential_ramp_to_value_at_time(1100.0, when + duration as f64 * 0.65);
+                    .exponential_ramp_to_value_at_time(1100.0, when + f64::from(duration) * 0.65);
                 let _ = filter.q().set_value_at_time(1.8, when);
 
                 let _ = gain.gain().set_value_at_time(peak_gain, when);
@@ -372,7 +377,11 @@ impl DieAudio {
     }
 
     /// Distinct aquatic signature when the die settles on face 1..=6 and opens a portal transmission.
-    pub fn play_face_settle(&mut self, face: u8, _effect_count: u8) {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing 6-face audio synthesizer dispatcher; slated for decomposition"
+    )]
+    pub(crate) fn play_face_settle(&mut self, face: u8, _effect_count: u8) {
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
@@ -489,12 +498,17 @@ impl DieAudio {
     }
 
     /// Delicate glassy water-droplet plink during Face-3 Ink Rain.
-    pub fn play_rain_drop(&mut self, pitch_norm: f32) {
+    pub(crate) fn play_rain_drop(&mut self, pitch_norm: f32) {
+        const SCALE: [f32; 5] = [587.33, 659.25, 739.99, 880.00, 987.77];
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
         let now = ctx.current_time();
-        const SCALE: [f32; 5] = [587.33, 659.25, 739.99, 880.00, 987.77];
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "pitch_norm is clamped to [0.0, 0.999], yielding an index in 0..SCALE.len()"
+        )]
         let idx =
             ((pitch_norm.clamp(0.0, 0.999) * SCALE.len() as f32) as usize).min(SCALE.len() - 1);
         let base = SCALE[idx];
@@ -502,7 +516,7 @@ impl DieAudio {
     }
 
     /// Subtle cross-portal harmonic shimmer when rolling opposite faces (`1↔6`, `2↔5`, `3↔4`) in sequence.
-    pub fn play_portal_resonance(&mut self, axis: u8) {
+    pub(crate) fn play_portal_resonance(&mut self, axis: u8) {
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
@@ -533,7 +547,7 @@ impl DieAudio {
     }
 
     /// Soft liquid swell when a curious creature or rising Leviathan brushes beneath the resting die.
-    pub fn play_under_surface_nudge(&mut self, is_leviathan: bool) {
+    pub(crate) fn play_under_surface_nudge(&mut self, is_leviathan: bool) {
         let jitter = 0.94 + self.next_rand() * 0.12;
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
@@ -556,7 +570,7 @@ impl DieAudio {
     }
 
     /// Adorable bubbly water-chomp bloop when a pond creature snaps up a food pellet!
-    pub fn play_food_eaten(&mut self, kind: CreatureKind, meals_eaten: u8) {
+    pub(crate) fn play_food_eaten(&mut self, kind: CreatureKind, meals_eaten: u8) {
         let jitter = 0.93 + self.next_rand() * 0.14;
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
@@ -568,7 +582,7 @@ impl DieAudio {
             CreatureKind::Turtle => (260.0, 560.0, 0.040),
             CreatureKind::Leviathan => (185.0, 420.0, 0.052),
         };
-        let plump_shift = (1.0 - (meals_eaten.min(6) as f32) * 0.03).max(0.82);
+        let plump_shift = (1.0 - f32::from(meals_eaten.min(6)) * 0.03).max(0.82);
         Self::schedule_bloop(
             &ctx,
             now,
@@ -580,24 +594,24 @@ impl DieAudio {
     }
 
     /// Soft underwater flutter when nearby fish dart briefly away from a hard glass bounce.
-    pub fn play_creature_startled(&mut self, count: u8) {
+    pub(crate) fn play_creature_startled(&mut self, count: u8) {
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
         let now = ctx.current_time();
-        let vol = (0.014 + (count.min(4) as f32) * 0.004).min(0.030);
+        let vol = (0.014 + f32::from(count.min(4)) * 0.004).min(0.030);
         self.schedule_water_swish(&ctx, now, 0.18, vol);
     }
 
     /// Gentle shimmering aquatic chime as a Face-6 Deep Bell wave echoes back from pond inhabitants.
-    pub fn play_pond_call_echo(&mut self, step: u8) {
+    pub(crate) fn play_pond_call_echo(&mut self, step: u8) {
+        const NOTES: [f32; 8] = [
+            440.00, 493.88, 587.33, 659.25, 739.99, 880.00, 987.77, 1174.66,
+        ];
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
         let now = ctx.current_time();
-        const NOTES: [f32; 8] = [
-            440.00, 493.88, 587.33, 659.25, 739.99, 880.00, 987.77, 1174.66,
-        ];
         let idx = (step.saturating_sub(1) as usize) % NOTES.len();
         Self::schedule_tone(
             &ctx,
@@ -611,7 +625,7 @@ impl DieAudio {
     }
 
     /// Deep serene harmonic chord + rising bubble cascade when a Spiral Basin Quiet Eye awakens.
-    pub fn play_basin_awakened(&mut self) {
+    pub(crate) fn play_basin_awakened(&mut self) {
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
