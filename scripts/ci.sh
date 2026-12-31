@@ -114,26 +114,26 @@ run_fmt_check() {
 }
 
 run_test() {
-  step "Running unit tests"
-  cargo test --locked
+  step "Running unit tests (pure-Rust crates)"
+  cargo test --locked -p one-die-sim -p one-die-presentation
 }
 
 run_clippy_native() {
-  step "Running Clippy (native)"
-  cargo clippy --locked --all-targets --all-features -- -D warnings
+  step "Running Clippy (native: one-die-sim, one-die-presentation)"
+  cargo clippy --locked -p one-die-sim -p one-die-presentation --all-targets --all-features -- -D warnings
 }
 
 run_clippy_wasm() {
   require_wasm_target
-  step "Running Clippy (wasm32)"
-  cargo clippy --locked --target wasm32-unknown-unknown --all-features -- -D warnings
+  step "Running Clippy (wasm32: full workspace)"
+  cargo clippy --locked --workspace --target wasm32-unknown-unknown --all-features -- -D warnings
 }
 
 run_doc() {
   require_wasm_target
-  step "Checking rustdoc (native & wasm32)"
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items --target wasm32-unknown-unknown
+  step "Checking rustdoc (native pure crates & wasm32 full workspace)"
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked -p one-die-sim -p one-die-presentation --no-deps --document-private-items
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items --target wasm32-unknown-unknown
 }
 
 run_build() {

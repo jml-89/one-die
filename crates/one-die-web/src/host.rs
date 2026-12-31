@@ -1,30 +1,52 @@
+//! Wasm-world Anti-Corruption Layer: DOM lifecycle, input queuing, monotonic host clock,
+//! browser crypto seeding, and composition of sim, presentation, WebGL2, and Web Audio.
+
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use glam::Vec2;
+use one_die_audio_webaudio::WebAudioPlayer;
+use one_die_presentation::{AudioPlanner, DieCamera, SceneExtractor};
+use one_die_render_webgl::RisographRenderer;
+use one_die_sim::{FixedStepDriver, RenderAlpha, SimCommand, Simulation};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{
     console, HtmlCanvasElement, KeyboardEvent, PointerEvent, WebGl2RenderingContext, Window,
 };
 
-use crate::audio::DieAudio;
-use crate::camera::{DieCamera, TapTarget};
-use crate::physics::DiePhysics;
-use crate::pond_field::depth_norm;
-use crate::renderer::RisographRenderer;
-use crate::world::{WorldEvent, WorldState};
+/// Normalized host input queued inside DOM callbacks and drained deterministically on the frame tick.
+#[derive(Clone, Copy, Debug)]
+enum HostInput {
+    PointerTap { ndc: Vec2 },
+    KeyboardRoll,
+}
 
-struct AppState {
+struct HostApp {
     window: Window,
     canvas: HtmlCanvasElement,
-    die: DiePhysics,
-    world: WorldState,
+    sim: Simulation,
+    step_driver: FixedStepDriver,
     camera: DieCamera,
+    audio_planner: AudioPlanner,
+    audio_player: WebAudioPlayer,
     renderer: RisographRenderer,
-    audio: DieAudio,
+    input_queue: VecDeque<HostInput>,
     last_time_ms: Option<f64>,
-    elapsed_sec: f32,
+    last_alpha: RenderAlpha,
+    presentation_time_sec: f64,
+}
+
+fn host_seed() -> u64 {
+    let mut bytes = [0u8; 8];
+    if getrandom::getrandom(&mut bytes).is_ok() {
+        let seed = u64::from_le_bytes(bytes);
+        if seed != 0 {
+            return seed;
+        }
+    }
+    0xD1B5_4A32_D192_ED03
 }
 
 fn canvas_pixel_size(canvas: &HtmlCanvasElement, window: &Window) -> (u32, u32) {
@@ -39,10 +61,9 @@ fn canvas_pixel_size(canvas: &HtmlCanvasElement, window: &Window) -> (u32, u32) 
     ((css_w * dpr).round() as u32, (css_h * dpr).round() as u32)
 }
 
-impl AppState {
+impl HostApp {
     fn sync_canvas_size(&mut self) {
         let (target_w, target_h) = canvas_pixel_size(&self.canvas, &self.window);
-
         if self.canvas.width() != target_w || self.canvas.height() != target_h {
             self.canvas.set_width(target_w);
             self.canvas.set_height(target_h);
@@ -55,84 +76,83 @@ impl AppState {
         }
     }
 
-    fn handle_tap(&mut self, tap_ndc: Vec2) {
-        self.world.on_user_tap();
-        let aspect = (self.canvas.width().max(1) as f32) / (self.canvas.height().max(1) as f32);
-        match self.camera.classify_tap(tap_ndc, aspect, &self.die) {
-            Some(TapTarget::Die(hit)) => {
-                let fb = self.die.tap_die(hit.world_point, hit.world_normal);
-                self.audio.play_toss(fb.intensity, fb.spininess);
-            }
-            Some(TapTarget::Table(world_xz)) => {
-                self.die.tap_table(world_xz);
-                self.audio.play_table_tap(depth_norm(world_xz));
-            }
-            None => {
-                let fb = self.die.roll(None);
-                self.audio.play_toss(fb.intensity, fb.spininess);
-            }
-        }
+    fn aspect_ratio(&self) -> f32 {
+        (self.canvas.width().max(1) as f32) / (self.canvas.height().max(1) as f32)
     }
 
-    fn trigger_keyboard_roll(&mut self) {
-        self.world.on_user_tap();
-        let fb = self.die.roll(None);
-        self.audio.play_toss(fb.intensity, fb.spininess);
+    fn enqueue_input(&mut self, input: HostInput) {
+        // Wake Web Audio immediately inside the synchronous browser user-gesture callback.
+        self.audio_player.unlock();
+        self.input_queue.push_back(input);
+    }
+
+    fn drain_inputs_into_sim(&mut self) {
+        if self.input_queue.is_empty() {
+            return;
+        }
+        let aspect = self.aspect_ratio();
+        let die_pose = SceneExtractor::interpolated_die_pose(
+            self.sim.prev_snapshot(),
+            self.sim.curr_snapshot(),
+            self.last_alpha,
+        );
+        while let Some(input) = self.input_queue.pop_front() {
+            let cmd = match input {
+                HostInput::PointerTap { ndc } => {
+                    self.camera
+                        .tap_to_command(ndc, aspect, die_pose.position, die_pose.orientation)
+                }
+                HostInput::KeyboardRoll => SimCommand::Roll {
+                    tap_world_dir: None,
+                },
+            };
+            self.sim.enqueue(cmd);
+        }
     }
 
     fn frame(&mut self, now_ms: f64) {
         self.sync_canvas_size();
 
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "frame delta is clamped to [0.0, 0.05] seconds before narrowing to f32"
-        )]
-        let dt = self.last_time_ms.map_or(1.0 / 60.0, |prev| {
-            ((now_ms - prev) * 0.001).clamp(0.0, 0.05) as f32
+        let raw_dt_sec = self.last_time_ms.map_or(0.0, |prev_ms| {
+            let delta_ms = now_ms - prev_ms;
+            if delta_ms.is_finite() && delta_ms > 0.0 {
+                delta_ms * 0.001
+            } else {
+                0.0
+            }
         });
         self.last_time_ms = Some(now_ms);
-        self.elapsed_sec += dt;
 
-        let events = self.die.step_with_world(dt, Some(&mut self.world));
-        for toss in events.wave_tosses {
-            self.audio.play_toss(toss.intensity, toss.spininess);
-        }
-        for ev in events.impacts {
-            self.audio.play_impact(ev.intensity, ev.depth_norm);
-        }
-        for wev in events.world_events {
-            match wev {
-                WorldEvent::FaceSettled { face, effect_count } => {
-                    self.audio.play_face_settle(face, effect_count);
-                }
-                WorldEvent::FoodEaten { kind, meals_eaten } => {
-                    self.audio.play_food_eaten(kind, meals_eaten);
-                }
-                WorldEvent::CreatureStartled { count } => {
-                    self.audio.play_creature_startled(count);
-                }
-                WorldEvent::PondCallEcho { step } => {
-                    self.audio.play_pond_call_echo(step);
-                }
-                WorldEvent::RainDrop { pitch_norm } => {
-                    self.audio.play_rain_drop(pitch_norm);
-                }
-                WorldEvent::PortalResonance { axis } => {
-                    self.audio.play_portal_resonance(axis);
-                }
-                WorldEvent::UnderSurfaceNudge { is_leviathan } => {
-                    self.audio.play_under_surface_nudge(is_leviathan);
-                }
-                WorldEvent::BasinAwakened => {
-                    self.audio.play_basin_awakened();
-                }
-            }
-        }
+        // Translate queued browser inputs into world-space domain commands before stepping sim.
+        self.drain_inputs_into_sim();
 
-        self.camera
-            .update_with_world(&self.die, Some(&self.world), dt);
-        self.renderer
-            .render(&self.die, &self.world, &self.camera, self.elapsed_sec);
+        // Advance simulation on the deterministic multi-rate fixed clock (120 / 60 / 15 Hz).
+        let step = self.sim.step_realtime(&mut self.step_driver, raw_dt_sec);
+        self.last_alpha = step.alpha;
+        self.presentation_time_sec += step.clamped_dt_sec;
+
+        // Dispatch domain events through the pure audio planner into Web Audio.
+        let audio_cmds = self.audio_planner.plan_events(&step.events);
+        self.audio_player.play_batch(&audio_cmds);
+
+        // Update cinema camera using the sanitized host frame delta.
+        self.camera.update(
+            &self.sim.curr_snapshot().die,
+            Some(&self.sim.curr_snapshot().world),
+            step.clamped_dt_sec,
+        );
+
+        // Extract an interpolated backend-agnostic RenderFrame and submit to WebGL2.
+        let aspect = self.aspect_ratio();
+        let frame = SceneExtractor::extract(
+            self.sim.prev_snapshot(),
+            self.sim.curr_snapshot(),
+            step.alpha,
+            &self.camera,
+            aspect,
+            self.presentation_time_sec,
+        );
+        self.renderer.render(&frame);
     }
 }
 
@@ -168,26 +188,27 @@ pub(crate) fn run() -> Result<(), JsValue> {
         .ok_or_else(|| JsValue::from_str("WebGL2 is not available"))?
         .dyn_into::<WebGl2RenderingContext>()?;
 
-    let die = DiePhysics::new();
-    let world = WorldState::new();
-    let camera = DieCamera::new(die.position);
+    let sim = Simulation::with_seed(host_seed());
+    let camera = DieCamera::new(sim.curr_snapshot().die.position);
     let renderer = RisographRenderer::new(gl, init_w.cast_signed(), init_h.cast_signed())
         .map_err(|e| JsValue::from_str(&e))?;
-    let audio = DieAudio::new();
 
-    let state = Rc::new(RefCell::new(AppState {
+    let state = Rc::new(RefCell::new(HostApp {
         window: window.clone(),
         canvas: canvas.clone(),
-        die,
-        world,
+        sim,
+        step_driver: FixedStepDriver::default(),
         camera,
+        audio_planner: AudioPlanner::new(),
+        audio_player: WebAudioPlayer::new(),
         renderer,
-        audio,
+        input_queue: VecDeque::new(),
         last_time_ms: None,
-        elapsed_sec: 0.0,
+        last_alpha: RenderAlpha::ONE,
+        presentation_time_sec: 0.0,
     }));
 
-    // Tap / click the die directly for hit-point torque impulses, or the table to send out a wave.
+    // Pointer taps normalize DOM client coordinates to NDC and enqueue for the next sim tick.
     {
         let state = Rc::clone(&state);
         let canvas_for_cb = canvas.clone();
@@ -202,7 +223,9 @@ pub(crate) fn run() -> Result<(), JsValue> {
                 clippy::cast_possible_truncation,
                 reason = "normalized device coordinates in [-1, 1] fit cleanly in f32"
             )]
-            state.borrow_mut().handle_tap(Vec2::new(x as f32, y as f32));
+            state.borrow_mut().enqueue_input(HostInput::PointerTap {
+                ndc: Vec2::new(x as f32, y as f32),
+            });
         });
         canvas.add_event_listener_with_callback(
             "pointerdown",
@@ -211,7 +234,7 @@ pub(crate) fn run() -> Result<(), JsValue> {
         on_pointer_down.forget();
     }
 
-    // Space / Enter keyboard support for accessibility and desktop play.
+    // Space / Enter keyboard support enqueues a roll command cleanly.
     {
         let state = Rc::clone(&state);
         let on_key_down = Closure::<dyn FnMut(KeyboardEvent)>::new(move |ev: KeyboardEvent| {
@@ -221,7 +244,7 @@ pub(crate) fn run() -> Result<(), JsValue> {
             let code = ev.code();
             if code == "Space" || code == "Enter" {
                 ev.prevent_default();
-                state.borrow_mut().trigger_keyboard_roll();
+                state.borrow_mut().enqueue_input(HostInput::KeyboardRoll);
             }
         });
         window.add_event_listener_with_callback("keydown", on_key_down.as_ref().unchecked_ref())?;

@@ -1,10 +1,14 @@
 [workspace]
 members = [
-    ".",
     "crates/one-die-sim",
     "crates/one-die-presentation",
     "crates/one-die-render-webgl",
     "crates/one-die-audio-webaudio",
+    "crates/one-die-web",
+]
+default-members = [
+    "crates/one-die-sim",
+    "crates/one-die-presentation",
 ]
 resolver = "2"
 
@@ -81,62 +85,6 @@ suboptimal_flops = "allow"
 # 3. Loop indices, vertex counts, and canvas pixel dimensions are routinely converted to `f32`
 #    in procedural geometry, shaders, and Web Audio synthesis where 24-bit mantissa precision is exact.
 cast_precision_loss = "allow"
-
-[package]
-name = "one-die"
-version.workspace = true
-edition.workspace = true
-publish = false
-description = "One die. Living risograph ink on paper. Tap to roll. No UI."
-repository.workspace = true
-
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[dependencies]
-glam = { workspace = true }
-getrandom = { workspace = true }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { workspace = true, features = ["js"] }
-wasm-bindgen = { workspace = true }
-js-sys = { workspace = true }
-console_error_panic_hook = { workspace = true }
-web-sys = { workspace = true, features = [
-    "Window",
-    "Document",
-    "Element",
-    "DomRect",
-    "HtmlCanvasElement",
-    "WebGl2RenderingContext",
-    "WebGlProgram",
-    "WebGlShader",
-    "WebGlBuffer",
-    "WebGlVertexArrayObject",
-    "WebGlTexture",
-    "WebGlFramebuffer",
-    "WebGlRenderbuffer",
-    "WebGlUniformLocation",
-    "EventTarget",
-    "PointerEvent",
-    "KeyboardEvent",
-    "Performance",
-    "AudioContext",
-    "AudioDestinationNode",
-    "AudioNode",
-    "AudioParam",
-    "AudioBuffer",
-    "AudioBufferSourceNode",
-    "OscillatorNode",
-    "OscillatorType",
-    "GainNode",
-    "BiquadFilterNode",
-    "BiquadFilterType",
-    "console",
-] }
-
-[lints]
-workspace = true
 
 [profile.release]
 opt-level = "z"
