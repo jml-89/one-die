@@ -1,19 +1,21 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::physics::TABLE_WAVE_SPEED;
+use crate::pond_field::{attractor_flow, bed_gradient, bed_y, nearest_basin, SpiralBasin};
 
-/// Depth of the sunken pond floor below the `y = 0` glass pane.
+/// Nominal shallow pond floor depth constant (kept for compatibility; actual depth varies via `pond_field::bed_y`).
 pub const POND_BED_Y: f32 = -2.4;
-/// Vertical placement of the translucent glass pane just beneath the die's `y = 0` resting contact.
+/// Vertical placement of the living water-skin plane just beneath the die's resting contact.
 pub const GLASS_PANE_Y: f32 = -0.002;
-/// Vertical placement of floating lily pads just beneath the underside of the glass.
+/// Vertical placement of floating lily pads just beneath the underside of the water-skin.
 pub const LILY_PAD_Y: f32 = -0.14;
 
 pub const MAX_CREATURES: usize = 36;
 pub const MAX_PELLETS: usize = 24;
 pub const MAX_HABITATS: usize = 16;
-pub const MAX_BUBBLES: usize = 40;
+pub const MAX_BUBBLES: usize = 48;
 pub const MAX_POND_RIPPLES: usize = 12;
+pub const MAX_SURFACE_DIMPLES: usize = 8;
 
 /// Expansion speed of a Face-6 Grand Pond Call Wave in world units per second.
 pub const POND_CALL_SPEED: f32 = 4.0;
@@ -22,13 +24,25 @@ pub const POND_CALL_MAX_AGE: f32 = 2.9;
 /// Pond ecosystem events emitted for audio and tactile feedback.
 #[derive(Clone, Copy, Debug)]
 pub enum WorldEvent {
-    FaceSettled { face: u8, spawned_count: u8 },
-    FoodEaten { kind: CreatureKind, meals_eaten: u8 },
-    CreatureStartled { count: u8 },
-    PondCallEcho { step: u8 },
+    FaceSettled {
+        face: u8,
+        spawned_count: u8,
+    },
+    FoodEaten {
+        kind: CreatureKind,
+        meals_eaten: u8,
+    },
+    CreatureStartled {
+        count: u8,
+    },
+    PondCallEcho {
+        step: u8,
+    },
+    /// Emitted when the player lets the die rest calmly inside a Spiral Basin's Quiet Eye.
+    BasinAwakened,
 }
 
-/// Species living beneath the glass pane in the mystery pond.
+/// Species living beneath the water-skin in the mystery pond.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreatureKind {
     /// Face 2: Graceful calico Koi swimmer.
@@ -49,6 +63,10 @@ pub enum CreatureMood {
     Feeding,
     Startled,
     HappyWiggle,
+    /// Minnow darting briefly toward a nearby Spiral Basin and looping back to guide the player.
+    Scouting,
+    /// Calm, hypnotic slow circular orbit near a Spiral Basin's Quiet Eye.
+    Reverence,
 }
 
 /// A living 3D creature swimming in the mystery pond beneath the glass pane.
@@ -112,6 +130,8 @@ impl PondCreature {
             CreatureMood::Feeding => 1.45,
             CreatureMood::HappyWiggle => 1.85,
             CreatureMood::Startled => 1.65,
+            CreatureMood::Scouting => 1.35,
+            CreatureMood::Reverence => 0.62,
             CreatureMood::Curious => 0.90,
             CreatureMood::Cruise => 1.0,
         };
@@ -250,10 +270,13 @@ impl PondHabitat {
         let s = (self.scale * ease.max(0.02)).max(0.02);
         let rot = Quat::from_rotation_y(self.yaw + 0.7);
         let kelp_xz = self.pos_xz + self.kelp_offset_xz;
+        let floor_y = bed_y(kelp_xz);
+        // Stretch kelp gracefully in deeper water so reeds still sway up visibly from the bed.
+        let depth_stretch = ((-floor_y) / 2.4).clamp(0.85, 1.85);
         Mat4::from_scale_rotation_translation(
-            Vec3::new(s, s * (0.35 + 0.65 * self.rise), s),
+            Vec3::new(s, s * depth_stretch * (0.35 + 0.65 * self.rise), s),
             rot,
-            Vec3::new(kelp_xz.x, POND_BED_Y, kelp_xz.y),
+            Vec3::new(kelp_xz.x, floor_y, kelp_xz.y),
         )
     }
 
@@ -264,7 +287,7 @@ impl PondHabitat {
     }
 }
 
-/// Tiny faceted air bubble rising through the pond until it clings briefly and pops under the glass.
+/// Tiny faceted air bubble rising through the pond until it clings briefly and pops under the surface.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PondBubble {
     pub pos: Vec3,
@@ -294,7 +317,7 @@ impl PondBubble {
     }
 }
 
-/// Expanding underwater/under-glass ripple ring.
+/// Expanding underwater/under-surface ripple ring.
 /// `kind`: `0` = splash / bubble pop (cobalt), `1` = food dinner-bell (vermilion), `2` = Face-6 grand call wave.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PondRipple {
@@ -309,7 +332,7 @@ pub struct PondRipple {
     pub active: bool,
 }
 
-/// Complete living mystery pond ecosystem growing beneath the glass pane as the die rolls.
+/// Complete living mystery pond ecosystem growing beneath the water-skin as the die rolls.
 pub struct WorldState {
     pub creatures: Vec<PondCreature>,
     pub pellets: [FoodPellet; MAX_PELLETS],
@@ -319,16 +342,27 @@ pub struct WorldState {
     bubble_cursor: usize,
     pub pond_ripples: [PondRipple; MAX_POND_RIPPLES],
     ripple_cursor: usize,
-    /// Last settled face (1..=6, or 0 before first roll) used to tint the glass settle halo.
+    /// Last settled face (1..=6, or 0 before first roll) used to tint the settle halo.
     pub last_settled_face: u8,
-    /// Decaying 0..1 celebratory camera breath when a Giant Leviathan or big feast triggers.
+    /// Decaying 0..1 celebratory camera breath when a Giant Leviathan or Spiral Basin awakens.
     pub camera_awe: f32,
     /// Decaying 0..1 excitement across the pond right after food is dropped.
     pub feeding_excitement: f32,
+    /// Invisible water calmness (`0.0` agitated by frantic tapping .. `1.0` crystal-clear stillness).
+    pub calmness: f32,
+    /// Nearest Spiral Basin weird attractor to the die.
+    pub active_basin: SpiralBasin,
+    /// Smooth `0..1` stillness accumulation while the die rests inside `active_basin`'s Quiet Eye.
+    pub basin_eye_charge: f32,
+    /// Decaying `0..1` luminous bloom emitted when a Spiral Basin awakens.
+    pub basin_awakening_pulse: f32,
     /// Total settled rolls that have enriched the pond.
     pub total_creations: u64,
     next_creature_id: u64,
     elapsed_time: f32,
+    last_tap_time: f32,
+    basin_bubble_timer: f32,
+    awakened_basins: Vec<u64>,
     prng_state: u64,
     eat_audio_cooldown: f32,
     startle_audio_cooldown: f32,
@@ -348,15 +382,78 @@ impl WorldState {
             last_settled_face: 0,
             camera_awe: 0.0,
             feeding_excitement: 0.0,
+            calmness: 0.68,
+            active_basin: nearest_basin(Vec2::ZERO),
+            basin_eye_charge: 0.0,
+            basin_awakening_pulse: 0.0,
             total_creations: 0,
             next_creature_id: 1,
             elapsed_time: 0.0,
+            last_tap_time: -10.0,
+            basin_bubble_timer: 0.0,
+            awakened_basins: Vec::new(),
             prng_state: 0x51A7_9E37_4B2C_1D0F,
             eat_audio_cooldown: 0.0,
             startle_audio_cooldown: 0.0,
         };
         world.seed_mystery_pond();
         world
+    }
+
+    /// Records a user tap/roll cadence event: rapid impatient tapping briefly stirs the water,
+    /// while unhurried single rolls leave the water-skin serene and receptive.
+    pub fn on_user_tap(&mut self) {
+        let since_last = self.elapsed_time - self.last_tap_time;
+        self.last_tap_time = self.elapsed_time;
+        let agitation = if since_last < 0.55 {
+            0.24
+        } else if since_last < 1.35 {
+            0.12
+        } else {
+            0.05
+        };
+        self.calmness = (self.calmness - agitation).clamp(0.08, 1.0);
+        // Rapid taps interrupt stillness accumulation inside a Quiet Eye.
+        if since_last < 0.85 {
+            self.basin_eye_charge *= 0.45;
+        }
+    }
+
+    /// Collects up to `MAX_SURFACE_DIMPLES` creatures currently brushing near the underside of the
+    /// water-skin so the surface shader can render delicate meniscus bulges right above their backs.
+    /// Each entry is `[world_x, world_z, strength (0..1), radius]`.
+    pub fn surface_dimples(&self, focus_xz: Vec2) -> [[f32; 4]; MAX_SURFACE_DIMPLES] {
+        let mut out = [[0.0_f32; 4]; MAX_SURFACE_DIMPLES];
+        let mut candidates: Vec<(f32, [f32; 4])> = Vec::new();
+        for c in &self.creatures {
+            // Only near-surface swimmers visibly dimple the underside of the water-skin.
+            if c.pos.y < -0.82 {
+                continue;
+            }
+            let cxz = Vec2::new(c.pos.x, c.pos.z);
+            let dist_sq = cxz.distance_squared(focus_xz);
+            if dist_sq > 144.0 {
+                continue;
+            }
+            let proximity = ((c.pos.y + 0.82) / 0.60).clamp(0.0, 1.0);
+            let calm_boost = 0.65 + self.calmness * 0.45;
+            let strength = (proximity * proximity * calm_boost * c.emerge).clamp(0.0, 1.0);
+            if strength < 0.04 {
+                continue;
+            }
+            let radius = match c.kind {
+                CreatureKind::Leviathan => 0.95 * c.growth,
+                CreatureKind::Turtle => 0.56 * c.growth,
+                CreatureKind::Koi => 0.52 * c.growth,
+                CreatureKind::Minnow => 0.34 * c.growth,
+            };
+            candidates.push((strength, [cxz.x, cxz.y, strength, radius]));
+        }
+        candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (slot, (_, item)) in candidates.into_iter().take(MAX_SURFACE_DIMPLES).enumerate() {
+            out[slot] = item;
+        }
+        out
     }
 
     /// Seeds a subtle, welcoming starter cast beneath the glass so the pond motif reads on frame 1.
@@ -675,11 +772,12 @@ impl WorldState {
             }
 
             // === FACE 6: GIANT MYSTERY LEVIATHAN + ROYAL SNACK & POND CALL! ===
-            // From the deep shadows rises a grand whiskered royal carp, accompanied by 3 royal
+            // From the deep indigo shadows rises a grand whiskered royal carp, accompanied by 3 royal
             // pellets and a sweeping Pond Call Wave that summons the entire ecosystem to gather!
             6 => {
                 let heading = yaw + self.rand_range(-0.6, 0.6);
-                let spawn_pos = Vec3::new(pos_xz.x, -1.90, pos_xz.y);
+                let deep_y = (bed_y(pos_xz) + 0.55).clamp(-5.1, -1.85);
+                let spawn_pos = Vec3::new(pos_xz.x, deep_y, pos_xz.y);
                 let scale = self.rand_range(0.96, 1.12);
                 self.spawn_creature_at(CreatureKind::Leviathan, spawn_pos, heading, scale, 0.0);
 
@@ -694,7 +792,7 @@ impl WorldState {
                 for _ in 0..7 {
                     let ox = self.rand_range(-0.65, 0.65);
                     let oz = self.rand_range(-0.65, 0.65);
-                    let y = self.rand_range(-1.85, -0.75);
+                    let y = self.rand_range(deep_y, -0.75);
                     let r = self.rand_range(0.055, 0.09);
                     self.spawn_bubble(Vec3::new(pos_xz.x + ox, y, pos_xz.y + oz), r);
                 }
@@ -711,7 +809,8 @@ impl WorldState {
         events
     }
 
-    /// Advances all pond creatures, food pellets, habitats, bubbles, and underwater ripples.
+    /// Advances all pond creatures, food pellets, habitats, bubbles, Spiral Basin resonance,
+    /// and underwater ripples.
     pub fn update(
         &mut self,
         dt: f32,
@@ -725,6 +824,10 @@ impl WorldState {
         let mut events = Vec::new();
         let die_xz = Vec2::new(die_pos.x, die_pos.z);
 
+        // Update active Spiral Basin weird attractor & local calmness cadence.
+        let die_attr = attractor_flow(die_xz, self.elapsed_time);
+        self.active_basin = die_attr.basin;
+
         self.camera_awe *= (-0.95 * dt).exp();
         if self.camera_awe < 0.004 {
             self.camera_awe = 0.0;
@@ -733,23 +836,118 @@ impl WorldState {
         if self.feeding_excitement < 0.004 {
             self.feeding_excitement = 0.0;
         }
+        self.basin_awakening_pulse *= (-0.65 * dt).exp();
+        if self.basin_awakening_pulse < 0.004 {
+            self.basin_awakening_pulse = 0.0;
+        }
         self.eat_audio_cooldown = (self.eat_audio_cooldown - dt).max(0.0);
         self.startle_audio_cooldown = (self.startle_audio_cooldown - dt).max(0.0);
 
-        // 1. Update floating food pellets.
+        // Water naturally clarifies when the player slows down and lets rolls breathe.
+        let calm_rate = if die_is_resting {
+            0.14 + die_attr.in_eye * 0.14
+        } else {
+            0.035
+        };
+        self.calmness = (self.calmness + calm_rate * dt).clamp(0.08, 1.0);
+
+        // Spiral Basin Quiet Eye stillness awakening & slow mineral-spring bubble columns!
+        if die_attr.dist_to_basin < self.active_basin.eye_radius * 2.8 {
+            self.basin_bubble_timer -= dt;
+            if self.basin_bubble_timer <= 0.0 {
+                let rate = if die_attr.in_eye > 0.35 { 0.42 } else { 0.95 };
+                self.basin_bubble_timer = rate + self.next_rand() * 0.45;
+                let ang = self.next_rand() * std::f32::consts::TAU;
+                let ring_r = self.active_basin.eye_radius * (0.55 + self.next_rand() * 0.35);
+                let bx = self.active_basin.center.x + ang.cos() * ring_r;
+                let bz = self.active_basin.center.y + ang.sin() * ring_r;
+                let by = bed_y(Vec2::new(bx, bz)) + 0.25;
+                let br = self.rand_range(0.042, 0.072);
+                self.spawn_bubble(Vec3::new(bx, by, bz), br);
+            }
+        }
+
+        let basin_id = self.active_basin.id();
+        let already_awakened = self.awakened_basins.contains(&basin_id);
+        if die_is_resting && die_attr.in_eye > 0.55 && self.calmness > 0.52 {
+            let charge_rate = if already_awakened { 0.16 } else { 0.44 };
+            let prev_charge = self.basin_eye_charge;
+            self.basin_eye_charge = (self.basin_eye_charge + charge_rate * dt).min(1.0);
+
+            if !already_awakened && prev_charge < 1.0 && self.basin_eye_charge >= 1.0 {
+                if self.awakened_basins.len() >= 24 {
+                    self.awakened_basins.remove(0);
+                }
+                self.awakened_basins.push(basin_id);
+                self.basin_awakening_pulse = 1.0;
+                self.camera_awe = 1.0;
+                events.push(WorldEvent::BasinAwakened);
+
+                // Luminous double-plate shimmer bloom from the sunken stone ring!
+                self.spawn_pond_ripple(
+                    self.active_basin.center,
+                    2,
+                    POND_CALL_SPEED * 0.85,
+                    POND_CALL_MAX_AGE * 1.15,
+                    1.15,
+                );
+
+                // Ring of rising paper-white bubbles climbing up out of the deep eye.
+                let ring_y = bed_y(self.active_basin.center) + 0.30;
+                for k in 0..10 {
+                    let a = (k as f32 / 10.0) * std::f32::consts::TAU;
+                    let r = self.active_basin.eye_radius * 0.72;
+                    let bpos = Vec3::new(
+                        self.active_basin.center.x + a.cos() * r,
+                        ring_y + (k as f32 * 0.14),
+                        self.active_basin.center.y + a.sin() * r,
+                    );
+                    self.spawn_bubble(bpos, 0.068);
+                }
+
+                // Summon a vast silent Leviathan rising slowly from the indigo floor if none is nearby.
+                let has_local_leviathan = self.creatures.iter().any(|c| {
+                    c.kind == CreatureKind::Leviathan
+                        && Vec2::new(c.pos.x, c.pos.z).distance(self.active_basin.center) < 9.5
+                });
+                if !has_local_leviathan {
+                    let heading = self.rand_range(0.0, std::f32::consts::TAU);
+                    let deep_start = (bed_y(self.active_basin.center) + 0.55).max(-5.4);
+                    self.spawn_creature_at(
+                        CreatureKind::Leviathan,
+                        Vec3::new(
+                            self.active_basin.center.x,
+                            deep_start,
+                            self.active_basin.center.y,
+                        ),
+                        heading,
+                        1.14,
+                        0.0,
+                    );
+                }
+            }
+        } else {
+            self.basin_eye_charge = (self.basin_eye_charge - dt * 0.35).max(0.0);
+        }
+
+        // 1. Update floating food pellets (drifting softly with the pond's subtle spiral currents!).
         for pellet in &mut self.pellets {
             if !pellet.active {
                 continue;
             }
             pellet.age += dt;
             pellet.pulse *= (-2.8 * dt).exp();
-            // Gentle drag in water & buoyancy spring toward `target_depth` just beneath the glass.
+            let pxz = Vec2::new(pellet.pos.x, pellet.pos.z);
+            let p_flow = attractor_flow(pxz, self.elapsed_time).flow_xz;
+            // Gentle drag in water & buoyancy spring toward `target_depth` just beneath the surface.
             let buoy_acc = (pellet.target_depth - pellet.pos.y) * 9.5 - pellet.vel.y * 5.0;
             pellet.vel.y += buoy_acc * dt;
+            pellet.vel.x += p_flow.x * 0.85 * dt;
+            pellet.vel.z += p_flow.y * 0.85 * dt;
             pellet.vel.x *= (-2.6 * dt).exp();
             pellet.vel.z *= (-2.6 * dt).exp();
             pellet.pos += pellet.vel * dt;
-            pellet.pos.y = pellet.pos.y.clamp(POND_BED_Y + 0.25, -0.14);
+            pellet.pos.y = pellet.pos.y.clamp(bed_y(pxz) + 0.25, -0.14);
 
             if pellet.age >= pellet.max_age {
                 pellet.active = false;
@@ -845,21 +1043,22 @@ impl WorldState {
         // 4. Steer & animate all living pond creatures!
         self.update_creatures(dt, die_pos, die_xz, die_is_resting, die_speed, &mut events);
 
-        // 5. Update rising bubbles (they cling briefly to the underside of the glass and pop!).
+        // 5. Update rising bubbles (drifting with unseen currents, clinging briefly under the water-skin).
         let mut pop_spots: Vec<Vec2> = Vec::new();
         for b in &mut self.bubbles {
             if !b.active {
                 continue;
             }
             b.age += dt;
+            let b_flow = attractor_flow(Vec2::new(b.pos.x, b.pos.z), self.elapsed_time).flow_xz;
             let wobble = Vec2::new(
                 (self.elapsed_time * 3.4 + b.wobble_seed * 11.0).sin(),
                 (self.elapsed_time * 2.9 + b.wobble_seed * 7.3).cos(),
             ) * 0.14;
             if b.pos.y < -0.06 {
                 b.pos.y += b.rise_speed * dt;
-                b.pos.x += wobble.x * dt;
-                b.pos.z += wobble.y * dt;
+                b.pos.x += (wobble.x + b_flow.x * 0.45) * dt;
+                b.pos.z += (wobble.y + b_flow.y * 0.45) * dt;
             } else {
                 b.pos.y = -0.055;
                 b.glass_cling += dt;
@@ -890,7 +1089,7 @@ impl WorldState {
             return;
         }
 
-        // Snapshot positions/velocities/kinds for clean O(N^2) separation & minnow schooling (N <= 36).
+        // Snapshot positions/velocities/kinds for clean O(N^2) separation, minnow schooling, and Leviathan parting.
         let mut snap_pos = [Vec3::ZERO; MAX_CREATURES];
         let mut snap_vel = [Vec3::ZERO; MAX_CREATURES];
         let mut snap_kind = [CreatureKind::Koi; MAX_CREATURES];
@@ -907,6 +1106,12 @@ impl WorldState {
         let mut new_ripples: Vec<(Vec2, u8, f32, f32, f32)> = Vec::new();
         let elapsed = self.elapsed_time;
         let excitement = self.feeding_excitement;
+        let calmness = self.calmness;
+        let basin = self.active_basin;
+        let dist_die_to_basin = die_xz.distance(basin.center);
+
+        // Calmness lifts shy creatures closer to the water-skin; frantic tapping sends them deeper!
+        let calm_depth_shift = (calmness - 0.55) * 0.62;
 
         for i in 0..n {
             let c = &mut self.creatures[i];
@@ -943,6 +1148,8 @@ impl WorldState {
             } else if c.mood == CreatureMood::HappyWiggle && c.mood_timer <= 0.0 {
                 c.mood = CreatureMood::Curious;
                 c.mood_timer = 3.2;
+            } else if c.mood == CreatureMood::Scouting && c.mood_timer <= 0.0 {
+                c.mood = CreatureMood::Cruise;
             }
 
             if best_pellet.is_some()
@@ -956,14 +1163,32 @@ impl WorldState {
                 c.mood_timer = 3.8;
             }
 
-            // Decide desired 3D target velocity based on mood & ecosystem forces.
+            // Decide desired 3D target velocity based on mood & ecosystem sensing forces.
             let mut steer_xz = Vec2::ZERO;
-            let mut target_y = c.preferred_depth;
+            let mut target_y = c.preferred_depth + calm_depth_shift;
             let mut desired_speed = c.base_cruise_speed();
 
             let c_xz = Vec2::new(c.pos.x, c.pos.z);
+            let local_bed = bed_y(c_xz);
             let to_die_xz = die_xz - c_xz;
             let dist_to_die = to_die_xz.length();
+            let to_basin_xz = basin.center - c_xz;
+            let dist_to_basin = to_basin_xz.length();
+
+            // Check Reverence trigger near a Spiral Basin's Quiet Eye (especially Turtles & calm Koi).
+            let near_eye = dist_to_basin < basin.eye_radius * 1.45 && dist_to_die < 5.2;
+            if near_eye
+                && best_pellet.is_none()
+                && c.mood != CreatureMood::Startled
+                && c.mood != CreatureMood::HappyWiggle
+                && (c.kind == CreatureKind::Turtle
+                    || (c.kind == CreatureKind::Koi && calmness > 0.58))
+            {
+                c.mood = CreatureMood::Reverence;
+                c.mood_timer = 1.4;
+            } else if c.mood == CreatureMood::Reverence && (!near_eye || c.mood_timer <= 0.0) {
+                c.mood = CreatureMood::Cruise;
+            }
 
             match c.mood {
                 CreatureMood::Feeding => {
@@ -1005,22 +1230,70 @@ impl WorldState {
                     }
                 }
                 CreatureMood::Startled => {
-                    // Maintain burst away briefly before smoothly re-engaging.
+                    // Maintain burst away briefly & dip lower before smoothly re-engaging.
                     let fwd = c.forward_xz();
                     steer_xz += fwd * 1.4;
-                    target_y = (c.preferred_depth - 0.35).max(POND_BED_Y + 0.40);
+                    target_y = (c.preferred_depth - 0.55).max(local_bed + 0.42);
                     desired_speed *= 1.65;
                 }
                 CreatureMood::HappyWiggle => {
-                    // Joyful little tight arc right under the glass after a meal!
+                    // Joyful little tight arc right under the water-skin after a meal!
                     let fwd = c.forward_xz();
                     let perp = Vec2::new(-fwd.y, fwd.x);
                     steer_xz += fwd * 0.9 + perp * 1.3;
-                    target_y = -0.34;
+                    target_y = -0.32;
                     desired_speed *= 1.15;
                 }
+                CreatureMood::Scouting => {
+                    // Minnow Sensing Behavior: dart briskly toward the nearest Spiral Basin out to
+                    // the edge of vision (~3.4 units ahead of the die), hover briefly, then loop back!
+                    let basin_dir = (basin.center - die_xz).normalize_or_zero();
+                    let scout_target = if c.mood_timer > 1.35 {
+                        // Outward dash toward the unseen basin bearing.
+                        die_xz + basin_dir * 3.35
+                    } else {
+                        // Glance back toward the die so the player notices the beckoning loop!
+                        die_xz + basin_dir * 0.85
+                    };
+                    let to_scout = scout_target - c_xz;
+                    let sd = to_scout.length();
+                    if sd > 0.2 {
+                        steer_xz += (to_scout / sd) * 2.1;
+                    } else {
+                        // Little hovering figure-8 at the beckoning tip.
+                        let perp = Vec2::new(-basin_dir.y, basin_dir.x);
+                        steer_xz += perp * (elapsed * 3.0 + c.wander_seed * 6.0).sin() * 1.2;
+                    }
+                    target_y = (-0.42 + calm_depth_shift * 0.5).clamp(-0.75, -0.26);
+                    desired_speed *= if c.mood_timer > 1.35 { 1.42 } else { 1.05 };
+                }
+                CreatureMood::Reverence => {
+                    // Turtle & Calm Koi Sensing Behavior: slow, hypnotic circular orbit inside
+                    // the Quiet Eye, signaling a hidden threshold directly beneath the die.
+                    let anchor = if dist_die_to_basin < basin.eye_radius * 1.35 {
+                        basin.center.lerp(die_xz, 0.35)
+                    } else {
+                        basin.center
+                    };
+                    let to_a = anchor - c_xz;
+                    let da = to_a.length().max(0.05);
+                    let radial = to_a / da;
+                    let tangent = Vec2::new(-radial.y, radial.x) * basin.spin;
+                    let ring_r = match c.kind {
+                        CreatureKind::Turtle => 0.92,
+                        CreatureKind::Koi => 1.35,
+                        _ => 1.15,
+                    };
+                    let pull = ((da - ring_r) * 1.1).clamp(-1.0, 1.5);
+                    steer_xz += tangent * 1.25 + radial * pull;
+                    target_y = match c.kind {
+                        CreatureKind::Turtle => -0.44,
+                        _ => -0.58,
+                    };
+                    desired_speed *= 0.58;
+                }
                 CreatureMood::Curious => {
-                    // Circle slowly right underneath the die, rising close to the glass to peer up!
+                    // Circle slowly right underneath the die, rising close to dimple the water-skin!
                     let orbit_r = match c.kind {
                         CreatureKind::Leviathan => 1.55,
                         CreatureKind::Turtle => 1.05,
@@ -1034,12 +1307,13 @@ impl WorldState {
                         let pull = ((dist_to_die - orbit_r) * 0.95).clamp(-1.2, 2.0);
                         steer_xz += tangent * 1.15 + radial * pull;
                     }
-                    // Rise close to the underside of the glass!
+                    // Calmness lets curious creatures brush closer to the underside of the water-skin!
+                    let rise_bonus = (calmness - 0.45).max(0.0) * 0.14;
                     target_y = match c.kind {
-                        CreatureKind::Leviathan => -0.78,
-                        CreatureKind::Turtle => -0.32,
-                        CreatureKind::Koi => -0.36,
-                        CreatureKind::Minnow => -0.30,
+                        CreatureKind::Leviathan => -0.78 + rise_bonus,
+                        CreatureKind::Turtle => -0.32 + rise_bonus * 0.6,
+                        CreatureKind::Koi => -0.34 + rise_bonus * 0.6,
+                        CreatureKind::Minnow => -0.28 + rise_bonus * 0.5,
                     };
                     desired_speed *= 0.92;
 
@@ -1054,6 +1328,10 @@ impl WorldState {
                         c.wander_seed * std::f32::consts::TAU + (t * 0.7).sin() * 1.6 + t * 0.28;
                     steer_xz += Vec2::new(wander_angle.cos(), wander_angle.sin()) * 0.85;
 
+                    // Subtle drift along the pond's living weird-attractor current.
+                    let local_flow = attractor_flow(c_xz, elapsed);
+                    steer_xz += local_flow.flow_xz * 0.55;
+
                     // Gentle attraction toward the die (stronger as `die_affinity` or `excitement` grows!).
                     let comfort_r = (3.8 - c.die_affinity * 1.5 - excitement * 0.8).clamp(1.3, 4.0);
                     if dist_to_die > comfort_r {
@@ -1061,18 +1339,49 @@ impl WorldState {
                             ((dist_to_die - comfort_r) * 0.42 * (0.65 + c.die_affinity))
                                 .clamp(0.0, 2.3);
                         steer_xz += (to_die_xz / dist_to_die) * pull_strength;
-                        // Catch up a little quicker if the player rolled far across the glass!
+                        // Catch up a little quicker if the player rolled far across the pond!
                         if dist_to_die > 6.5 {
                             desired_speed *= 1.45;
                         }
                     } else if dist_to_die < 2.2
                         && die_is_resting
-                        && ((elapsed * 0.5 + c.wander_seed * 13.0).sin() > 0.78
-                            || excitement > 0.35)
+                        && ((elapsed * 0.5 + c.wander_seed * 13.0).sin() > 0.76
+                            || excitement > 0.35
+                            || calmness > 0.82)
                     {
-                        // Periodically get curious and swim up near the glass to stare at the die!
+                        // Periodically get curious and swim up to dimple the water-skin under the die!
                         c.mood = CreatureMood::Curious;
                         c.mood_timer = 2.6 + c.die_affinity * 2.2;
+                    }
+
+                    // Minnow Scouting trigger: periodically beckon toward an approaching Spiral Basin!
+                    if c.kind == CreatureKind::Minnow
+                        && (3.2..=18.0).contains(&dist_die_to_basin)
+                        && dist_to_die < 4.5
+                        && c.id % 2 == 0
+                        && (elapsed * 0.42 + c.wander_seed * 19.0).sin() > 0.86
+                    {
+                        c.mood = CreatureMood::Scouting;
+                        c.mood_timer = 3.2;
+                    }
+
+                    // Koi Drop-Off Hesitation: when approaching a steep underwater shelf drop-off,
+                    // slow and pace briefly sideways along the cliff edge so the player reads the depth seam!
+                    if c.kind == CreatureKind::Koi {
+                        let grad = bed_gradient(c_xz);
+                        let grad_mag = grad.length();
+                        if grad_mag > 0.28 {
+                            let shallow_dir = grad / grad_mag;
+                            let heading_deeper = -c.forward_xz().dot(shallow_dir);
+                            if heading_deeper > 0.15 {
+                                let seam_tangent = Vec2::new(-shallow_dir.y, shallow_dir.x)
+                                    * if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                                let caution = ((grad_mag - 0.28) * 2.2).clamp(0.0, 1.0)
+                                    * (1.0 - c.die_affinity * 0.35);
+                                steer_xz += (seam_tangent * 1.15 + shallow_dir * 0.45) * caution;
+                                desired_speed *= 1.0 - caution * 0.32;
+                            }
+                        }
                     }
 
                     // Gentle cozy drift around nearby lily pads & kelp sanctuaries!
@@ -1089,21 +1398,27 @@ impl WorldState {
                         }
                     }
 
-                    // If the die is actively tumbling nearby, perk up and rise slightly to watch!
+                    // If the die is actively tumbling nearby, perk up; otherwise breathe with water calmness!
                     if !die_is_resting && die_speed > 1.2 && dist_to_die < 4.5 {
-                        target_y = (c.preferred_depth + 0.22).min(-0.36);
+                        target_y = (c.preferred_depth + 0.18 + calm_depth_shift * 0.4).min(-0.34);
                     } else {
-                        target_y =
-                            c.preferred_depth + (elapsed * 0.8 + c.wander_seed * 9.0).sin() * 0.14;
+                        target_y = c.preferred_depth
+                            + calm_depth_shift
+                            + (elapsed * 0.8 + c.wander_seed * 9.0).sin() * 0.14;
+                    }
+                    // In very deep basins, Leviathans love cruising majestically deeper in the indigo veil.
+                    if c.kind == CreatureKind::Leviathan && local_bed < -3.6 {
+                        target_y -= ((-local_bed - 3.6) * 0.32).min(0.95);
                     }
                 }
             }
 
-            // Personal-space separation + Minnow schooling boids forces.
+            // Personal-space separation + Minnow schooling boids + Parting for the Leviathan!
             let mut sep = Vec2::ZERO;
             let mut align = Vec2::ZERO;
             let mut coh_sum = Vec2::ZERO;
             let mut school_neighbors = 0usize;
+            let mut parted_by_deep = false;
 
             for j in 0..n {
                 if i == j {
@@ -1117,6 +1432,20 @@ impl WorldState {
                     sep += (diff / dist) * ((min_sep - dist) / min_sep) * 2.1;
                 }
 
+                // Parting for the Deep: smaller fish gracefully peel outward and tuck lower
+                // ahead of a Giant Leviathan's entrance!
+                if c.kind != CreatureKind::Leviathan
+                    && snap_kind[j] == CreatureKind::Leviathan
+                    && dist_sq > 1e-4
+                    && dist_sq < 3.1 * 3.1
+                {
+                    let dist = dist_sq.sqrt();
+                    let away = diff / dist;
+                    let part_w = ((3.1 - dist) / 3.1).powi(2);
+                    sep += away * (part_w * 2.6);
+                    parted_by_deep = true;
+                }
+
                 // Minnows form cohesive, aligned little darting schools!
                 if c.kind == CreatureKind::Minnow
                     && snap_kind[j] == CreatureKind::Minnow
@@ -1128,8 +1457,15 @@ impl WorldState {
                 }
             }
 
+            if parted_by_deep && c.mood != CreatureMood::Feeding {
+                target_y -= 0.28;
+            }
+
             steer_xz += sep;
-            if school_neighbors > 0 && c.mood != CreatureMood::Feeding {
+            if school_neighbors > 0
+                && c.mood != CreatureMood::Feeding
+                && c.mood != CreatureMood::Scouting
+            {
                 let inv = 1.0 / school_neighbors as f32;
                 let align_dir = (align * inv).normalize_or_zero();
                 let coh_dir = ((coh_sum * inv) - c_xz).normalize_or_zero();
@@ -1164,7 +1500,8 @@ impl WorldState {
             c.vel.y += (target_vy - c.vel.y) * blend;
 
             c.pos += c.vel * dt;
-            c.pos.y = c.pos.y.clamp(POND_BED_Y + 0.34, -0.22);
+            let floor_limit = (bed_y(Vec2::new(c.pos.x, c.pos.z)) + 0.36).min(-0.85);
+            c.pos.y = c.pos.y.clamp(floor_limit, -0.22);
 
             // Nose pitch tracks vertical climb/dive cleanly.
             let horiz_spd = Vec2::new(c.vel.x, c.vel.z).length().max(0.25);
@@ -1605,6 +1942,86 @@ mod tests {
         assert!(
             echoes >= 2,
             "Face-6 pond call wave should echo across existing pond life, got {echoes}"
+        );
+    }
+
+    #[test]
+    fn rapid_taps_agitate_water_and_stillness_restores_calmness() {
+        let mut world = WorldState::new();
+        let start = world.calmness;
+        for _ in 0..4 {
+            world.on_user_tap();
+            world.update(0.10, Vec3::new(0.0, 0.5, 0.0), false, 2.0, &[]);
+        }
+        let agitated = world.calmness;
+        assert!(
+            agitated < start - 0.30,
+            "rapid taps should agitate water calmness ({start} -> {agitated})"
+        );
+
+        for _ in 0..240 {
+            world.update(1.0 / 60.0, Vec3::new(0.0, 0.5, 0.0), true, 0.0, &[]);
+        }
+        assert!(
+            world.calmness > agitated + 0.35,
+            "letting the die rest should clarify calmness ({agitated} -> {})",
+            world.calmness
+        );
+    }
+
+    #[test]
+    fn resting_calmly_in_spiral_basin_eye_awakens_deep_presence_and_turtle_reverence() {
+        let mut world = WorldState::new();
+        let basin = crate::pond_field::basin_in_cell(0, 0);
+        let eye_die = Vec3::new(basin.center.x, 0.5, basin.center.y);
+
+        // Spawn a turtle right in the Quiet Eye and verify Reverence + Quiet Eye awakening.
+        world.on_die_settled(5, eye_die, 0.0, Vec2::X);
+        world.calmness = 0.85;
+
+        let mut awakened = false;
+        let mut saw_reverence = false;
+        for _ in 0..200 {
+            let evs = world.update(1.0 / 60.0, eye_die, true, 0.0, &[]);
+            if evs.iter().any(|e| matches!(e, WorldEvent::BasinAwakened)) {
+                awakened = true;
+            }
+            if world
+                .creatures
+                .iter()
+                .any(|c| c.kind == CreatureKind::Turtle && c.mood == CreatureMood::Reverence)
+            {
+                saw_reverence = true;
+            }
+        }
+
+        assert!(
+            awakened,
+            "calm stillness inside the Quiet Eye should awaken the Spiral Basin"
+        );
+        assert!(
+            saw_reverence,
+            "turtle inside Quiet Eye should enter Reverence orbit"
+        );
+        assert!(
+            world
+                .creatures
+                .iter()
+                .any(|c| c.kind == CreatureKind::Leviathan),
+            "awakening the Spiral Basin should summon a deep Leviathan"
+        );
+    }
+
+    #[test]
+    fn near_surface_creatures_produce_water_skin_dimples() {
+        let mut world = WorldState::new();
+        world.creatures[0].pos = Vec3::new(0.4, -0.30, -0.2);
+        world.creatures[0].emerge = 1.0;
+        let dimples = world.surface_dimples(Vec2::ZERO);
+        assert!(
+            dimples[0][2] > 0.35,
+            "near-surface creature should produce a visible water-skin dimple: {:?}",
+            dimples[0]
         );
     }
 }
