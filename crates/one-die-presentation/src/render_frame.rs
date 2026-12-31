@@ -831,7 +831,7 @@ fn compute_surface_dimple(
 
 fn lily_model_matrix(h: &HabitatSnapshot, time: f32) -> Mat4 {
     let ease = ease_out_back(h.rise);
-    let bloom_scale = 0.92 + h.bloom * 0.22;
+    let bloom_scale = 0.96 + h.bloom * 0.12;
     let s = (h.scale * bloom_scale * ease.max(0.02)).max(0.02);
     let phase = h.pos_xz.x * 1.3 + h.pos_xz.y * 1.9;
     let gentle_bob = (time * 1.45 + phase).sin() * 0.015;
@@ -854,7 +854,7 @@ fn lily_model_matrix(h: &HabitatSnapshot, time: f32) -> Mat4 {
 
 fn duckweed_model_matrix(h: &HabitatSnapshot, time: f32) -> Mat4 {
     let ease = ease_out_back(h.rise);
-    let s = (h.scale * (0.85 + h.bloom * 0.18) * ease.max(0.02)).max(0.02);
+    let s = (h.scale * (0.94 + h.bloom * 0.08) * ease.max(0.02)).max(0.02);
     let phase = h.pos_xz.x * 1.7 - h.pos_xz.y * 1.4;
     let offset_ang = h.yaw + 2.1;
     let drift_dist = if h.has_lily_pad { 0.72 } else { 0.34 };
