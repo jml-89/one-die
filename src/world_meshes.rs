@@ -2,11 +2,14 @@ use glam::Vec3;
 
 use crate::die_mesh::{DieMesh, VERTEX_STRIDE_FLOATS};
 
-/// Material IDs stored in `a_face_id` for 3D world props (distinct from tabletop 0.0 and die 1..6).
+/// Material IDs stored in `a_face_id` for 3D underwater pond meshes (distinct from pond bed 0.0,
+/// die 1..6, and glass pane 20.0).
 pub const MAT_STOCK: f32 = 10.0;
 pub const MAT_VERMILION: f32 = 11.0;
 pub const MAT_COBALT: f32 = 12.0;
 pub const MAT_CHARCOAL: f32 = 13.0;
+/// Material ID for the translucent glass pane resting at `y ≈ 0` above the pond.
+pub const MAT_GLASS: f32 = 20.0;
 
 struct MeshBuilder {
     vertices: Vec<f32>,
@@ -41,6 +44,72 @@ impl MeshBuilder {
         self.tri(a, c, d, mat_id);
     }
 
+    /// Emits a thin double-sided diamond/quad fin so fins read cleanly from every 3D angle.
+    fn fin_quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, mat_top: f32, mat_bot: f32) {
+        self.quad(a, b, c, d, mat_top);
+        self.quad(a, d, c, b, mat_bot);
+    }
+
+    /// Emits a thin double-sided triangle fin.
+    fn fin_tri(&mut self, a: Vec3, b: Vec3, c: Vec3, mat_top: f32, mat_bot: f32) {
+        self.tri(a, b, c, mat_top);
+        self.tri(a, c, b, mat_bot);
+    }
+
+    /// Emits a faceted 4-point cross-section loft along the X axis (`+X` nose to `-X` tail).
+    /// Each ring is `[top, left(+Z), bottom, right(-Z)]`.
+    fn loft_x_rings(&mut self, rings: &[[Vec3; 4]], top_mats: &[f32], bot_mats: &[f32]) {
+        for seg in 0..(rings.len() - 1) {
+            let f = rings[seg]; // front (+X side)
+            let b = rings[seg + 1]; // back (-X side)
+            let mt = top_mats[seg];
+            let mb = bot_mats[seg];
+            // Top-left (+Y, +Z): outward normal points (+Y, +Z).
+            self.quad(f[0], b[0], b[1], f[1], mt);
+            // Bottom-left (-Y, +Z): outward normal points (-Y, +Z).
+            self.quad(f[1], b[1], b[2], f[2], mb);
+            // Bottom-right (-Y, -Z): outward normal points (-Y, -Z).
+            self.quad(f[2], b[2], b[3], f[3], mb);
+            // Top-right (+Y, -Z): outward normal points (+Y, -Z).
+            self.quad(f[3], b[3], b[0], f[0], mt);
+        }
+    }
+
+    /// Caps a 4-point ring to a nose tip (`front = true` faces `+X`, `false` faces `-X`).
+    fn cap_x_ring(&mut self, ring: [Vec3; 4], tip: Vec3, front: bool, mat_top: f32, mat_bot: f32) {
+        if front {
+            self.tri(tip, ring[0], ring[1], mat_top);
+            self.tri(tip, ring[1], ring[2], mat_bot);
+            self.tri(tip, ring[2], ring[3], mat_bot);
+            self.tri(tip, ring[3], ring[0], mat_top);
+        } else {
+            self.tri(tip, ring[1], ring[0], mat_top);
+            self.tri(tip, ring[2], ring[1], mat_bot);
+            self.tri(tip, ring[3], ring[2], mat_bot);
+            self.tri(tip, ring[0], ring[3], mat_top);
+        }
+    }
+
+    /// Emits a small faceted cube/gem centered at `c` with half-size `r` (great for crisp eyes!).
+    fn tiny_octa(&mut self, c: Vec3, r: f32, mat_id: f32) {
+        let px = c + Vec3::new(r, 0.0, 0.0);
+        let nx = c + Vec3::new(-r, 0.0, 0.0);
+        let py = c + Vec3::new(0.0, r, 0.0);
+        let ny = c + Vec3::new(0.0, -r, 0.0);
+        let pz = c + Vec3::new(0.0, 0.0, r);
+        let nz = c + Vec3::new(0.0, 0.0, -r);
+
+        self.tri(py, pz, px, mat_id);
+        self.tri(py, px, nz, mat_id);
+        self.tri(py, nz, nx, mat_id);
+        self.tri(py, nx, pz, mat_id);
+
+        self.tri(ny, px, pz, mat_id);
+        self.tri(ny, nz, px, mat_id);
+        self.tri(ny, nx, nz, mat_id);
+        self.tri(ny, pz, nx, mat_id);
+    }
+
     /// Emits a vertical regular n-gon frustum from `(y0, r0)` to `(y1, r1)` with optional caps.
     #[allow(clippy::too_many_arguments)]
     fn frustum(
@@ -67,43 +136,11 @@ impl MeshBuilder {
             let b1 = ring(y0, r0, next);
             let t0 = ring(y1, r1, i);
             let t1 = ring(y1, r1, next);
-            // Outward CCW winding when looking from outside: b0 -> b1 -> t1 -> t0
             self.quad(b0, b1, t1, t0, mat_id);
-
             if cap_top && r1 > 1e-4 {
                 self.tri(Vec3::new(0.0, y1, 0.0), t0, t1, mat_id);
             }
             if cap_bottom && r0 > 1e-4 {
-                self.tri(Vec3::new(0.0, y0, 0.0), b1, b0, mat_id);
-            }
-        }
-    }
-
-    /// Emits a pyramid from an n-gon ring at `(y0, r0)` up to apex `(0, y_apex, 0)`.
-    #[allow(clippy::too_many_arguments)]
-    fn pyramid(
-        &mut self,
-        sides: usize,
-        y0: f32,
-        r0: f32,
-        y_apex: f32,
-        angle_offset: f32,
-        cap_bottom: bool,
-        mat_id: f32,
-    ) {
-        let step = std::f32::consts::TAU / sides as f32;
-        let apex = Vec3::new(0.0, y_apex, 0.0);
-        let ring = |i: usize| {
-            let a = angle_offset + (i as f32) * step;
-            Vec3::new(a.cos() * r0, y0, -a.sin() * r0)
-        };
-
-        for i in 0..sides {
-            let next = (i + 1) % sides;
-            let b0 = ring(i);
-            let b1 = ring(next);
-            self.tri(b0, b1, apex, mat_id);
-            if cap_bottom {
                 self.tri(Vec3::new(0.0, y0, 0.0), b1, b0, mat_id);
             }
         }
@@ -117,235 +154,486 @@ impl MeshBuilder {
     }
 }
 
-/// Face 1: Sculpted origami Sun-Blossom (slender charcoal stem, cobalt leaves, 6 cupped vermilion petals).
-pub fn build_blossom_mesh() -> DieMesh {
+/// Builds a 4-point diamond cross-section at `x` with vertical bounds `(y_top, y_bot)` and half-width `w`.
+fn x_ring(x: f32, y_top: f32, y_bot: f32, w: f32) -> [Vec3; 4] {
+    let ym = (y_top + y_bot) * 0.5;
+    [
+        Vec3::new(x, y_top, 0.0),
+        Vec3::new(x, ym, w),
+        Vec3::new(x, y_bot, 0.0),
+        Vec3::new(x, ym, -w),
+    ]
+}
+
+/// Builds the translucent glass pane quad (`a_face_id = MAT_GLASS`) centered at origin on `y = 0`.
+pub fn build_glass_mesh(half_extent: f32) -> DieMesh {
+    let e = half_extent;
+    let corners = [
+        Vec3::new(-e, 0.0, -e),
+        Vec3::new(-e, 0.0, e),
+        Vec3::new(e, 0.0, e),
+        Vec3::new(e, 0.0, -e),
+    ];
+    let mut vertices = Vec::with_capacity(4 * VERTEX_STRIDE_FLOATS);
+    for c in corners {
+        vertices.extend_from_slice(&[c.x, c.y, c.z, 0.0, 1.0, 0.0, c.x, c.y, c.z, MAT_GLASS]);
+    }
+    let indices = vec![0, 1, 2, 0, 2, 3];
+    DieMesh { vertices, indices }
+}
+
+/// Face 2: Sculpted Origami Calico Koi (facing `+X`, ivory stock with bold vermilion patches & swept fins).
+pub fn build_koi_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
-    // Grounded calyx disk & stem.
-    b.frustum(6, 0.0, 0.14, 0.06, 0.08, 0.0, true, true, MAT_COBALT);
-    b.frustum(6, 0.05, 0.042, 0.38, 0.032, 0.0, false, false, MAT_CHARCOAL);
-    b.frustum(6, 0.35, 0.055, 0.42, 0.11, 0.0, false, true, MAT_COBALT);
+    let rings = [
+        x_ring(0.32, 0.075, -0.065, 0.115),  // head crown
+        x_ring(0.14, 0.125, -0.100, 0.165),  // plump shoulders
+        x_ring(-0.08, 0.115, -0.090, 0.135), // mid-saddle
+        x_ring(-0.28, 0.068, -0.055, 0.068), // tail taper
+        x_ring(-0.42, 0.036, -0.030, 0.028), // peduncle
+    ];
+    let top_mats = [MAT_VERMILION, MAT_STOCK, MAT_VERMILION, MAT_COBALT];
+    let bot_mats = [MAT_STOCK, MAT_STOCK, MAT_STOCK, MAT_STOCK];
 
-    // Two folded cobalt origami leaves sprouting mid-stem.
-    for side in [0.0_f32, std::f32::consts::PI] {
-        let ca = side.cos();
-        let sa = side.sin();
-        let dir = Vec3::new(ca, 0.0, -sa);
-        let perp = Vec3::new(sa, 0.0, ca);
+    b.loft_x_rings(&rings, &top_mats, &bot_mats);
+    b.cap_x_ring(
+        rings[0],
+        Vec3::new(0.45, 0.01, 0.0),
+        true,
+        MAT_STOCK,
+        MAT_STOCK,
+    );
+    b.cap_x_ring(
+        rings[4],
+        Vec3::new(-0.46, 0.0, 0.0),
+        false,
+        MAT_VERMILION,
+        MAT_STOCK,
+    );
 
-        let root = Vec3::new(0.0, 0.16, 0.0) + dir * 0.03;
-        let tip = Vec3::new(0.0, 0.29, 0.0) + dir * 0.26;
-        let mid_l = Vec3::new(0.0, 0.24, 0.0) + dir * 0.13 + perp * 0.075;
-        let mid_r = Vec3::new(0.0, 0.24, 0.0) + dir * 0.13 - perp * 0.075;
-        let spine = Vec3::new(0.0, 0.21, 0.0) + dir * 0.14;
+    // Expressive charcoal eyes on both sides of the snout.
+    b.tiny_octa(Vec3::new(0.33, 0.038, 0.088), 0.026, MAT_CHARCOAL);
+    b.tiny_octa(Vec3::new(0.33, 0.038, -0.088), 0.026, MAT_CHARCOAL);
 
-        // Upper and lower leaf facets so it stays solid from every camera angle.
-        b.tri(root, mid_r, spine, MAT_COBALT);
-        b.tri(root, spine, mid_l, MAT_COBALT);
-        b.tri(spine, mid_r, tip, MAT_COBALT);
-        b.tri(spine, tip, mid_l, MAT_COBALT);
-
-        b.tri(root, spine, mid_r, MAT_STOCK);
-        b.tri(root, mid_l, spine, MAT_STOCK);
-        b.tri(spine, tip, mid_r, MAT_STOCK);
-        b.tri(spine, mid_l, tip, MAT_STOCK);
+    // Graceful swept pectoral fins (left +Z and right -Z).
+    for sign in [1.0_f32, -1.0] {
+        let root_f = Vec3::new(0.20, -0.01, sign * 0.13);
+        let root_b = Vec3::new(0.02, -0.02, sign * 0.13);
+        let mid_out = Vec3::new(0.04, -0.03, sign * 0.34);
+        let tip = Vec3::new(-0.15, -0.04, sign * 0.27);
+        b.fin_quad(root_f, mid_out, tip, root_b, MAT_STOCK, MAT_VERMILION);
     }
 
-    // 6 cupped diamond vermilion origami petals fanning outward around the blossom crown.
-    let petal_count = 6;
-    for i in 0..petal_count {
-        let a = (i as f32) * (std::f32::consts::TAU / petal_count as f32);
-        let ca = a.cos();
-        let sa = a.sin();
-        let dir = Vec3::new(ca, 0.0, -sa);
-        let perp = Vec3::new(sa, 0.0, ca);
+    // Upright sculpted vermilion dorsal fin ridge.
+    b.fin_quad(
+        Vec3::new(0.14, 0.115, 0.0),
+        Vec3::new(0.02, 0.225, 0.0),
+        Vec3::new(-0.20, 0.185, 0.0),
+        Vec3::new(-0.18, 0.085, 0.0),
+        MAT_VERMILION,
+        MAT_VERMILION,
+    );
 
-        let base = Vec3::new(0.0, 0.41, 0.0) + dir * 0.06;
-        let mid_center = Vec3::new(0.0, 0.47, 0.0) + dir * 0.22;
-        let mid_l = Vec3::new(0.0, 0.51, 0.0) + dir * 0.20 + perp * 0.115;
-        let mid_r = Vec3::new(0.0, 0.51, 0.0) + dir * 0.20 - perp * 0.115;
-        let tip = Vec3::new(0.0, 0.62, 0.0) + dir * 0.35;
-        let under = Vec3::new(0.0, 0.43, 0.0) + dir * 0.22;
+    // Sweeping forked origami koi tail fin!
+    let t_root = Vec3::new(-0.40, 0.0, 0.0);
+    let t_mid = Vec3::new(-0.52, 0.0, 0.0);
+    let t_up = Vec3::new(-0.68, 0.12, 0.09);
+    let t_dn = Vec3::new(-0.68, -0.06, -0.09);
+    let t_up_l = Vec3::new(-0.68, 0.12, -0.09);
+    let t_dn_l = Vec3::new(-0.68, -0.06, 0.09);
+    b.fin_tri(t_root, t_up, t_mid, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(t_root, t_up_l, t_mid, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(t_root, t_mid, t_dn, MAT_STOCK, MAT_VERMILION);
+    b.fin_tri(t_root, t_mid, t_dn_l, MAT_STOCK, MAT_VERMILION);
 
-        // Top vermilion cupped origami faces.
-        b.tri(base, mid_r, mid_center, MAT_VERMILION);
-        b.tri(base, mid_center, mid_l, MAT_VERMILION);
-        b.tri(mid_center, mid_r, tip, MAT_VERMILION);
-        b.tri(mid_center, tip, mid_l, MAT_VERMILION);
+    b.build()
+}
 
-        // Warm ivory paper underside for crisp 3D thickness & cast shadows.
-        b.tri(base, under, mid_r, MAT_STOCK);
-        b.tri(base, mid_l, under, MAT_STOCK);
-        b.tri(under, tip, mid_r, MAT_STOCK);
-        b.tri(under, mid_l, tip, MAT_STOCK);
+/// Face 3: Zippy Schooling Minnow / Tadpole (facing `+X`, deep cobalt back, ivory belly, vermilion tail flick).
+pub fn build_minnow_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    let rings = [
+        x_ring(0.16, 0.055, -0.048, 0.082),
+        x_ring(0.04, 0.068, -0.056, 0.090),
+        x_ring(-0.10, 0.045, -0.038, 0.048),
+        x_ring(-0.22, 0.022, -0.018, 0.018),
+    ];
+    let top_mats = [MAT_COBALT, MAT_COBALT, MAT_CHARCOAL];
+    let bot_mats = [MAT_STOCK, MAT_STOCK, MAT_COBALT];
+
+    b.loft_x_rings(&rings, &top_mats, &bot_mats);
+    b.cap_x_ring(
+        rings[0],
+        Vec3::new(0.25, 0.005, 0.0),
+        true,
+        MAT_COBALT,
+        MAT_STOCK,
+    );
+    b.cap_x_ring(
+        rings[3],
+        Vec3::new(-0.25, 0.0, 0.0),
+        false,
+        MAT_CHARCOAL,
+        MAT_COBALT,
+    );
+
+    // Cute bright eyes on plump tadpole-minnow head.
+    b.tiny_octa(Vec3::new(0.16, 0.026, 0.068), 0.020, MAT_CHARCOAL);
+    b.tiny_octa(Vec3::new(0.16, 0.026, -0.068), 0.020, MAT_CHARCOAL);
+
+    // Tiny darting side fins.
+    for sign in [1.0_f32, -1.0] {
+        b.fin_tri(
+            Vec3::new(0.07, -0.01, sign * 0.08),
+            Vec3::new(-0.04, -0.02, sign * 0.19),
+            Vec3::new(-0.06, -0.01, sign * 0.06),
+            MAT_STOCK,
+            MAT_COBALT,
+        );
     }
 
-    // Sculpted center stamen crown (ivory + charcoal tip).
-    b.frustum(6, 0.41, 0.095, 0.50, 0.075, 0.52, false, true, MAT_STOCK);
-    b.pyramid(6, 0.50, 0.075, 0.56, 0.52, false, MAT_CHARCOAL);
+    // Lively vermilion-tipped darting tail fin.
+    b.fin_tri(
+        Vec3::new(-0.21, 0.0, 0.0),
+        Vec3::new(-0.38, 0.065, 0.0),
+        Vec3::new(-0.35, -0.055, 0.0),
+        MAT_VERMILION,
+        MAT_COBALT,
+    );
 
     b.build()
 }
 
-/// Face 2: Sculpted 6-sided Cairn Monolith with beveled capstone and vermilion charge collar.
-pub fn build_cairn_mesh() -> DieMesh {
-    let mut b = MeshBuilder::new();
-    let off = std::f32::consts::FRAC_PI_6;
-
-    // Charcoal footing plinth.
-    b.frustum(6, 0.0, 0.26, 0.10, 0.23, off, true, false, MAT_CHARCOAL);
-    // Main faceted cobalt standing stone.
-    b.frustum(6, 0.10, 0.23, 0.60, 0.165, off, false, false, MAT_COBALT);
-    // Vermilion inlay band near the crown.
-    b.frustum(
-        6,
-        0.60,
-        0.172,
-        0.69,
-        0.160,
-        off,
-        false,
-        false,
-        MAT_VERMILION,
-    );
-    // Warm paper-craft beveled capstone.
-    b.frustum(6, 0.69, 0.168, 0.78, 0.135, off, false, false, MAT_STOCK);
-    b.pyramid(6, 0.78, 0.135, 0.86, off, false, MAT_STOCK);
-
-    b.build()
-}
-
-/// Face 3: Origami Wind Pennant / Vane aligned along `+X` (local flow direction).
-pub fn build_vane_mesh() -> DieMesh {
+/// Face 5: Charming Domed-Shell Pond Turtle (facing `+X`, 4 paddling flippers animated in Mode 2).
+pub fn build_turtle_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
-    // Small cobalt ground button & slender charcoal reed post.
-    b.frustum(6, 0.0, 0.09, 0.05, 0.05, 0.0, true, true, MAT_COBALT);
-    b.frustum(6, 0.04, 0.028, 0.74, 0.020, 0.0, false, true, MAT_CHARCOAL);
-
-    // Vermilion diamond finial atop the reed pole.
-    b.pyramid(
-        4,
-        0.74,
-        0.055,
-        0.84,
-        std::f32::consts::FRAC_PI_4,
-        false,
-        MAT_VERMILION,
-    );
-    b.frustum(
-        4,
-        0.70,
-        0.022,
-        0.74,
-        0.055,
-        std::f32::consts::FRAC_PI_4,
-        false,
-        false,
-        MAT_VERMILION,
-    );
-
-    // Sculpted 3D folded origami pennant pointing toward `+X`.
-    let p_top = Vec3::new(0.02, 0.70, 0.0);
-    let p_bot = Vec3::new(0.02, 0.44, 0.0);
-    let p_mid_l = Vec3::new(0.22, 0.59, 0.045);
-    let p_mid_r = Vec3::new(0.22, 0.59, -0.045);
-    let p_tip = Vec3::new(0.46, 0.61, 0.0);
-
-    // Left/front face (cobalt upper, stock lower) and right/back face for true 3D volume.
-    b.tri(p_top, p_mid_l, p_tip, MAT_COBALT);
-    b.tri(p_top, p_bot, p_mid_l, MAT_STOCK);
-    b.tri(p_bot, p_tip, p_mid_l, MAT_STOCK);
-
-    b.tri(p_top, p_tip, p_mid_r, MAT_COBALT);
-    b.tri(p_top, p_mid_r, p_bot, MAT_STOCK);
-    b.tri(p_bot, p_mid_r, p_tip, MAT_STOCK);
-
-    b.build()
-}
-
-/// Face 4: Miniature Architectural Corner Lantern Bollard framing a Loom Sanctuary.
-pub fn build_bollard_mesh() -> DieMesh {
-    let mut b = MeshBuilder::new();
-    let off = std::f32::consts::FRAC_PI_4;
-
-    // Stepped charcoal base foot.
-    b.frustum(4, 0.0, 0.16, 0.06, 0.14, off, true, false, MAT_CHARCOAL);
-    // Warm ivory pedestal shaft.
-    b.frustum(4, 0.06, 0.13, 0.28, 0.11, off, false, true, MAT_STOCK);
-    // Glowing vermilion lantern window core.
-    b.frustum(
-        4,
-        0.28,
-        0.095,
-        0.40,
-        0.095,
-        off,
-        false,
-        false,
-        MAT_VERMILION,
-    );
-    // Overhanging cobalt pagoda roof cap.
-    b.frustum(4, 0.40, 0.155, 0.45, 0.14, off, true, false, MAT_COBALT);
-    b.pyramid(4, 0.45, 0.14, 0.54, off, false, MAT_COBALT);
-
-    b.build()
-}
-
-/// Face 5: Floating 3D Faceted Origami Star (centered at origin, unit radius ~1.0).
-pub fn build_star_mesh() -> DieMesh {
-    let mut b = MeshBuilder::new();
-
-    // 4-pointed stellated bipyramid: tall vermilion top, crisp cobalt equatorial belt, warm ivory bottom.
-    let top = Vec3::new(0.0, 1.15, 0.0);
-    let bot = Vec3::new(0.0, -1.05, 0.0);
-    let pts = 8usize;
-    let step = std::f32::consts::TAU / pts as f32;
-
-    let mut ring = [Vec3::ZERO; 8];
-    for (i, slot) in ring.iter_mut().enumerate() {
+    // Domed hexagonal carapace: ivory underside rim, cobalt faceted plates, vermilion dorsal crest!
+    let sides = 6usize;
+    let step = std::f32::consts::TAU / sides as f32;
+    let shell_pt = |i: usize, rx: f32, rz: f32, y: f32| {
         let a = (i as f32) * step;
-        let r = if i % 2 == 0 { 1.0 } else { 0.48 };
-        let y = if i % 2 == 0 { 0.08 } else { -0.04 };
-        *slot = Vec3::new(a.cos() * r, y, -a.sin() * r);
-    }
+        Vec3::new(a.cos() * rx, y, -a.sin() * rz)
+    };
+    let top_center = Vec3::new(0.0, 0.185, 0.0);
+    let bot_center = Vec3::new(0.0, -0.075, 0.0);
 
-    for i in 0..pts {
-        let next = (i + 1) % pts;
-        let mat_top = if i % 2 == 0 {
+    for i in 0..sides {
+        let next = (i + 1) % sides;
+        let rim0 = shell_pt(i, 0.29, 0.24, 0.0);
+        let rim1 = shell_pt(next, 0.29, 0.24, 0.0);
+        let mid0 = shell_pt(i, 0.20, 0.165, 0.115);
+        let mid1 = shell_pt(next, 0.20, 0.165, 0.115);
+        let low0 = shell_pt(i, 0.23, 0.19, -0.05);
+        let low1 = shell_pt(next, 0.23, 0.19, -0.05);
+
+        // Upper carapace facets (cobalt sides + vermilion crown plates along front/back ridge).
+        let crown_mat = if i == 0 || i == 2 || i == 3 || i == 5 {
             MAT_VERMILION
         } else {
             MAT_COBALT
         };
-        let mat_bot = if i % 2 == 0 { MAT_STOCK } else { MAT_VERMILION };
-        b.tri(ring[i], ring[next], top, mat_top);
-        b.tri(ring[next], ring[i], bot, mat_bot);
+        b.quad(rim0, rim1, mid1, mid0, MAT_COBALT);
+        b.tri(mid0, mid1, top_center, crown_mat);
+
+        // Warm ivory plastron belly & rim lip.
+        b.quad(low0, low1, rim1, rim0, MAT_STOCK);
+        b.tri(bot_center, low1, low0, MAT_STOCK);
+    }
+
+    // Cute poking-out faceted turtle head at `+X`.
+    let head_rings = [
+        x_ring(0.44, 0.055, -0.025, 0.068),
+        x_ring(0.35, 0.062, -0.032, 0.075),
+        x_ring(0.24, 0.048, -0.030, 0.055),
+    ];
+    b.loft_x_rings(
+        &head_rings,
+        &[MAT_STOCK, MAT_STOCK],
+        &[MAT_STOCK, MAT_STOCK],
+    );
+    b.cap_x_ring(
+        head_rings[0],
+        Vec3::new(0.50, 0.015, 0.0),
+        true,
+        MAT_STOCK,
+        MAT_STOCK,
+    );
+    b.tiny_octa(Vec3::new(0.43, 0.038, 0.058), 0.022, MAT_CHARCOAL);
+    b.tiny_octa(Vec3::new(0.43, 0.038, -0.058), 0.022, MAT_CHARCOAL);
+
+    // Little pointed tail at `-X`.
+    let tail_base = x_ring(-0.26, 0.018, -0.022, 0.032);
+    b.cap_x_ring(
+        tail_base,
+        Vec3::new(-0.39, -0.01, 0.0),
+        false,
+        MAT_CHARCOAL,
+        MAT_STOCK,
+    );
+
+    // 4 broad diamond paddling flippers extending out to |z| = 0.44 (animated by Mode 2!).
+    for sign in [1.0_f32, -1.0] {
+        // Front flipper
+        let f_in_f = Vec3::new(0.20, -0.01, sign * 0.16);
+        let f_in_b = Vec3::new(0.05, -0.02, sign * 0.16);
+        let f_mid = Vec3::new(0.22, -0.015, sign * 0.34);
+        let f_tip = Vec3::new(0.07, -0.03, sign * 0.45);
+        b.fin_quad(f_in_f, f_mid, f_tip, f_in_b, MAT_STOCK, MAT_COBALT);
+
+        // Rear flipper
+        let r_in_f = Vec3::new(-0.10, -0.015, sign * 0.15);
+        let r_in_b = Vec3::new(-0.23, -0.02, sign * 0.14);
+        let r_mid = Vec3::new(-0.18, -0.025, sign * 0.32);
+        let r_tip = Vec3::new(-0.32, -0.035, sign * 0.36);
+        b.fin_quad(r_in_f, r_mid, r_tip, r_in_b, MAT_COBALT, MAT_STOCK);
     }
 
     b.build()
 }
 
-/// Face 6: Monumental 3-Tiered Stepped Risograph Obelisk / Pagoda with Vermilion Capstone.
-pub fn build_obelisk_mesh() -> DieMesh {
+/// Face 6: Giant Whiskered Mystery Carp / Royal Pond Leviathan (facing `+X`).
+pub fn build_leviathan_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
-    let off = std::f32::consts::FRAC_PI_4;
 
-    // Ground plinth (charcoal).
-    b.frustum(4, 0.0, 0.40, 0.09, 0.37, off, true, true, MAT_CHARCOAL);
-    // Tier 1: broad warm ivory terrace.
-    b.frustum(4, 0.09, 0.34, 0.34, 0.30, off, false, true, MAT_STOCK);
-    // Tier 1 shadow collar.
-    b.frustum(4, 0.34, 0.25, 0.40, 0.26, off, false, false, MAT_COBALT);
-    // Tier 2: architectural cobalt middle tower.
-    b.frustum(4, 0.40, 0.28, 0.72, 0.23, off, false, true, MAT_COBALT);
-    // Tier 2 ivory cornice lip.
-    b.frustum(4, 0.72, 0.25, 0.78, 0.21, off, true, true, MAT_STOCK);
-    // Tier 3: slender ivory upper shaft with charcoal shadow notch.
-    b.frustum(4, 0.78, 0.18, 1.00, 0.15, off, false, true, MAT_STOCK);
-    b.frustum(4, 1.00, 0.155, 1.06, 0.145, off, false, false, MAT_CHARCOAL);
-    // Iconic Fluorescent Vermilion pyramidion crown.
-    b.pyramid(4, 1.06, 0.16, 1.34, off, true, MAT_VERMILION);
+    let rings = [
+        x_ring(0.56, 0.115, -0.095, 0.185),  // broad noble snout
+        x_ring(0.28, 0.185, -0.145, 0.255),  // massive shoulders
+        x_ring(-0.04, 0.175, -0.135, 0.220), // royal mid-body
+        x_ring(-0.34, 0.125, -0.095, 0.145), // rear taper
+        x_ring(-0.58, 0.068, -0.055, 0.068), // tail base
+        x_ring(-0.74, 0.042, -0.036, 0.035), // peduncle
+    ];
+    let top_mats = [
+        MAT_VERMILION,
+        MAT_STOCK,
+        MAT_VERMILION,
+        MAT_STOCK,
+        MAT_VERMILION,
+    ];
+    let bot_mats = [MAT_STOCK, MAT_STOCK, MAT_STOCK, MAT_COBALT, MAT_STOCK];
 
+    b.loft_x_rings(&rings, &top_mats, &bot_mats);
+    b.cap_x_ring(
+        rings[0],
+        Vec3::new(0.74, 0.01, 0.0),
+        true,
+        MAT_VERMILION,
+        MAT_STOCK,
+    );
+    b.cap_x_ring(
+        rings[5],
+        Vec3::new(-0.80, 0.0, 0.0),
+        false,
+        MAT_VERMILION,
+        MAT_STOCK,
+    );
+
+    // Bold eyes & royal cobalt forehead diamond.
+    b.tiny_octa(Vec3::new(0.54, 0.065, 0.145), 0.038, MAT_CHARCOAL);
+    b.tiny_octa(Vec3::new(0.54, 0.065, -0.145), 0.038, MAT_CHARCOAL);
+    b.tiny_octa(Vec3::new(0.46, 0.135, 0.0), 0.048, MAT_COBALT);
+
+    // Sweeping twin catfish/carp whisker barbels curving gracefully back from the snout!
+    for sign in [1.0_f32, -1.0] {
+        let w0 = Vec3::new(0.64, 0.00, sign * 0.12);
+        let w1 = Vec3::new(0.56, 0.02, sign * 0.34);
+        let w2 = Vec3::new(0.32, 0.01, sign * 0.46);
+        let w0b = Vec3::new(0.58, -0.02, sign * 0.12);
+        let w1b = Vec3::new(0.50, -0.01, sign * 0.30);
+        b.fin_quad(w0, w1, w1b, w0b, MAT_CHARCOAL, MAT_CHARCOAL);
+        b.fin_tri(w1, w2, w1b, MAT_VERMILION, MAT_CHARCOAL);
+    }
+
+    // Wide flowing wing-like pectoral fins.
+    for sign in [1.0_f32, -1.0] {
+        let r0 = Vec3::new(0.34, -0.02, sign * 0.21);
+        let r1 = Vec3::new(0.06, -0.03, sign * 0.20);
+        let m0 = Vec3::new(0.14, -0.04, sign * 0.54);
+        let tip = Vec3::new(-0.22, -0.05, sign * 0.46);
+        b.fin_quad(r0, m0, tip, r1, MAT_VERMILION, MAT_STOCK);
+    }
+
+    // Tall royal cobalt-and-vermilion dorsal ridge.
+    b.fin_quad(
+        Vec3::new(0.28, 0.175, 0.0),
+        Vec3::new(0.08, 0.345, 0.0),
+        Vec3::new(-0.34, 0.285, 0.0),
+        Vec3::new(-0.30, 0.120, 0.0),
+        MAT_COBALT,
+        MAT_VERMILION,
+    );
+
+    // Grand sweeping double-lobed ribbon tail!
+    let t_root = Vec3::new(-0.72, 0.0, 0.0);
+    let t_mid = Vec3::new(-0.92, 0.0, 0.0);
+    let t_u1 = Vec3::new(-1.18, 0.18, 0.15);
+    let t_u2 = Vec3::new(-1.18, 0.18, -0.15);
+    let t_d1 = Vec3::new(-1.14, -0.10, 0.14);
+    let t_d2 = Vec3::new(-1.14, -0.10, -0.14);
+    b.fin_tri(t_root, t_u1, t_mid, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(t_root, t_u2, t_mid, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(t_root, t_mid, t_d1, MAT_STOCK, MAT_VERMILION);
+    b.fin_tri(t_root, t_mid, t_d2, MAT_STOCK, MAT_VERMILION);
+
+    b.build()
+}
+
+/// Face 4 (Floating Surface): Notched Origami Lily Pad with a Cupped Vermilion Lotus Blossom.
+pub fn build_lily_pad_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // 11-sector notched floating lily pad (1 missing V-slice = unmistakable lily pad silhouette!).
+    let sectors = 12usize;
+    let step = std::f32::consts::TAU / sectors as f32;
+    let r_outer = 0.56;
+    let r_mid = 0.30;
+    let top_c = Vec3::new(0.0, 0.005, 0.0);
+    let bot_c = Vec3::new(0.0, -0.042, 0.0);
+
+    for i in 1..sectors {
+        // Skip sector 0..1 to carve the signature lily-pad notch!
+        let a0 = (i as f32) * step;
+        let a1 = ((i + 1) as f32) * step;
+        let mid0 = Vec3::new(a0.cos() * r_mid, 0.014, -a0.sin() * r_mid);
+        let mid1 = Vec3::new(a1.cos() * r_mid, 0.014, -a1.sin() * r_mid);
+        let out0 = Vec3::new(a0.cos() * r_outer, 0.032, -a0.sin() * r_outer);
+        let out1 = Vec3::new(a1.cos() * r_outer, 0.032, -a1.sin() * r_outer);
+        let und0 = Vec3::new(
+            a0.cos() * (r_outer * 0.96),
+            -0.018,
+            -a0.sin() * (r_outer * 0.96),
+        );
+        let und1 = Vec3::new(
+            a1.cos() * (r_outer * 0.96),
+            -0.018,
+            -a1.sin() * (r_outer * 0.96),
+        );
+
+        // Top faceted pad surface (deep cobalt with subtle organic pleats).
+        b.tri(top_c, mid0, mid1, MAT_COBALT);
+        b.quad(mid0, out0, out1, mid1, MAT_COBALT);
+        // Rim thickness & warm ivory underside.
+        b.quad(out0, und0, und1, out1, MAT_STOCK);
+        b.tri(bot_c, und1, und0, MAT_STOCK);
+    }
+
+    // Cupped 6-petal vermilion origami lotus bud resting slightly off-center on the pad!
+    let center_off = Vec3::new(-0.08, 0.025, 0.04);
+    let petals = 6usize;
+    for i in 0..petals {
+        let a = (i as f32) * (std::f32::consts::TAU / petals as f32) + 0.25;
+        let dir = Vec3::new(a.cos(), 0.0, -a.sin());
+        let perp = Vec3::new(a.sin(), 0.0, a.cos());
+
+        let base = center_off + dir * 0.03;
+        let mid = center_off + Vec3::new(0.0, 0.05, 0.0) + dir * 0.11;
+        let left = center_off + Vec3::new(0.0, 0.075, 0.0) + dir * 0.10 + perp * 0.062;
+        let right = center_off + Vec3::new(0.0, 0.075, 0.0) + dir * 0.10 - perp * 0.062;
+        let tip = center_off + Vec3::new(0.0, 0.145, 0.0) + dir * 0.17;
+
+        b.fin_tri(base, right, mid, MAT_VERMILION, MAT_STOCK);
+        b.fin_tri(base, mid, left, MAT_VERMILION, MAT_STOCK);
+        b.fin_tri(mid, right, tip, MAT_VERMILION, MAT_STOCK);
+        b.fin_tri(mid, tip, left, MAT_VERMILION, MAT_STOCK);
+    }
+    b.tiny_octa(center_off + Vec3::new(0.0, 0.07, 0.0), 0.042, MAT_STOCK);
+
+    b.build()
+}
+
+/// Face 4 (Pond Bed): Swaying Aquatic Kelp & Reeds anchored in smooth river stones (y = 0 at pond bed).
+pub fn build_kelp_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Grounded faceted pond stones at base (y = 0).
+    b.frustum(6, 0.0, 0.30, 0.12, 0.20, 0.2, true, true, MAT_CHARCOAL);
+    b.frustum(5, 0.0, 0.18, 0.09, 0.11, 1.1, true, true, MAT_STOCK);
+
+    // 4 curving, multi-segment kelp/reed ribbons rising up into the pond (swayed by Mode 3!).
+    let stalks = [
+        (0.0_f32, 0.08_f32, 1.65_f32, 0.085_f32, MAT_COBALT),
+        (1.65, 0.12, 1.38, 0.075, MAT_COBALT),
+        (3.15, 0.10, 1.52, 0.080, MAT_CHARCOAL),
+        (4.70, 0.11, 1.18, 0.070, MAT_COBALT),
+    ];
+
+    for &(ang, r_base, height, width, mat) in &stalks {
+        let dir = Vec3::new(ang.cos(), 0.0, -ang.sin());
+        let perp = Vec3::new(ang.sin(), 0.0, ang.cos());
+        let segs = 6usize;
+        for s in 0..segs {
+            let t0 = s as f32 / segs as f32;
+            let t1 = (s + 1) as f32 / segs as f32;
+            let y0 = 0.06 + t0 * height;
+            let y1 = 0.06 + t1 * height;
+            let w0 = width * (1.0 - t0 * 0.72);
+            let w1 = width * (1.0 - t1 * 0.78);
+            let lean0 = dir * (r_base + (t0 * 2.4).sin() * 0.10 + t0 * 0.12);
+            let lean1 = dir * (r_base + (t1 * 2.4).sin() * 0.10 + t1 * 0.12);
+
+            let p0l = lean0 + Vec3::new(0.0, y0, 0.0) + perp * w0;
+            let p0r = lean0 + Vec3::new(0.0, y0, 0.0) - perp * w0;
+            let p1l = lean1 + Vec3::new(0.0, y1, 0.0) + perp * w1;
+            let p1r = lean1 + Vec3::new(0.0, y1, 0.0) - perp * w1;
+
+            let seg_mat = if s == segs - 1 { MAT_VERMILION } else { mat };
+            b.fin_quad(p0l, p0r, p1r, p1l, seg_mat, MAT_STOCK);
+        }
+    }
+
+    b.build()
+}
+
+/// Face 1 & Face 6: Plump Faceted Vermilion Food Pellet (unit radius ~1.0, scaled by pellet).
+pub fn build_pellet_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+    let sides = 6usize;
+    let step = std::f32::consts::TAU / sides as f32;
+    let top = Vec3::new(0.0, 0.92, 0.0);
+    let bot = Vec3::new(0.0, -0.82, 0.0);
+
+    let ring = |i: usize, r: f32, y: f32| {
+        let a = (i as f32) * step;
+        Vec3::new(a.cos() * r, y, -a.sin() * r)
+    };
+
+    for i in 0..sides {
+        let next = (i + 1) % sides;
+        let u0 = ring(i, 0.85, 0.25);
+        let u1 = ring(next, 0.85, 0.25);
+        let l0 = ring(i, 0.88, -0.25);
+        let l1 = ring(next, 0.88, -0.25);
+
+        let crown_mat = if i % 2 == 0 { MAT_VERMILION } else { MAT_STOCK };
+        b.tri(u0, u1, top, crown_mat);
+        b.quad(l0, l1, u1, u0, MAT_VERMILION);
+        b.tri(bot, l1, l0, MAT_VERMILION);
+    }
+
+    b.build()
+}
+
+/// Rising Underwater Air Bubble (unit radius ~1.0, scaled small).
+pub fn build_bubble_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+    let sides = 6usize;
+    let step = std::f32::consts::TAU / sides as f32;
+    let top = Vec3::new(0.0, 0.95, 0.0);
+    let bot = Vec3::new(0.0, -0.95, 0.0);
+    let ring = |i: usize| {
+        let a = (i as f32) * step;
+        Vec3::new(a.cos(), 0.0, -a.sin())
+    };
+    for i in 0..sides {
+        let next = (i + 1) % sides;
+        let r0 = ring(i);
+        let r1 = ring(next);
+        b.tri(r0, r1, top, MAT_STOCK);
+        b.tri(bot, r1, r0, MAT_COBALT);
+    }
     b.build()
 }
 
@@ -353,7 +641,7 @@ pub fn build_obelisk_mesh() -> DieMesh {
 mod tests {
     use super::*;
 
-    fn assert_valid_mesh(name: &str, mesh: &DieMesh) {
+    fn assert_valid_mesh(name: &str, mesh: &DieMesh, allow_glass: bool) {
         assert!(!mesh.vertices.is_empty(), "{name} has no vertices");
         assert_eq!(mesh.vertices.len() % VERTEX_STRIDE_FLOATS, 0);
         assert!(!mesh.indices.is_empty(), "{name} has no indices");
@@ -371,20 +659,22 @@ mod tests {
                 n.length()
             );
             let mat = chunk[9];
-            assert!(
-                (9.5..=13.5).contains(&mat),
-                "{name} material id out of prop range: {mat}"
-            );
+            let valid =
+                (9.5..=13.5).contains(&mat) || (allow_glass && (mat - MAT_GLASS).abs() < 0.1);
+            assert!(valid, "{name} material id out of valid range: {mat}");
         }
     }
 
     #[test]
-    fn all_world_prop_meshes_are_valid() {
-        assert_valid_mesh("blossom", &build_blossom_mesh());
-        assert_valid_mesh("cairn", &build_cairn_mesh());
-        assert_valid_mesh("vane", &build_vane_mesh());
-        assert_valid_mesh("bollard", &build_bollard_mesh());
-        assert_valid_mesh("star", &build_star_mesh());
-        assert_valid_mesh("obelisk", &build_obelisk_mesh());
+    fn all_pond_meshes_are_valid() {
+        assert_valid_mesh("glass", &build_glass_mesh(34.0), true);
+        assert_valid_mesh("koi", &build_koi_mesh(), false);
+        assert_valid_mesh("minnow", &build_minnow_mesh(), false);
+        assert_valid_mesh("turtle", &build_turtle_mesh(), false);
+        assert_valid_mesh("leviathan", &build_leviathan_mesh(), false);
+        assert_valid_mesh("lily_pad", &build_lily_pad_mesh(), false);
+        assert_valid_mesh("kelp", &build_kelp_mesh(), false);
+        assert_valid_mesh("pellet", &build_pellet_mesh(), false);
+        assert_valid_mesh("bubble", &build_bubble_mesh(), false);
     }
 }

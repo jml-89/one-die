@@ -11,18 +11,18 @@ Too many dice-based roguelikes bury the object itself under rules, pools, counte
 ## Architecture
 
 - **Zero TypeScript, zero hand-written JavaScript.** Built and bundled directly from Rust via [Trunk](https://trunkrs.dev/) (`wasm-bindgen` + `web-sys` + `glam` + `getrandom`).
-- **Procedural 3D Die & World Meshes (`src/die_mesh.rs`, `src/world_meshes.rs`)** — Watertight Minkowski-sum rounded cube with sculpted hemispherical recessed pips (opposite faces sum to 7; vermilion ace on 1), plus six procedural 3D paper-craft risograph sculptures (Sun-Blossom, Twin Cairns, Wind Vanes, Loom Lanterns, Origami Stars, and Stepped Obelisk).
-- **Diegetic World & Six Face Effects (`src/world.rs`)** — Every settled roll permanently enriches the cotton paper with distinct 3D structures, printed marks, and physical synergies — zero UI:
-  - **1 (Sun-Bloom)** — Vermilion sun-seal bounce pad + 3D blossom that nourishes and blooms nearby landmarks.
-  - **2 (Twin Cairns)** — Two physical 3D standing stones along the 2-pip diagonal that deflect and spin incoming rolls.
-  - **3 (Wind Stream)** — Calligraphic cobalt wind ribbons + fluttering vanes that accelerate and curve the die along the flow.
-  - **4 (Loom Sanctuary)** — Printmaker crop-marks + four corner lanterns that weave dotted cartographic survey threads to nearby landmarks.
-  - **5 (Star-Chart)** — Celestial astrolabe + five orbiting 3D origami stars the die can sweep into its orbit to supercharge its next settled roll.
-  - **6 (Grand Obelisk & Ink Tide)** — Stepped 3D risograph obelisk + expanding double-plate Ink Tide that cascades harmonic echoes across everything you've built.
-- **Rigid-Body Physics (`src/physics.rs`)** — Frame-rate-independent Minkowski rounded-cube ground-plane impulse solver with Coulomb friction, velocity-dependent restitution, cairn ricochets, wind currents, sun-pad bounces, crypto-seeded rolls, face detection, and tabletop ink-stamp ripple events.
-- **Cinema Camera (`src/camera.rs`)** — Spring-damped follow camera that tracks the die across an infinite paper plane, breathes with its arc and surrounding landmark richness, and projects taps onto the 3D die or tabletop waves.
-- **3-Pass WebGL2 Living Risograph Renderer (`src/renderer.rs`, `src/shaders/`)** — Shadow depth pass, MRT ink-density + normal/depth pass, and a fullscreen risograph print compositor with 3-plate misregistration (Cobalt, Fluorescent Vermilion, Soy Charcoal), rotated halftone dot screens, ~7.5 fps living paper/ink boil, Sobel hand-inked contours, and subtractive soy-ink overprint blending.
-- **Procedural Web Audio (`src/audio.rs`)** — Pure-Rust synthesized wooden/ivory clacks, warm paper thuds, and pentatonic acoustic chimes/breezes scaled by impact velocity and face effects.
+- **Procedural 3D Die & Pond Meshes (`src/die_mesh.rs`, `src/world_meshes.rs`)** — Watertight Minkowski-sum rounded cube with sculpted hemispherical recessed pips (opposite faces sum to 7; vermilion ace on 1), plus procedural origami-risograph 3D pond creatures and flora (Calico Koi, Schooling Minnows, Paddling Pond Turtle, Giant Whiskered Leviathan, Floating Lily Pads, Swaying Kelp, Food Pellets, Rising Bubbles, and Translucent Glass Pane).
+- **Glass Pane Over a Mystery Pond (`src/world.rs`)** — The die rolls across a translucent pane of glass suspended above a living underwater pond. Every settled roll drops new life, habitat, or food into the pond below — zero UI:
+  - **1 (Food Shower)** — Drops a cluster of buoyant vermilion food pellets right under the glass; every nearby creature surges upward and swarms over to feast, growing visibly plumper and more attached to the die.
+  - **2 (Twin Koi)** — Spawns two graceful calico koi that glide in sweeping curves and swim up to peer at the die through the glass.
+  - **3 (Minnow School)** — Releases three zippy schooling minnows that flock together in coordinated darting swarms.
+  - **4 (Lily Pad & Kelp Sanctuary)** — Unfolds a notched lotus lily pad just beneath the glass with swaying underwater reeds rooted on the pond bed.
+  - **5 (Pond Turtle)** — Introduces a plump, paddling domed-shell pond turtle that rows earnestly toward the die and food.
+  - **6 (Giant Mystery Leviathan & Pond Call)** — Summons a giant whiskered royal carp from the deep shadows along with royal food pellets and a sweeping double-plate Pond Call Wave that rallies the entire ecosystem.
+- **Rigid-Body Physics (`src/physics.rs`)** — Frame-rate-independent Minkowski rounded-cube glass-plane impulse solver with Coulomb friction, velocity-dependent restitution, hit-point tap impulses, glass tap-waves that ripple into the pond below, crypto-seeded rolls, and face detection.
+- **Cinema Camera (`src/camera.rs`)** — Spring-damped follow camera that tracks the die across an infinite glass pane, breathes out as the pond ecosystem grows and swarms below, and projects taps onto the 3D die or glass surface.
+- **3-Pass WebGL2 Living Risograph Renderer (`src/renderer.rs`, `src/shaders/`)** — Animated shadow depth pass (casting dual-layer shadows onto both the glass pane and the sunken pond floor), MRT underwater + die + premultiplied-alpha translucent glass overlay pass (with view-dependent glass sheen, sunlit pond caustics, and depth veiling), and a fullscreen risograph print compositor with 3-plate misregistration (Cobalt, Fluorescent Vermilion, Soy Charcoal), rotated halftone dot screens, ~7.5 fps living paper/ink boil, Sobel hand-inked contours, and subtractive soy-ink overprint blending.
+- **Procedural Web Audio (`src/audio.rs`)** — Pure-Rust synthesized ivory-on-glass clacks, glass knocks, liquid food-drop plops, creature splashes, bubbly feeding bloops, and underwater chimes.
 
 ## Local Development
 

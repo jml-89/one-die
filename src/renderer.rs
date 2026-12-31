@@ -9,10 +9,10 @@ use web_sys::{
 use crate::camera::DieCamera;
 use crate::die_mesh::{build_die_mesh, build_table_mesh, DieMesh, VERTEX_STRIDE_FLOATS};
 use crate::physics::{DiePhysics, MAX_RIPPLES, MAX_TABLE_WAVES};
-use crate::world::{PropKind, WorldState, MAX_MARKS, MAX_THREADS, MAX_TIDES};
+use crate::world::{CreatureKind, WorldState, GLASS_PANE_Y, MAX_POND_RIPPLES, POND_BED_Y};
 use crate::world_meshes::{
-    build_blossom_mesh, build_bollard_mesh, build_cairn_mesh, build_obelisk_mesh, build_star_mesh,
-    build_vane_mesh,
+    build_bubble_mesh, build_glass_mesh, build_kelp_mesh, build_koi_mesh, build_leviathan_mesh,
+    build_lily_pad_mesh, build_minnow_mesh, build_pellet_mesh, build_turtle_mesh,
 };
 
 const SHADOW_MAP_SIZE: i32 = 1024;
@@ -34,6 +34,7 @@ struct MeshGpu {
 struct ShadowUniforms {
     light_vp: Option<WebGlUniformLocation>,
     model: Option<WebGlUniformLocation>,
+    anim_params: Option<WebGlUniformLocation>,
 }
 
 struct SceneUniforms {
@@ -41,6 +42,7 @@ struct SceneUniforms {
     view: Option<WebGlUniformLocation>,
     model: Option<WebGlUniformLocation>,
     light_vp: Option<WebGlUniformLocation>,
+    anim_params: Option<WebGlUniformLocation>,
     shadow_map: Option<WebGlUniformLocation>,
     light_dir: Option<WebGlUniformLocation>,
     camera_pos: Option<WebGlUniformLocation>,
@@ -51,14 +53,9 @@ struct SceneUniforms {
     prop_fx: Option<WebGlUniformLocation>,
     ripples: Option<WebGlUniformLocation>,
     table_waves: Option<WebGlUniformLocation>,
-    mark_count: Option<WebGlUniformLocation>,
-    marks_a: Option<WebGlUniformLocation>,
-    marks_b: Option<WebGlUniformLocation>,
-    thread_count: Option<WebGlUniformLocation>,
-    threads_a: Option<WebGlUniformLocation>,
-    threads_b: Option<WebGlUniformLocation>,
-    tide_count: Option<WebGlUniformLocation>,
-    tides: Option<WebGlUniformLocation>,
+    pond_ripple_count: Option<WebGlUniformLocation>,
+    pond_ripples_a: Option<WebGlUniformLocation>,
+    pond_ripples_b: Option<WebGlUniformLocation>,
 }
 
 struct RisoUniforms {
@@ -91,13 +88,16 @@ pub struct RisographRenderer {
     fullscreen_vao: WebGlVertexArrayObject,
 
     die_mesh: MeshGpu,
-    table_mesh: MeshGpu,
-    blossom_mesh: MeshGpu,
-    cairn_mesh: MeshGpu,
-    vane_mesh: MeshGpu,
-    bollard_mesh: MeshGpu,
-    star_mesh: MeshGpu,
-    obelisk_mesh: MeshGpu,
+    pond_bed_mesh: MeshGpu,
+    glass_mesh: MeshGpu,
+    koi_mesh: MeshGpu,
+    minnow_mesh: MeshGpu,
+    turtle_mesh: MeshGpu,
+    leviathan_mesh: MeshGpu,
+    lily_pad_mesh: MeshGpu,
+    kelp_mesh: MeshGpu,
+    pellet_mesh: MeshGpu,
+    bubble_mesh: MeshGpu,
 }
 
 impl RisographRenderer {
@@ -112,6 +112,7 @@ impl RisographRenderer {
         let shadow_uniforms = ShadowUniforms {
             light_vp: gl.get_uniform_location(&shadow_program, "u_light_vp"),
             model: gl.get_uniform_location(&shadow_program, "u_model"),
+            anim_params: gl.get_uniform_location(&shadow_program, "u_anim_params"),
         };
 
         let scene_uniforms = SceneUniforms {
@@ -119,6 +120,7 @@ impl RisographRenderer {
             view: gl.get_uniform_location(&scene_program, "u_view"),
             model: gl.get_uniform_location(&scene_program, "u_model"),
             light_vp: gl.get_uniform_location(&scene_program, "u_light_vp"),
+            anim_params: gl.get_uniform_location(&scene_program, "u_anim_params"),
             shadow_map: gl.get_uniform_location(&scene_program, "u_shadow_map"),
             light_dir: gl.get_uniform_location(&scene_program, "u_light_dir"),
             camera_pos: gl.get_uniform_location(&scene_program, "u_camera_pos"),
@@ -129,14 +131,9 @@ impl RisographRenderer {
             prop_fx: gl.get_uniform_location(&scene_program, "u_prop_fx"),
             ripples: gl.get_uniform_location(&scene_program, "u_ripples[0]"),
             table_waves: gl.get_uniform_location(&scene_program, "u_table_waves[0]"),
-            mark_count: gl.get_uniform_location(&scene_program, "u_mark_count"),
-            marks_a: gl.get_uniform_location(&scene_program, "u_marks_a[0]"),
-            marks_b: gl.get_uniform_location(&scene_program, "u_marks_b[0]"),
-            thread_count: gl.get_uniform_location(&scene_program, "u_thread_count"),
-            threads_a: gl.get_uniform_location(&scene_program, "u_threads_a[0]"),
-            threads_b: gl.get_uniform_location(&scene_program, "u_threads_b[0]"),
-            tide_count: gl.get_uniform_location(&scene_program, "u_tide_count"),
-            tides: gl.get_uniform_location(&scene_program, "u_tides[0]"),
+            pond_ripple_count: gl.get_uniform_location(&scene_program, "u_pond_ripple_count"),
+            pond_ripples_a: gl.get_uniform_location(&scene_program, "u_pond_ripples_a[0]"),
+            pond_ripples_b: gl.get_uniform_location(&scene_program, "u_pond_ripples_b[0]"),
         };
 
         let riso_uniforms = RisoUniforms {
@@ -200,13 +197,16 @@ impl RisographRenderer {
             .ok_or("failed to create fullscreen VAO")?;
 
         let die_mesh = upload_mesh(&gl, &build_die_mesh())?;
-        let table_mesh = upload_mesh(&gl, &build_table_mesh(32.0))?;
-        let blossom_mesh = upload_mesh(&gl, &build_blossom_mesh())?;
-        let cairn_mesh = upload_mesh(&gl, &build_cairn_mesh())?;
-        let vane_mesh = upload_mesh(&gl, &build_vane_mesh())?;
-        let bollard_mesh = upload_mesh(&gl, &build_bollard_mesh())?;
-        let star_mesh = upload_mesh(&gl, &build_star_mesh())?;
-        let obelisk_mesh = upload_mesh(&gl, &build_obelisk_mesh())?;
+        let pond_bed_mesh = upload_mesh(&gl, &build_table_mesh(36.0))?;
+        let glass_mesh = upload_mesh(&gl, &build_glass_mesh(34.0))?;
+        let koi_mesh = upload_mesh(&gl, &build_koi_mesh())?;
+        let minnow_mesh = upload_mesh(&gl, &build_minnow_mesh())?;
+        let turtle_mesh = upload_mesh(&gl, &build_turtle_mesh())?;
+        let leviathan_mesh = upload_mesh(&gl, &build_leviathan_mesh())?;
+        let lily_pad_mesh = upload_mesh(&gl, &build_lily_pad_mesh())?;
+        let kelp_mesh = upload_mesh(&gl, &build_kelp_mesh())?;
+        let pellet_mesh = upload_mesh(&gl, &build_pellet_mesh())?;
+        let bubble_mesh = upload_mesh(&gl, &build_bubble_mesh())?;
 
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);
         gl.bind_texture(GL::TEXTURE_2D, None);
@@ -229,13 +229,16 @@ impl RisographRenderer {
             riso_uniforms,
             fullscreen_vao,
             die_mesh,
-            table_mesh,
-            blossom_mesh,
-            cairn_mesh,
-            vane_mesh,
-            bollard_mesh,
-            star_mesh,
-            obelisk_mesh,
+            pond_bed_mesh,
+            glass_mesh,
+            koi_mesh,
+            minnow_mesh,
+            turtle_mesh,
+            leviathan_mesh,
+            lily_pad_mesh,
+            kelp_mesh,
+            pellet_mesh,
+            bubble_mesh,
         };
 
         renderer.allocate_scene_targets(width, height)?;
@@ -317,13 +320,12 @@ impl RisographRenderer {
         Ok(())
     }
 
-    fn prop_mesh(&self, kind: PropKind) -> &MeshGpu {
+    fn creature_mesh(&self, kind: CreatureKind) -> &MeshGpu {
         match kind {
-            PropKind::Blossom => &self.blossom_mesh,
-            PropKind::Cairn => &self.cairn_mesh,
-            PropKind::Vane => &self.vane_mesh,
-            PropKind::Bollard => &self.bollard_mesh,
-            PropKind::Obelisk => &self.obelisk_mesh,
+            CreatureKind::Koi => &self.koi_mesh,
+            CreatureKind::Minnow => &self.minnow_mesh,
+            CreatureKind::Turtle => &self.turtle_mesh,
+            CreatureKind::Leviathan => &self.leviathan_mesh,
         }
     }
 
@@ -332,26 +334,29 @@ impl RisographRenderer {
         let aspect = self.width as f32 / self.height.max(1) as f32;
         let focus_xz = Vec2::new(camera.focus.x, camera.focus.z);
 
-        // Warm high key light from upper-left-front casting crisp sculptural diagonal shadows
-        // across the die and all nearby 3D risograph landmarks.
+        // Warm high key light from upper-left-front casting crisp shadows onto BOTH the glass
+        // pane (die only) and down onto the sunken pond floor (die + every swimming creature!).
         let light_dir = Vec3::new(-0.56, 1.0, 0.42).normalize();
-        let light_center = Vec3::new(camera.focus.x, 0.4, camera.focus.z);
-        let light_pos = light_center + light_dir * 10.0;
+        let light_center = Vec3::new(camera.focus.x, -0.5, camera.focus.z);
+        let light_pos = light_center + light_dir * 11.0;
         let light_view = Mat4::look_at_rh(light_pos, light_center, Vec3::Y);
-        let light_proj = Mat4::orthographic_rh_gl(-6.2, 6.2, -6.2, 6.2, 1.0, 22.0);
+        let light_proj = Mat4::orthographic_rh_gl(-7.6, 7.6, -7.6, 7.6, 1.0, 24.0);
         let light_vp = light_proj * light_view;
 
         let die_model = Mat4::from_rotation_translation(die.orientation, die.position);
-        // Keep tabletop centered beneath the camera focus so the die can roll infinitely.
-        let table_model = Mat4::from_translation(Vec3::new(camera.focus.x, 0.0, camera.focus.z));
+        let pond_bed_model =
+            Mat4::from_translation(Vec3::new(camera.focus.x, POND_BED_Y, camera.focus.z));
+        let glass_model =
+            Mat4::from_translation(Vec3::new(camera.focus.x, GLASS_PANE_Y, camera.focus.z));
 
-        // === PASS 1: SHADOW MAP ===
+        // === PASS 1: SHADOW MAP (Die above glass + all underwater pond creatures & flora) ===
         gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.shadow_fbo));
         gl.viewport(0, 0, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+        gl.disable(GL::BLEND);
         gl.enable(GL::DEPTH_TEST);
         gl.depth_mask(true);
         gl.enable(GL::CULL_FACE);
-        gl.cull_face(GL::FRONT); // Front-face culling reduces shadow acne cleanly.
+        gl.cull_face(GL::FRONT);
         gl.clear(GL::DEPTH_BUFFER_BIT);
 
         gl.use_program(Some(&self.shadow_program));
@@ -361,7 +366,14 @@ impl RisographRenderer {
             &light_vp.to_cols_array(),
         );
 
-        // Cast die shadow
+        // Cast die shadow (rigid)
+        gl.uniform4f(
+            self.shadow_uniforms.anim_params.as_ref(),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        );
         gl.uniform_matrix4fv_with_f32_array(
             self.shadow_uniforms.model.as_ref(),
             false,
@@ -375,32 +387,100 @@ impl RisographRenderer {
             0,
         );
 
-        // Cast shadows for all nearby sculpted 3D world props & floating origami stars
-        for prop in &world.props {
-            if prop.pos_xz.distance_squared(focus_xz) > 100.0 {
+        // Cast animated shadows for all nearby swimming pond creatures!
+        for creature in &world.creatures {
+            let cxz = Vec2::new(creature.pos.x, creature.pos.z);
+            if cxz.distance_squared(focus_xz) > 120.0 {
                 continue;
             }
-            let model = prop.model_matrix(time);
+            let model = creature.model_matrix();
+            let anim = creature.anim_params();
+            gl.uniform4f(
+                self.shadow_uniforms.anim_params.as_ref(),
+                anim[0],
+                anim[1],
+                anim[2],
+                anim[3],
+            );
             gl.uniform_matrix4fv_with_f32_array(
                 self.shadow_uniforms.model.as_ref(),
                 false,
                 &model.to_cols_array(),
             );
-            let mesh = self.prop_mesh(prop.kind);
+            let mesh = self.creature_mesh(creature.kind);
             gl.bind_vertex_array(Some(&mesh.vao));
             gl.draw_elements_with_i32(GL::TRIANGLES, mesh.index_count, GL::UNSIGNED_INT, 0);
         }
 
-        gl.bind_vertex_array(Some(&self.star_mesh.vao));
-        for star in &world.stars {
-            if !star.active {
+        // Cast shadows for floating lily pads and swaying underwater kelp groves.
+        for hab in &world.habitats {
+            if hab.pos_xz.distance_squared(focus_xz) > 120.0 {
                 continue;
             }
-            let sxz = Vec2::new(star.pos.x, star.pos.z);
-            if sxz.distance_squared(focus_xz) > 100.0 {
+            if hab.has_lily_pad {
+                gl.uniform4f(
+                    self.shadow_uniforms.anim_params.as_ref(),
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                );
+                let l_model = hab.lily_model_matrix(time);
+                gl.uniform_matrix4fv_with_f32_array(
+                    self.shadow_uniforms.model.as_ref(),
+                    false,
+                    &l_model.to_cols_array(),
+                );
+                gl.bind_vertex_array(Some(&self.lily_pad_mesh.vao));
+                gl.draw_elements_with_i32(
+                    GL::TRIANGLES,
+                    self.lily_pad_mesh.index_count,
+                    GL::UNSIGNED_INT,
+                    0,
+                );
+            }
+
+            let k_anim = hab.kelp_anim_params(time);
+            gl.uniform4f(
+                self.shadow_uniforms.anim_params.as_ref(),
+                k_anim[0],
+                k_anim[1],
+                k_anim[2],
+                k_anim[3],
+            );
+            let k_model = hab.kelp_model_matrix();
+            gl.uniform_matrix4fv_with_f32_array(
+                self.shadow_uniforms.model.as_ref(),
+                false,
+                &k_model.to_cols_array(),
+            );
+            gl.bind_vertex_array(Some(&self.kelp_mesh.vao));
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                self.kelp_mesh.index_count,
+                GL::UNSIGNED_INT,
+                0,
+            );
+        }
+
+        // Cast subtle pellet shadows down onto the pond floor.
+        gl.uniform4f(
+            self.shadow_uniforms.anim_params.as_ref(),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        );
+        gl.bind_vertex_array(Some(&self.pellet_mesh.vao));
+        for pellet in &world.pellets {
+            if !pellet.active {
                 continue;
             }
-            let model = star.model_matrix();
+            let pxz = Vec2::new(pellet.pos.x, pellet.pos.z);
+            if pxz.distance_squared(focus_xz) > 100.0 {
+                continue;
+            }
+            let model = pellet.model_matrix(time);
             gl.uniform_matrix4fv_with_f32_array(
                 self.shadow_uniforms.model.as_ref(),
                 false,
@@ -408,17 +488,24 @@ impl RisographRenderer {
             );
             gl.draw_elements_with_i32(
                 GL::TRIANGLES,
-                self.star_mesh.index_count,
+                self.pellet_mesh.index_count,
                 GL::UNSIGNED_INT,
                 0,
             );
         }
 
-        // === PASS 2: MRT SCENE (INK DENSITIES + NORMAL/DEPTH) ===
+        // === PASS 2: MRT SCENE (UNDERWATER POND + DIE, THEN TRANSLUCENT GLASS PANE) ===
         gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.scene_fbo));
+        let both_bufs = Array::of2(
+            &JsValue::from(GL::COLOR_ATTACHMENT0),
+            &JsValue::from(GL::COLOR_ATTACHMENT1),
+        );
+        gl.draw_buffers(&both_bufs);
         gl.viewport(0, 0, self.width, self.height);
         gl.cull_face(GL::BACK);
         gl.enable(GL::DEPTH_TEST);
+        gl.depth_mask(true);
+        gl.disable(GL::BLEND);
         gl.clear_color(0.0, 0.0, 0.0, 0.0);
         gl.clear(GL::COLOR_BUFFER_BIT | GL::DEPTH_BUFFER_BIT);
 
@@ -463,6 +550,7 @@ impl RisographRenderer {
             world.last_settled_face as f32,
         );
         gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), 0.0, 0.0);
+        gl.uniform4f(self.scene_uniforms.anim_params.as_ref(), 0.0, 0.0, 0.0, 0.0);
 
         let mut ripples_flat = [0.0_f32; MAX_RIPPLES * 4];
         for (i, rip) in die.ripples.iter().enumerate() {
@@ -484,87 +572,36 @@ impl RisographRenderer {
         }
         gl.uniform4fv_with_f32_array(self.scene_uniforms.table_waves.as_ref(), &waves_flat);
 
-        let mut marks_a_flat = [0.0_f32; MAX_MARKS * 4];
-        let mut marks_b_flat = [0.0_f32; MAX_MARKS * 4];
-        let mut mark_count = 0usize;
-        for m in &world.marks {
-            if !m.active {
+        let mut pond_rip_a = [0.0_f32; MAX_POND_RIPPLES * 4];
+        let mut pond_rip_b = [0.0_f32; MAX_POND_RIPPLES * 4];
+        let mut pond_rip_count = 0usize;
+        for r in &world.pond_ripples {
+            if !r.active {
                 continue;
             }
-            let base = mark_count * 4;
-            marks_a_flat[base] = m.pos_xz.x;
-            marks_a_flat[base + 1] = m.pos_xz.y;
-            marks_a_flat[base + 2] = m.face as f32;
-            marks_a_flat[base + 3] = m.age;
+            let base = pond_rip_count * 4;
+            pond_rip_a[base] = r.origin_xz.x;
+            pond_rip_a[base + 1] = r.origin_xz.y;
+            pond_rip_a[base + 2] = r.age;
+            pond_rip_a[base + 3] = r.speed;
 
-            marks_b_flat[base] = m.yaw;
-            marks_b_flat[base + 1] = m.scale;
-            marks_b_flat[base + 2] = m.pulse;
-            marks_b_flat[base + 3] = m.bloom;
-            mark_count += 1;
-        }
-        gl.uniform1i(self.scene_uniforms.mark_count.as_ref(), mark_count as i32);
-        if mark_count > 0 {
-            gl.uniform4fv_with_f32_array(
-                self.scene_uniforms.marks_a.as_ref(),
-                &marks_a_flat[..mark_count * 4],
-            );
-            gl.uniform4fv_with_f32_array(
-                self.scene_uniforms.marks_b.as_ref(),
-                &marks_b_flat[..mark_count * 4],
-            );
-        }
-
-        let mut threads_a_flat = [0.0_f32; MAX_THREADS * 4];
-        let mut threads_b_flat = [0.0_f32; MAX_THREADS * 4];
-        let mut thread_count = 0usize;
-        for t in &world.threads {
-            if !t.active {
-                continue;
-            }
-            let base = thread_count * 4;
-            threads_a_flat[base] = t.start_xz.x;
-            threads_a_flat[base + 1] = t.start_xz.y;
-            threads_a_flat[base + 2] = t.end_xz.x;
-            threads_a_flat[base + 3] = t.end_xz.y;
-
-            threads_b_flat[base] = t.progress;
-            threads_b_flat[base + 1] = t.pulse;
-            thread_count += 1;
+            pond_rip_b[base] = r.max_age;
+            pond_rip_b[base + 1] = r.strength;
+            pond_rip_b[base + 2] = r.kind as f32;
+            pond_rip_count += 1;
         }
         gl.uniform1i(
-            self.scene_uniforms.thread_count.as_ref(),
-            thread_count as i32,
+            self.scene_uniforms.pond_ripple_count.as_ref(),
+            pond_rip_count as i32,
         );
-        if thread_count > 0 {
+        if pond_rip_count > 0 {
             gl.uniform4fv_with_f32_array(
-                self.scene_uniforms.threads_a.as_ref(),
-                &threads_a_flat[..thread_count * 4],
+                self.scene_uniforms.pond_ripples_a.as_ref(),
+                &pond_rip_a[..pond_rip_count * 4],
             );
             gl.uniform4fv_with_f32_array(
-                self.scene_uniforms.threads_b.as_ref(),
-                &threads_b_flat[..thread_count * 4],
-            );
-        }
-
-        let mut tides_flat = [0.0_f32; MAX_TIDES * 4];
-        let mut tide_count = 0usize;
-        for td in &world.tides {
-            if !td.active {
-                continue;
-            }
-            let base = tide_count * 4;
-            tides_flat[base] = td.origin_xz.x;
-            tides_flat[base + 1] = td.origin_xz.y;
-            tides_flat[base + 2] = td.age;
-            tides_flat[base + 3] = td.strength;
-            tide_count += 1;
-        }
-        gl.uniform1i(self.scene_uniforms.tide_count.as_ref(), tide_count as i32);
-        if tide_count > 0 {
-            gl.uniform4fv_with_f32_array(
-                self.scene_uniforms.tides.as_ref(),
-                &tides_flat[..tide_count * 4],
+                self.scene_uniforms.pond_ripples_b.as_ref(),
+                &pond_rip_b[..pond_rip_count * 4],
             );
         }
 
@@ -572,21 +609,149 @@ impl RisographRenderer {
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow_depth_tex));
         gl.uniform1i(self.scene_uniforms.shadow_map.as_ref(), 0);
 
-        // Draw infinite paper tabletop with all printed marks, threads, ripples, and tides
+        // 2A. Draw sunken mystery pond bed (y = POND_BED_Y) with caustics & deep cast shadows.
         gl.uniform_matrix4fv_with_f32_array(
             self.scene_uniforms.model.as_ref(),
             false,
-            &table_model.to_cols_array(),
+            &pond_bed_model.to_cols_array(),
         );
-        gl.bind_vertex_array(Some(&self.table_mesh.vao));
+        gl.bind_vertex_array(Some(&self.pond_bed_mesh.vao));
         gl.draw_elements_with_i32(
             GL::TRIANGLES,
-            self.table_mesh.index_count,
+            self.pond_bed_mesh.index_count,
             GL::UNSIGNED_INT,
             0,
         );
 
-        // Draw sculpted 3D die
+        // 2B. Draw underwater habitats (swaying kelp groves & floating lotus lily pads).
+        for hab in &world.habitats {
+            if hab.pos_xz.distance_squared(focus_xz) > 225.0 {
+                continue;
+            }
+            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), hab.pulse, 0.2);
+
+            let k_anim = hab.kelp_anim_params(time);
+            gl.uniform4f(
+                self.scene_uniforms.anim_params.as_ref(),
+                k_anim[0],
+                k_anim[1],
+                k_anim[2],
+                k_anim[3],
+            );
+            let k_model = hab.kelp_model_matrix();
+            gl.uniform_matrix4fv_with_f32_array(
+                self.scene_uniforms.model.as_ref(),
+                false,
+                &k_model.to_cols_array(),
+            );
+            gl.bind_vertex_array(Some(&self.kelp_mesh.vao));
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                self.kelp_mesh.index_count,
+                GL::UNSIGNED_INT,
+                0,
+            );
+
+            if hab.has_lily_pad {
+                gl.uniform4f(self.scene_uniforms.anim_params.as_ref(), 0.0, 0.0, 0.0, 0.0);
+                let l_model = hab.lily_model_matrix(time);
+                gl.uniform_matrix4fv_with_f32_array(
+                    self.scene_uniforms.model.as_ref(),
+                    false,
+                    &l_model.to_cols_array(),
+                );
+                gl.bind_vertex_array(Some(&self.lily_pad_mesh.vao));
+                gl.draw_elements_with_i32(
+                    GL::TRIANGLES,
+                    self.lily_pad_mesh.index_count,
+                    GL::UNSIGNED_INT,
+                    0,
+                );
+            }
+        }
+
+        // 2C. Draw all living swimming pond creatures (Koi, Minnows, Pond Turtles, Giant Leviathan).
+        for creature in &world.creatures {
+            let cxz = Vec2::new(creature.pos.x, creature.pos.z);
+            if cxz.distance_squared(focus_xz) > 240.0 {
+                continue;
+            }
+            let model = creature.model_matrix();
+            let anim = creature.anim_params();
+            gl.uniform4f(
+                self.scene_uniforms.anim_params.as_ref(),
+                anim[0],
+                anim[1],
+                anim[2],
+                anim[3],
+            );
+            gl.uniform_matrix4fv_with_f32_array(
+                self.scene_uniforms.model.as_ref(),
+                false,
+                &model.to_cols_array(),
+            );
+            gl.uniform2f(
+                self.scene_uniforms.prop_fx.as_ref(),
+                creature.pulse,
+                creature.color_variant,
+            );
+            let mesh = self.creature_mesh(creature.kind);
+            gl.bind_vertex_array(Some(&mesh.vao));
+            gl.draw_elements_with_i32(GL::TRIANGLES, mesh.index_count, GL::UNSIGNED_INT, 0);
+        }
+
+        // 2D. Draw floating vermilion food pellets & rising air bubbles.
+        gl.uniform4f(self.scene_uniforms.anim_params.as_ref(), 0.0, 0.0, 0.0, 0.0);
+        gl.bind_vertex_array(Some(&self.pellet_mesh.vao));
+        for pellet in &world.pellets {
+            if !pellet.active {
+                continue;
+            }
+            let pxz = Vec2::new(pellet.pos.x, pellet.pos.z);
+            if pxz.distance_squared(focus_xz) > 225.0 {
+                continue;
+            }
+            let model = pellet.model_matrix(time);
+            gl.uniform_matrix4fv_with_f32_array(
+                self.scene_uniforms.model.as_ref(),
+                false,
+                &model.to_cols_array(),
+            );
+            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), pellet.pulse, 0.0);
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                self.pellet_mesh.index_count,
+                GL::UNSIGNED_INT,
+                0,
+            );
+        }
+
+        gl.bind_vertex_array(Some(&self.bubble_mesh.vao));
+        for bubble in &world.bubbles {
+            if !bubble.active {
+                continue;
+            }
+            let bxz = Vec2::new(bubble.pos.x, bubble.pos.z);
+            if bxz.distance_squared(focus_xz) > 180.0 {
+                continue;
+            }
+            let model = bubble.model_matrix(time);
+            gl.uniform_matrix4fv_with_f32_array(
+                self.scene_uniforms.model.as_ref(),
+                false,
+                &model.to_cols_array(),
+            );
+            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), 0.1, 0.0);
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                self.bubble_mesh.index_count,
+                GL::UNSIGNED_INT,
+                0,
+            );
+        }
+
+        // 2E. Draw sculpted hero 3D die ABOVE the glass pane (writes depth so glass never covers it).
+        gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), 0.0, 0.0);
         gl.uniform_matrix4fv_with_f32_array(
             self.scene_uniforms.model.as_ref(),
             false,
@@ -600,47 +765,35 @@ impl RisographRenderer {
             0,
         );
 
-        // Draw sculpted 3D world props (blossoms, cairns, wind vanes, bollards, grand obelisks)
-        for prop in &world.props {
-            if prop.pos_xz.distance_squared(focus_xz) > 225.0 {
-                continue;
-            }
-            let model = prop.model_matrix(time);
-            gl.uniform_matrix4fv_with_f32_array(
-                self.scene_uniforms.model.as_ref(),
-                false,
-                &model.to_cols_array(),
-            );
-            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), prop.pulse, prop.bloom);
-            let mesh = self.prop_mesh(prop.kind);
-            gl.bind_vertex_array(Some(&mesh.vao));
-            gl.draw_elements_with_i32(GL::TRIANGLES, mesh.index_count, GL::UNSIGNED_INT, 0);
-        }
+        // 2F. Draw translucent glass pane at y = GLASS_PANE_Y!
+        // Writes ONLY to COLOR_ATTACHMENT0 (ink plates) using premultiplied-alpha RGB blend,
+        // leaving COLOR_ATTACHMENT1 (normal + depth) untouched so every underwater creature keeps
+        // crisp living hand-inked Sobel contours!
+        let ink_only_bufs = Array::of2(
+            &JsValue::from(GL::COLOR_ATTACHMENT0),
+            &JsValue::from(GL::NONE),
+        );
+        gl.draw_buffers(&ink_only_bufs);
+        gl.enable(GL::BLEND);
+        gl.blend_func_separate(GL::ONE, GL::ONE_MINUS_SRC_ALPHA, GL::ZERO, GL::ONE);
+        gl.depth_mask(false);
 
-        // Draw floating 3D origami stars
-        gl.bind_vertex_array(Some(&self.star_mesh.vao));
-        for star in &world.stars {
-            if !star.active {
-                continue;
-            }
-            let sxz = Vec2::new(star.pos.x, star.pos.z);
-            if sxz.distance_squared(focus_xz) > 225.0 {
-                continue;
-            }
-            let model = star.model_matrix();
-            gl.uniform_matrix4fv_with_f32_array(
-                self.scene_uniforms.model.as_ref(),
-                false,
-                &model.to_cols_array(),
-            );
-            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), star.pulse, 0.5);
-            gl.draw_elements_with_i32(
-                GL::TRIANGLES,
-                self.star_mesh.index_count,
-                GL::UNSIGNED_INT,
-                0,
-            );
-        }
+        gl.uniform_matrix4fv_with_f32_array(
+            self.scene_uniforms.model.as_ref(),
+            false,
+            &glass_model.to_cols_array(),
+        );
+        gl.bind_vertex_array(Some(&self.glass_mesh.vao));
+        gl.draw_elements_with_i32(
+            GL::TRIANGLES,
+            self.glass_mesh.index_count,
+            GL::UNSIGNED_INT,
+            0,
+        );
+
+        gl.disable(GL::BLEND);
+        gl.depth_mask(true);
+        gl.draw_buffers(&both_bufs);
 
         // === PASS 3: LIVING RISOGRAPH COMPOSITE ===
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);

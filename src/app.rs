@@ -87,33 +87,18 @@ impl AppState {
             match wev {
                 WorldEvent::FaceSettled {
                     face,
-                    amplified_stars,
-                    nourished_count,
+                    spawned_count,
                 } => {
-                    self.audio
-                        .play_face_settle(face, amplified_stars, nourished_count);
+                    self.audio.play_face_settle(face, spawned_count);
                 }
-                WorldEvent::CairnRicochet {
-                    intensity,
-                    charge_level,
-                    ..
-                } => {
-                    self.audio.play_cairn_ricochet(intensity, charge_level);
+                WorldEvent::FoodEaten { kind, meals_eaten } => {
+                    self.audio.play_food_eaten(kind, meals_eaten);
                 }
-                WorldEvent::SunBounce { intensity, .. } => {
-                    self.audio.play_sun_bounce(intensity);
+                WorldEvent::CreatureStartled { count } => {
+                    self.audio.play_creature_startled(count);
                 }
-                WorldEvent::WindGust { intensity } => {
-                    self.audio.play_wind_gust(intensity);
-                }
-                WorldEvent::LoomResonance { connections } => {
-                    self.audio.play_loom_resonance(connections);
-                }
-                WorldEvent::StarCaptured { carried_count } => {
-                    self.audio.play_star_capture(carried_count);
-                }
-                WorldEvent::TideEcho { step } => {
-                    self.audio.play_tide_echo(step);
+                WorldEvent::PondCallEcho { step } => {
+                    self.audio.play_pond_call_echo(step);
                 }
             }
         }

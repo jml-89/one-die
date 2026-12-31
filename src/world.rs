@@ -1,317 +1,516 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 
-use crate::die_mesh::DIE_HALF_SIZE;
 use crate::physics::TABLE_WAVE_SPEED;
 
-pub const MAX_MARKS: usize = 24;
-pub const MAX_THREADS: usize = 12;
-pub const MAX_TIDES: usize = 2;
-pub const MAX_STARS: usize = 20;
-pub const MAX_CARRIED_STARS: usize = 5;
+/// Depth of the sunken pond floor below the `y = 0` glass pane.
+pub const POND_BED_Y: f32 = -2.4;
+/// Vertical placement of the translucent glass pane just beneath the die's `y = 0` resting contact.
+pub const GLASS_PANE_Y: f32 = -0.002;
+/// Vertical placement of floating lily pads just beneath the underside of the glass.
+pub const LILY_PAD_Y: f32 = -0.14;
 
-/// Expansion speed of a Face-6 Grand Ink Tide in world units per second.
-/// Must match `GRAND_TIDE_SPEED` in `shaders/scene.frag.glsl`.
-pub const GRAND_TIDE_SPEED: f32 = 4.2;
-pub const GRAND_TIDE_MAX_AGE: f32 = 2.8;
+pub const MAX_CREATURES: usize = 36;
+pub const MAX_PELLETS: usize = 24;
+pub const MAX_HABITATS: usize = 16;
+pub const MAX_BUBBLES: usize = 40;
+pub const MAX_POND_RIPPLES: usize = 12;
 
-/// World gameplay & audio events emitted by world-die interactions.
+/// Expansion speed of a Face-6 Grand Pond Call Wave in world units per second.
+pub const POND_CALL_SPEED: f32 = 4.0;
+pub const POND_CALL_MAX_AGE: f32 = 2.9;
+
+/// Pond ecosystem events emitted for audio and tactile feedback.
 #[derive(Clone, Copy, Debug)]
 pub enum WorldEvent {
-    FaceSettled {
-        face: u8,
-        amplified_stars: u8,
-        nourished_count: u8,
-    },
-    CairnRicochet {
-        position: Vec3,
-        intensity: f32,
-        charge_level: u8,
-    },
-    SunBounce {
-        position: Vec3,
-        intensity: f32,
-    },
-    WindGust {
-        intensity: f32,
-    },
-    LoomResonance {
-        connections: u8,
-    },
-    StarCaptured {
-        carried_count: u8,
-    },
-    TideEcho {
-        step: u8,
-    },
+    FaceSettled { face: u8, spawned_count: u8 },
+    FoodEaten { kind: CreatureKind, meals_eaten: u8 },
+    CreatureStartled { count: u8 },
+    PondCallEcho { step: u8 },
 }
 
-/// Type of sculpted 3D risograph prop standing on the cotton paper.
+/// Species living beneath the glass pane in the mystery pond.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PropKind {
-    Blossom,
-    Cairn,
-    Vane,
-    Bollard,
-    Obelisk,
+pub enum CreatureKind {
+    /// Face 2: Graceful calico Koi swimmer.
+    Koi,
+    /// Face 3: Zippy schooling minnow / tadpole.
+    Minnow,
+    /// Face 5: Plump paddling pond turtle.
+    Turtle,
+    /// Face 6: Giant whiskered royal carp rising from the deep.
+    Leviathan,
 }
 
-/// A persistent risograph ink mark stamped onto the paper when the die settles on a face (1..=6).
+/// Current behavioral mood of a pond creature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreatureMood {
+    Cruise,
+    Curious,
+    Feeding,
+    Startled,
+    HappyWiggle,
+}
+
+/// A living 3D creature swimming in the mystery pond beneath the glass pane.
 #[derive(Clone, Copy, Debug)]
-pub struct PaperMark {
+pub struct PondCreature {
     pub id: u64,
-    pub pos_xz: Vec2,
-    /// Die face value (1..=6).
-    pub face: u8,
-    /// Orientation in radians on the XZ plane (for Face 3 WindStream, matches flow direction).
-    pub yaw: f32,
-    /// Visual & gameplay scale boosted by carried stars or nourishment (1.0..~1.9).
-    pub scale: f32,
-    /// Age in seconds since creation.
+    pub kind: CreatureKind,
+    pub mood: CreatureMood,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    /// Heading yaw in radians (`0` = `+X`, world forward = `(cos h, 0, -sin h)`).
+    pub heading: f32,
+    /// Pitch angle in radians (`> 0` tilts nose upward toward the glass).
+    pub pitch: f32,
+    /// Roll bank angle in radians when carving turns.
+    pub bank: f32,
+    pub base_scale: f32,
+    /// Smooth plumpness/size multiplier earned by gobbling food pellets (`1.0..=1.48`).
+    pub growth: f32,
+    pub meals_eaten: u8,
+    pub swim_phase: f32,
     pub age: f32,
-    /// Decaying 0..1 reactive highlight pulse (hit, echoed by tide, resonated).
+    /// 0..1 smooth emergence when splashing into the pond.
+    pub emerge: f32,
+    /// Decaying 0..1 reactive highlight pulse (eating, summoned by call wave).
     pub pulse: f32,
-    /// 0..1 vermilion nourishment level (fed by nearby Face 1 Sun-Blooms or Face 6 Tides).
-    pub bloom: f32,
-    /// Cooldown timer for repeatable gameplay triggers (sun bounce, loom chime, wind swoosh).
-    pub cooldown: f32,
+    pub mood_timer: f32,
+    pub wander_seed: f32,
+    pub preferred_depth: f32,
+    /// 0..1 attachment to the die (grows whenever fed, drawing creatures to follow the die!).
+    pub die_affinity: f32,
+    /// 0..1 subtle per-creature risograph color variation.
+    pub color_variant: f32,
+    /// Cooldown preventing rapid repeat startles from consecutive bounces.
+    pub startle_cooldown: f32,
+}
+
+impl PondCreature {
+    /// Unit horizontal forward direction matching `Quat::from_rotation_y(self.heading) * Vec3::X`.
+    pub fn forward_xz(&self) -> Vec2 {
+        Vec2::new(self.heading.cos(), -self.heading.sin())
+    }
+
+    /// World transform matrix for rendering this creature.
+    pub fn model_matrix(&self) -> Mat4 {
+        let ease = ease_out_back(self.emerge);
+        let s = (self.base_scale * self.growth * ease.max(0.05)).max(0.02);
+        // Well-fed creatures get slightly rounder/chubbier across width & height!
+        let chub = 1.0 + (self.growth - 1.0) * 0.45;
+        let scale_vec = Vec3::new(s, s * chub, s * chub);
+
+        let rot = Quat::from_rotation_y(self.heading)
+            * Quat::from_rotation_z(self.pitch)
+            * Quat::from_rotation_x(self.bank);
+        Mat4::from_scale_rotation_translation(scale_vec, rot, self.pos)
+    }
+
+    /// Vertex-shader animation parameters `[phase, amp, freq, mode]`.
+    pub fn anim_params(&self) -> [f32; 4] {
+        let excited = match self.mood {
+            CreatureMood::Feeding => 1.45,
+            CreatureMood::HappyWiggle => 1.85,
+            CreatureMood::Startled => 1.65,
+            CreatureMood::Curious => 0.90,
+            CreatureMood::Cruise => 1.0,
+        };
+        match self.kind {
+            CreatureKind::Koi => [self.swim_phase, 0.14 * excited, 5.2, 1.0],
+            CreatureKind::Minnow => [self.swim_phase, 0.18 * excited, 7.6, 1.0],
+            CreatureKind::Turtle => [self.swim_phase, 0.12 * excited, 2.0, 2.0],
+            CreatureKind::Leviathan => [self.swim_phase, 0.16 * excited, 3.6, 1.0],
+        }
+    }
+
+    fn base_cruise_speed(&self) -> f32 {
+        match self.kind {
+            CreatureKind::Koi => 0.92,
+            CreatureKind::Minnow => 1.38,
+            CreatureKind::Turtle => 0.56,
+            CreatureKind::Leviathan => 0.72,
+        }
+    }
+
+    fn turn_rate(&self) -> f32 {
+        match self.kind {
+            CreatureKind::Koi => 3.5,
+            CreatureKind::Minnow => 6.4,
+            CreatureKind::Turtle => 2.1,
+            CreatureKind::Leviathan => 1.55,
+        }
+    }
+
+    fn eat_radius(&self) -> f32 {
+        let base = match self.kind {
+            CreatureKind::Koi => 0.34,
+            CreatureKind::Minnow => 0.28,
+            CreatureKind::Turtle => 0.36,
+            CreatureKind::Leviathan => 0.58,
+        };
+        base * self.growth.sqrt()
+    }
+
+    fn personal_radius(&self) -> f32 {
+        match self.kind {
+            CreatureKind::Koi => 0.62,
+            CreatureKind::Minnow => 0.34,
+            CreatureKind::Turtle => 0.68,
+            CreatureKind::Leviathan => 1.15,
+        }
+    }
+}
+
+/// A buoyant vermilion pond food pellet dropped beneath the glass by Face 1 (and Face 6).
+#[derive(Clone, Copy, Debug)]
+pub struct FoodPellet {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub target_depth: f32,
+    pub age: f32,
+    pub max_age: f32,
+    pub pulse: f32,
+    pub spin_seed: f32,
     pub active: bool,
 }
 
-impl Default for PaperMark {
+impl Default for FoodPellet {
     fn default() -> Self {
         Self {
-            id: 0,
-            pos_xz: Vec2::ZERO,
-            face: 0,
-            yaw: 0.0,
-            scale: 1.0,
-            age: -1.0,
+            pos: Vec3::ZERO,
+            vel: Vec3::ZERO,
+            target_depth: -0.26,
+            age: 0.0,
+            max_age: 28.0,
             pulse: 0.0,
-            bloom: 0.0,
-            cooldown: 0.0,
+            spin_seed: 0.0,
             active: false,
         }
     }
 }
 
-/// A sculpted 3D risograph world object rising from the paper.
-#[derive(Clone, Copy, Debug)]
-pub struct WorldProp {
-    pub mark_id: u64,
-    pub kind: PropKind,
-    pub pos_xz: Vec2,
-    pub yaw: f32,
-    pub scale: f32,
-    /// 0..1 smooth emergence animation out of the paper.
-    pub rise: f32,
-    /// Age in seconds for gentle sway/breathing.
-    pub age: f32,
-    /// Decaying 0..1 reactive pulse.
-    pub pulse: f32,
-    /// 0..1 vermilion bloom/charge level.
-    pub bloom: f32,
-    /// Collision cylinder radius (0.0 if decorative / non-colliding).
-    pub solid_radius: f32,
-    /// Collision cylinder height at full rise.
-    pub solid_height: f32,
-    /// Number of ricochet hits received (for Cairn & Obelisk charge chimes).
-    pub hit_count: u8,
-    /// Short per-prop ricochet cooldown so a single glancing touch doesn't fire twice.
-    pub hit_cooldown: f32,
-    /// Gentle sway impulse when struck or swept by a wave.
-    pub sway: f32,
-}
-
-impl WorldProp {
-    /// Builds the world transform matrix for rendering this 3D prop.
+impl FoodPellet {
     pub fn model_matrix(&self, time: f32) -> Mat4 {
-        let ease = ease_out_back(self.rise);
-        let s = (self.scale * ease.max(0.01)).max(0.01);
-
-        // Subtle organic paper-craft sway driven by breeze, age, and wave/hit impulse.
-        let phase = self.pos_xz.x * 1.7 + self.pos_xz.y * 2.3;
-        let idle_sway = match self.kind {
-            PropKind::Blossom => 0.045,
-            PropKind::Vane => 0.09,
-            PropKind::Bollard => 0.012,
-            PropKind::Cairn | PropKind::Obelisk => 0.006,
-        };
-        let sway_amp = idle_sway + self.sway * 0.14;
-        let tilt_x = (time * 2.1 + phase).sin() * sway_amp;
-        let tilt_z = (time * 1.6 + phase * 1.3).cos() * sway_amp * 0.7;
-
-        // Rise from just beneath the paper surface so emergence feels tactile and printed.
-        let y_offset = (1.0 - self.rise.clamp(0.0, 1.0)) * -0.22;
-
-        let rot = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(tilt_x)
-            * Quat::from_rotation_z(tilt_z);
-        let scale_vec = match self.kind {
-            // Blossoms and pillars grow slightly taller as they bloom.
-            PropKind::Blossom | PropKind::Cairn | PropKind::Obelisk => {
-                Vec3::new(s, s * (1.0 + self.bloom * 0.12), s)
-            }
-            _ => Vec3::splat(s),
-        };
+        let appear = (self.age / 0.18).clamp(0.0, 1.0);
+        let fade_out = ((self.max_age - self.age) / 1.5).clamp(0.0, 1.0);
+        let s = (0.105 + self.pulse * 0.025) * ease_out_back(appear) * fade_out;
+        let bob_y = (time * 3.1 + self.spin_seed * 6.0).sin() * 0.025;
+        let rot = Quat::from_rotation_y(time * 0.9 + self.spin_seed * 4.0)
+            * Quat::from_rotation_x((time * 1.4 + self.spin_seed).sin() * 0.35);
         Mat4::from_scale_rotation_translation(
-            scale_vec,
+            Vec3::splat(s.max(0.004)),
             rot,
-            Vec3::new(self.pos_xz.x, y_offset, self.pos_xz.y),
+            self.pos + Vec3::new(0.0, bob_y, 0.0),
         )
     }
 }
 
-/// A delicate cartographic ink thread etched on the paper linking a Face-4 Loom Shrine to a neighbor.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SurveyThread {
-    pub owner_mark_id: u64,
-    pub start_xz: Vec2,
-    pub end_xz: Vec2,
-    /// 0..1 drawing progress as the ink thread stitches across the page.
-    pub progress: f32,
+/// A pond sanctuary feature spawned by Face 4: floating lily pad beneath the glass + swaying kelp grove.
+#[derive(Clone, Copy, Debug)]
+pub struct PondHabitat {
+    pub pos_xz: Vec2,
+    pub kelp_offset_xz: Vec2,
+    pub yaw: f32,
+    pub scale: f32,
+    pub rise: f32,
+    pub age: f32,
+    /// Vertical bob displacement when waves or fish nudge the lily pad.
+    pub bob: f32,
+    pub bob_vel: f32,
     pub pulse: f32,
+    pub has_lily_pad: bool,
+}
+
+impl PondHabitat {
+    pub fn lily_model_matrix(&self, time: f32) -> Mat4 {
+        let ease = ease_out_back(self.rise);
+        let s = (self.scale * ease.max(0.02)).max(0.02);
+        let phase = self.pos_xz.x * 1.3 + self.pos_xz.y * 1.9;
+        let gentle_bob = (time * 1.45 + phase).sin() * 0.015;
+        let tilt_x = (time * 1.1 + phase).sin() * 0.035 + self.bob * 0.18;
+        let tilt_z = (time * 0.9 + phase * 1.4).cos() * 0.035;
+        let rot = Quat::from_rotation_y(self.yaw + (time * 0.18 + phase).sin() * 0.08)
+            * Quat::from_rotation_x(tilt_x)
+            * Quat::from_rotation_z(tilt_z);
+        // Emerge smoothly from just below into its floating rest beneath the glass.
+        let emerge_y = (1.0 - self.rise.clamp(0.0, 1.0)) * -0.45;
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(s),
+            rot,
+            Vec3::new(
+                self.pos_xz.x,
+                (LILY_PAD_Y + gentle_bob + self.bob + emerge_y).min(-0.07),
+                self.pos_xz.y,
+            ),
+        )
+    }
+
+    pub fn kelp_model_matrix(&self) -> Mat4 {
+        let ease = ease_out_back(self.rise);
+        let s = (self.scale * ease.max(0.02)).max(0.02);
+        let rot = Quat::from_rotation_y(self.yaw + 0.7);
+        let kelp_xz = self.pos_xz + self.kelp_offset_xz;
+        Mat4::from_scale_rotation_translation(
+            Vec3::new(s, s * (0.35 + 0.65 * self.rise), s),
+            rot,
+            Vec3::new(kelp_xz.x, POND_BED_Y, kelp_xz.y),
+        )
+    }
+
+    pub fn kelp_anim_params(&self, time: f32) -> [f32; 4] {
+        let phase = time * 1.45 + self.pos_xz.x * 0.9 + self.pos_xz.y * 1.3;
+        let amp = 0.075 + self.pulse * 0.065;
+        [phase, amp, 2.2, 3.0]
+    }
+}
+
+/// Tiny faceted air bubble rising through the pond until it clings briefly and pops under the glass.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PondBubble {
+    pub pos: Vec3,
+    pub rise_speed: f32,
+    pub radius: f32,
+    pub wobble_seed: f32,
+    pub age: f32,
+    pub glass_cling: f32,
     pub active: bool,
 }
 
-/// A massive double-plate risograph Ink Tide unleashed when rolling Face 6.
+impl PondBubble {
+    pub fn model_matrix(&self, time: f32) -> Mat4 {
+        let appear = (self.age / 0.10).clamp(0.0, 1.0);
+        let flatten = if self.glass_cling > 0.0 {
+            1.0 + self.glass_cling * 2.2
+        } else {
+            1.0
+        };
+        let r = self.radius * appear;
+        let rot = Quat::from_rotation_y(time * 1.2 + self.wobble_seed * 6.0);
+        Mat4::from_scale_rotation_translation(
+            Vec3::new(r * flatten, r / flatten.sqrt(), r * flatten),
+            rot,
+            self.pos,
+        )
+    }
+}
+
+/// Expanding underwater/under-glass ripple ring.
+/// `kind`: `0` = splash / bubble pop (cobalt), `1` = food dinner-bell (vermilion), `2` = Face-6 grand call wave.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct InkTide {
+pub struct PondRipple {
     pub origin_xz: Vec2,
     pub age: f32,
-    pub prev_radius: f32,
+    pub max_age: f32,
+    pub speed: f32,
     pub strength: f32,
+    pub kind: u8,
+    pub prev_radius: f32,
     pub echo_count: u8,
     pub active: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StarBehavior {
-    OrbitMark,
-    OrbitDie,
-    DiveToTarget,
-}
-
-/// A floating 3D origami star spawned by Face 5.
-/// Orbits its Star-Chart until captured by a passing die, then orbits the die and amplifies the next settle!
-#[derive(Clone, Copy, Debug)]
-pub struct StarMote {
-    pub mark_id: u64,
-    pub behavior: StarBehavior,
-    pub home_xz: Vec2,
-    pub pos: Vec3,
-    pub dive_target: Vec3,
-    pub orbit_angle: f32,
-    pub orbit_radius: f32,
-    pub orbit_height: f32,
-    pub orbit_speed: f32,
-    pub spin: f32,
-    pub age: f32,
-    pub life: f32,
-    pub pulse: f32,
-    pub active: bool,
-}
-
-impl Default for StarMote {
-    fn default() -> Self {
-        Self {
-            mark_id: 0,
-            behavior: StarBehavior::OrbitMark,
-            home_xz: Vec2::ZERO,
-            pos: Vec3::ZERO,
-            dive_target: Vec3::ZERO,
-            orbit_angle: 0.0,
-            orbit_radius: 1.0,
-            orbit_height: 0.9,
-            orbit_speed: 1.0,
-            spin: 0.0,
-            age: 0.0,
-            life: 1.0,
-            pulse: 0.0,
-            active: false,
-        }
-    }
-}
-
-impl StarMote {
-    pub fn model_matrix(&self) -> Mat4 {
-        let appear = (self.age / 0.32).clamp(0.0, 1.0);
-        let fade = self.life.clamp(0.0, 1.0);
-        let s = (0.168 + self.pulse * 0.038) * ease_out_back(appear) * fade;
-        let rot = Quat::from_rotation_y(self.spin)
-            * Quat::from_rotation_x(self.spin * 0.55)
-            * Quat::from_rotation_z(0.28 * (self.age * 2.1).sin());
-        Mat4::from_scale_rotation_translation(Vec3::splat(s.max(0.005)), rot, self.pos)
-    }
-}
-
-/// Complete diegetic world enriched by every roll of the die.
+/// Complete living mystery pond ecosystem growing beneath the glass pane as the die rolls.
 pub struct WorldState {
-    pub marks: [PaperMark; MAX_MARKS],
-    mark_cursor: usize,
-    next_mark_id: u64,
-    pub props: Vec<WorldProp>,
-    pub threads: [SurveyThread; MAX_THREADS],
-    thread_cursor: usize,
-    pub tides: [InkTide; MAX_TIDES],
-    tide_cursor: usize,
-    pub stars: [StarMote; MAX_STARS],
-    star_cursor: usize,
-    /// Last settled face (1..=6, or 0 before first roll) used to tint the settle halo.
+    pub creatures: Vec<PondCreature>,
+    pub pellets: [FoodPellet; MAX_PELLETS],
+    pellet_cursor: usize,
+    pub habitats: Vec<PondHabitat>,
+    pub bubbles: [PondBubble; MAX_BUBBLES],
+    bubble_cursor: usize,
+    pub pond_ripples: [PondRipple; MAX_POND_RIPPLES],
+    ripple_cursor: usize,
+    /// Last settled face (1..=6, or 0 before first roll) used to tint the glass settle halo.
     pub last_settled_face: u8,
-    /// Decaying 0..1 celebratory camera breath when a Grand Obelisk or supercharged roll lands.
+    /// Decaying 0..1 celebratory camera breath when a Giant Leviathan or big feast triggers.
     pub camera_awe: f32,
-    /// Total settled rolls that have enriched the world.
+    /// Decaying 0..1 excitement across the pond right after food is dropped.
+    pub feeding_excitement: f32,
+    /// Total settled rolls that have enriched the pond.
     pub total_creations: u64,
+    next_creature_id: u64,
     elapsed_time: f32,
-    wind_audio_cooldown: f32,
+    prng_state: u64,
+    eat_audio_cooldown: f32,
+    startle_audio_cooldown: f32,
 }
 
 impl WorldState {
     pub fn new() -> Self {
-        Self {
-            marks: [PaperMark::default(); MAX_MARKS],
-            mark_cursor: 0,
-            next_mark_id: 1,
-            props: Vec::with_capacity(48),
-            threads: [SurveyThread::default(); MAX_THREADS],
-            thread_cursor: 0,
-            tides: [InkTide::default(); MAX_TIDES],
-            tide_cursor: 0,
-            stars: [StarMote::default(); MAX_STARS],
-            star_cursor: 0,
+        let mut world = Self {
+            creatures: Vec::with_capacity(MAX_CREATURES),
+            pellets: [FoodPellet::default(); MAX_PELLETS],
+            pellet_cursor: 0,
+            habitats: Vec::with_capacity(MAX_HABITATS),
+            bubbles: [PondBubble::default(); MAX_BUBBLES],
+            bubble_cursor: 0,
+            pond_ripples: [PondRipple::default(); MAX_POND_RIPPLES],
+            ripple_cursor: 0,
             last_settled_face: 0,
             camera_awe: 0.0,
+            feeding_excitement: 0.0,
             total_creations: 0,
+            next_creature_id: 1,
             elapsed_time: 0.0,
-            wind_audio_cooldown: 0.0,
-        }
+            prng_state: 0x51A7_9E37_4B2C_1D0F,
+            eat_audio_cooldown: 0.0,
+            startle_audio_cooldown: 0.0,
+        };
+        world.seed_mystery_pond();
+        world
     }
 
-    /// Number of floating origami stars currently orbiting the die, ready to amplify the next roll.
-    pub fn carried_star_count(&self) -> usize {
-        self.stars
-            .iter()
-            .filter(|s| s.active && s.behavior == StarBehavior::OrbitDie)
-            .count()
+    /// Seeds a subtle, welcoming starter cast beneath the glass so the pond motif reads on frame 1.
+    fn seed_mystery_pond(&mut self) {
+        // 1 gentle starter Koi cruising calmly beneath the glass.
+        self.spawn_creature_at(
+            CreatureKind::Koi,
+            Vec3::new(-1.35, -0.92, 0.72),
+            0.35,
+            0.94,
+            1.0,
+        );
+        // 2 small curious starter Minnows gliding across the opposite quadrant.
+        self.spawn_creature_at(
+            CreatureKind::Minnow,
+            Vec3::new(1.15, -0.76, -0.82),
+            2.45,
+            1.12,
+            1.0,
+        );
+        self.spawn_creature_at(
+            CreatureKind::Minnow,
+            Vec3::new(1.48, -0.84, -0.52),
+            2.65,
+            1.04,
+            1.0,
+        );
+        // 1 quiet starter lily pad & sunken kelp grove off to the side for immediate parallax.
+        self.habitats.push(PondHabitat {
+            pos_xz: Vec2::new(-1.75, -1.35),
+            kelp_offset_xz: Vec2::new(0.42, 0.35),
+            yaw: 0.65,
+            scale: 0.92,
+            rise: 1.0,
+            age: 4.0,
+            bob: 0.0,
+            bob_vel: 0.0,
+            pulse: 0.0,
+            has_lily_pad: true,
+        });
     }
 
-    /// Local landmark richness around a world XZ position (0..1), used for subtle camera breathing.
+    fn next_rand(&mut self) -> f32 {
+        self.prng_state = self
+            .prng_state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.prng_state >> 40) as f32) / ((1u32 << 24) as f32)
+    }
+
+    fn rand_range(&mut self, min: f32, max: f32) -> f32 {
+        min + (max - min) * self.next_rand()
+    }
+
+    /// Number of currently active uneaten food pellets in the pond.
+    pub fn active_pellet_count(&self) -> usize {
+        self.pellets.iter().filter(|p| p.active).count()
+    }
+
+    /// Local pond life richness around `pos_xz` (0..1) so the camera breathes out gently
+    /// as your ecosystem grows around the die.
     pub fn local_richness(&self, pos_xz: Vec2) -> f32 {
         let mut score = 0.0_f32;
-        for m in &self.marks {
-            if !m.active {
-                continue;
-            }
-            let d = m.pos_xz.distance(pos_xz);
+        for c in &self.creatures {
+            let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
             if d < 5.5 {
-                score += (1.0 - d / 5.5) * 0.32;
+                let w = match c.kind {
+                    CreatureKind::Leviathan => 0.24,
+                    CreatureKind::Turtle => 0.14,
+                    CreatureKind::Koi => 0.12,
+                    CreatureKind::Minnow => 0.06,
+                };
+                score += (1.0 - d / 5.5) * w;
             }
         }
-        score.clamp(0.0, 1.0)
+        for h in &self.habitats {
+            let d = h.pos_xz.distance(pos_xz);
+            if d < 5.5 {
+                score += (1.0 - d / 5.5) * 0.12;
+            }
+        }
+        let pellet_bonus = (self.active_pellet_count() as f32 * 0.06).min(0.28);
+        (score + pellet_bonus).clamp(0.0, 1.0)
+    }
+
+    /// Called whenever the die bounces onto the glass pane; vibrates the pond underneath!
+    pub fn on_die_impact(&mut self, impact_pos: Vec3, intensity: f32) -> Vec<WorldEvent> {
+        let mut events = Vec::new();
+        let hit_xz = Vec2::new(impact_pos.x, impact_pos.z);
+
+        if intensity > 0.24 {
+            self.spawn_pond_ripple(hit_xz, 0, 2.3 + intensity * 1.1, 1.1, intensity * 0.72);
+            // Tiny bubble loose under impact point.
+            if intensity > 0.45 {
+                let r = self.rand_range(0.04, 0.065);
+                self.spawn_bubble(Vec3::new(hit_xz.x, -0.35, hit_xz.y), r);
+            }
+        }
+
+        // Bob nearby lily pads gently when the glass vibrates.
+        for h in &mut self.habitats {
+            let d = h.pos_xz.distance(hit_xz);
+            if d < 3.2 {
+                let falloff = 1.0 - d / 3.2;
+                h.bob_vel -= falloff * intensity * 0.95;
+                h.pulse = h.pulse.max(falloff * intensity * 0.65);
+            }
+        }
+
+        // Briefly startle very close non-feeding creatures so they twitch/dart comically,
+        // then circle back curiously to see what landed!
+        let mut startled = 0u8;
+        if intensity > 0.30 {
+            for c in &mut self.creatures {
+                if c.mood == CreatureMood::Feeding || c.startle_cooldown > 0.0 {
+                    continue;
+                }
+                let c_xz = Vec2::new(c.pos.x, c.pos.z);
+                let delta = c_xz - hit_xz;
+                let dist = delta.length();
+                let startle_r = if c.kind == CreatureKind::Leviathan {
+                    0.95
+                } else {
+                    1.65
+                };
+                if dist < startle_r {
+                    let away = if dist > 1e-3 { delta / dist } else { Vec2::X };
+                    let burst = match c.kind {
+                        CreatureKind::Minnow => 2.5,
+                        CreatureKind::Koi => 1.8,
+                        CreatureKind::Turtle => 0.85,
+                        CreatureKind::Leviathan => 0.75,
+                    };
+                    c.vel.x += away.x * burst * intensity;
+                    c.vel.z += away.y * burst * intensity;
+                    c.vel.y -= 0.45 * intensity;
+                    c.mood = CreatureMood::Startled;
+                    c.mood_timer = 0.36;
+                    c.startle_cooldown = 0.85;
+                    startled = startled.saturating_add(1);
+                }
+            }
+        }
+
+        if startled > 0 && self.startle_audio_cooldown <= 0.0 {
+            self.startle_audio_cooldown = 0.45;
+            events.push(WorldEvent::CreatureStartled { count: startled });
+        }
+
+        events
     }
 
     /// Invoked whenever the die finishes rolling and settles flat on `face` (1..=6).
-    /// Stamps the paper, raises sculpted 3D risograph props, and triggers face-specific synergies!
+    /// Drops creatures, food, or pond habitat through the glass into the mystery pond below!
     pub fn on_die_settled(
         &mut self,
         face: u8,
@@ -324,352 +523,195 @@ impl WorldState {
         self.last_settled_face = face;
         self.total_creations += 1;
 
-        // 1. Consume any carried origami stars orbiting the die to supercharge this creation!
-        let mut amplified_stars = 0u8;
-        let dive_target = Vec3::new(pos_xz.x, 0.35, pos_xz.y);
-        for star in &mut self.stars {
-            if star.active && star.behavior == StarBehavior::OrbitDie {
-                star.behavior = StarBehavior::DiveToTarget;
-                star.dive_target = dive_target;
-                star.pulse = 1.0;
-                amplified_stars = amplified_stars.saturating_add(1);
-            }
-        }
-
-        // 2. Check if settling inside an existing Face-4 Loom Shrine for harmonic bonus.
-        let mut in_loom_bonus = 0.0_f32;
-        for m in &mut self.marks {
-            if m.active && m.face == 4 && m.age > 0.4 && m.pos_xz.distance(pos_xz) < 1.55 {
-                m.pulse = 1.0;
-                in_loom_bonus = 0.14;
-            }
-        }
-
-        let power = (1.0 + amplified_stars as f32 * 0.17 + in_loom_bonus).clamp(1.0, 1.9);
-        if amplified_stars >= 2 {
-            self.camera_awe = (self.camera_awe + 0.55).min(1.0);
-        }
-
-        // 3. Allocate a mark slot (cleanly pruning any props/threads tied to an evicted oldest slot).
-        let mark_id = self.next_mark_id;
-        self.next_mark_id += 1;
-        let slot = self.mark_cursor;
-        self.mark_cursor = (self.mark_cursor + 1) % MAX_MARKS;
-
-        if self.marks[slot].active {
-            let evicted_id = self.marks[slot].id;
-            self.prune_mark_children(evicted_id);
-        }
-
-        // For Face 3 (Wind Stream), orient the mark along the die's actual rolling direction.
-        let mark_yaw = if face == 3 {
-            let flow = if travel_dir.length_squared() > 0.04 {
-                travel_dir.normalize()
-            } else {
-                Vec2::new(yaw.cos(), -yaw.sin())
-            };
-            flow.y.atan2(flow.x)
-        } else {
-            yaw
-        };
-
-        self.marks[slot] = PaperMark {
-            id: mark_id,
-            pos_xz,
-            face,
-            yaw: mark_yaw,
-            scale: power,
-            age: 0.0,
-            pulse: 1.0,
-            bloom: if face == 1 { 0.85 } else { 0.0 },
-            cooldown: 0.8,
-            active: true,
-        };
-
-        let mut nourished_count = 0u8;
-
-        match face {
-            // === FACE 1: VERMILION SUN-BLOOM ===
-            // Stamps a springy vermilion sun-seal, sprouts a 3D origami lotus blossom,
-            // and nourishes/blooms all nearby landmarks in a warm radial aura!
+        let spawned_count: u8 = match face {
+            // === FACE 1: VERMILION FOOD SHOWER! ===
+            // Drops a generous cluster of 7 buoyant vermilion pellets right beneath the die.
+            // Every creature in range surges upward and swarms over to feast!
             1 => {
-                let bloom_spot = self.find_clear_spot(pos_xz, yaw + 0.55, 1.18, 0.55);
-                self.props.push(WorldProp {
-                    mark_id,
-                    kind: PropKind::Blossom,
-                    pos_xz: bloom_spot,
-                    yaw: yaw + 0.3,
-                    scale: 0.92 * power.sqrt(),
-                    rise: 0.0,
-                    age: 0.0,
-                    pulse: 1.0,
-                    bloom: 1.0,
-                    solid_radius: 0.0,
-                    solid_height: 0.0,
-                    hit_count: 0,
-                    hit_cooldown: 0.0,
-                    sway: 0.65,
-                });
-
-                // Supercharged Ace sprouts a delicate companion bud on the opposite shoulder.
-                if amplified_stars >= 2 {
-                    let bud_spot =
-                        self.find_clear_spot(pos_xz, yaw + std::f32::consts::PI + 0.35, 1.12, 0.50);
-                    self.props.push(WorldProp {
-                        mark_id,
-                        kind: PropKind::Blossom,
-                        pos_xz: bud_spot,
-                        yaw: yaw - 0.8,
-                        scale: 0.68 * power.sqrt(),
-                        rise: 0.0,
-                        age: 0.0,
-                        pulse: 1.0,
-                        bloom: 1.0,
-                        solid_radius: 0.0,
-                        solid_height: 0.0,
-                        hit_count: 0,
-                        hit_cooldown: 0.0,
-                        sway: 0.8,
-                    });
+                self.drop_food_cluster(pos_xz, 7, yaw);
+                self.spawn_pond_ripple(pos_xz, 1, 3.2, 2.0, 1.0);
+                self.feeding_excitement = 1.0;
+                self.camera_awe = (self.camera_awe + 0.38).min(1.0);
+                for _ in 0..5 {
+                    let ox = self.rand_range(-0.45, 0.45);
+                    let oz = self.rand_range(-0.45, 0.45);
+                    let r = self.rand_range(0.045, 0.075);
+                    self.spawn_bubble(Vec3::new(pos_xz.x + ox, -0.45, pos_xz.y + oz), r);
                 }
-
-                // Warm vermilion nourishment aura blooms all nearby existing marks & props!
-                let aura_radius = 4.2 * power.sqrt();
-                for m in &mut self.marks {
-                    if m.active && m.id != mark_id && m.pos_xz.distance(pos_xz) <= aura_radius {
-                        m.bloom = (m.bloom + 0.55).min(1.0);
-                        m.pulse = 1.0;
-                        m.scale = (m.scale + 0.07).min(1.9);
-                        nourished_count = nourished_count.saturating_add(1);
+                // Wake up nearby creatures immediately toward the dinner bell!
+                for c in &mut self.creatures {
+                    let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
+                    if d < 9.5 {
+                        c.die_affinity = (c.die_affinity + 0.18).min(1.0);
+                        c.pulse = c.pulse.max(0.65);
+                        if c.mood == CreatureMood::Startled {
+                            c.mood = CreatureMood::Cruise;
+                            c.mood_timer = 0.0;
+                        }
                     }
                 }
-                for p in &mut self.props {
-                    if p.mark_id != mark_id && p.pos_xz.distance(pos_xz) <= aura_radius {
-                        p.bloom = (p.bloom + 0.55).min(1.0);
-                        p.pulse = 1.0;
-                        p.sway = (p.sway + 0.5).min(1.0);
-                    }
-                }
+                7
             }
 
-            // === FACE 2: TWIN CAIRN MONOLITHS ===
-            // Raises two physical 3D standing stones along the 2-pip diagonal axis.
-            // Future rolls can physically carom/ricochet off them!
+            // === FACE 2: TWIN KOI ===
+            // Two graceful calico koi spiral out from beneath the die along the 2-pip diagonal.
             2 => {
                 let diag = yaw + std::f32::consts::FRAC_PI_4;
                 for side in [0.0_f32, std::f32::consts::PI] {
-                    let spot = self.find_clear_spot(pos_xz, diag + side, 1.24, 0.72);
-                    let prop_scale = (0.88 + 0.28 * (power - 1.0)).clamp(0.85, 1.25);
-                    self.props.push(WorldProp {
-                        mark_id,
-                        kind: PropKind::Cairn,
-                        pos_xz: spot,
-                        yaw: diag + side + 0.35,
-                        scale: prop_scale,
-                        rise: 0.0,
-                        age: 0.0,
-                        pulse: 1.0,
-                        bloom: if amplified_stars > 0 { 0.45 } else { 0.0 },
-                        solid_radius: 0.26 * prop_scale,
-                        solid_height: 0.86 * prop_scale,
-                        hit_count: 0,
-                        hit_cooldown: 0.0,
-                        sway: 0.35,
-                    });
+                    let a = diag + side + self.rand_range(-0.22, 0.22);
+                    let dir = Vec2::new(a.cos(), -a.sin());
+                    let spawn_pos = Vec3::new(
+                        pos_xz.x + dir.x * 0.42,
+                        self.rand_range(-0.62, -0.88),
+                        pos_xz.y + dir.y * 0.42,
+                    );
+                    let scale = self.rand_range(0.88, 1.08);
+                    self.spawn_creature_at(CreatureKind::Koi, spawn_pos, a, scale, 0.0);
                 }
+                self.spawn_pond_ripple(pos_xz, 0, 2.8, 1.5, 0.90);
+                for _ in 0..4 {
+                    let ox = self.rand_range(-0.4, 0.4);
+                    let oz = self.rand_range(-0.4, 0.4);
+                    let r = self.rand_range(0.04, 0.07);
+                    self.spawn_bubble(Vec3::new(pos_xz.x + ox, -0.65, pos_xz.y + oz), r);
+                }
+                2
             }
 
-            // === FACE 3: WIND CURRENT RIBBONS ===
-            // Etches a directional 3-ribbon cobalt breeze current + fluttering origami wind vanes.
-            // Carries and curves the die when rolling through it!
+            // === FACE 3: SCHOOL OF 3 DARTING MINNOWS ===
+            // Three playful little schooling swimmers burst out along the die's travel direction.
             3 => {
-                let flow = Vec2::new(mark_yaw.cos(), mark_yaw.sin());
-                let perp = Vec2::new(-flow.y, flow.x);
-                let offsets = [flow * 1.15 + perp * 0.96, flow * 2.15 - perp * 0.96];
-                for (i, off) in offsets.iter().enumerate() {
-                    let desired = pos_xz + *off;
-                    let spot = if self.is_spot_clear(desired, pos_xz, 0.52) {
-                        desired
-                    } else {
-                        self.find_clear_spot(
-                            pos_xz,
-                            mark_yaw + if i == 0 { 0.9 } else { -0.9 },
-                            1.35,
-                            0.52,
-                        )
-                    };
-                    self.props.push(WorldProp {
-                        mark_id,
-                        kind: PropKind::Vane,
-                        pos_xz: spot,
-                        yaw: -mark_yaw,
-                        scale: 0.88 * power.sqrt(),
-                        rise: 0.0,
-                        age: 0.0,
-                        pulse: 1.0,
-                        bloom: if amplified_stars > 0 { 0.35 } else { 0.0 },
-                        solid_radius: 0.0,
-                        solid_height: 0.0,
-                        hit_count: 0,
-                        hit_cooldown: 0.0,
-                        sway: 1.0,
-                    });
+                let base_heading = if travel_dir.length_squared() > 0.04 {
+                    (-travel_dir.y).atan2(travel_dir.x)
+                } else {
+                    yaw
+                };
+                for i in 0..3 {
+                    let spread = (i as f32 - 1.0) * 0.55 + self.rand_range(-0.15, 0.15);
+                    let a = base_heading + spread;
+                    let dir = Vec2::new(a.cos(), -a.sin());
+                    let spawn_pos = Vec3::new(
+                        pos_xz.x + dir.x * (0.28 + i as f32 * 0.14),
+                        self.rand_range(-0.55, -0.85),
+                        pos_xz.y + dir.y * (0.28 + i as f32 * 0.14),
+                    );
+                    let scale = self.rand_range(1.06, 1.26);
+                    self.spawn_creature_at(CreatureKind::Minnow, spawn_pos, a, scale, 0.0);
                 }
+                self.spawn_pond_ripple(pos_xz, 0, 3.0, 1.35, 0.85);
+                for _ in 0..4 {
+                    let ox = self.rand_range(-0.35, 0.35);
+                    let oz = self.rand_range(-0.35, 0.35);
+                    let r = self.rand_range(0.035, 0.055);
+                    self.spawn_bubble(Vec3::new(pos_xz.x + ox, -0.58, pos_xz.y + oz), r);
+                }
+                3
+            }
 
-                // Breeze gently nudges nearby free stars along the current.
-                for s in &mut self.stars {
-                    if s.active
-                        && s.behavior == StarBehavior::OrbitMark
-                        && s.home_xz.distance(pos_xz) < 4.5
+            // === FACE 4: LILY PAD & SWAYING KELP SANCTUARY ===
+            // Sprouts a floating lotus lily pad beneath the glass and swaying reeds on the pond bed.
+            4 => {
+                let spot = self.find_habitat_spot(pos_xz, yaw);
+                let kelp_angle = yaw + self.rand_range(0.8, 2.2);
+                let kelp_offset = Vec2::new(kelp_angle.cos(), -kelp_angle.sin()) * 0.45;
+                if self.habitats.len() >= MAX_HABITATS {
+                    // Recycle the habitat farthest from the die.
+                    if let Some((far_idx, _)) =
+                        self.habitats.iter().enumerate().max_by(|(_, a), (_, b)| {
+                            a.pos_xz
+                                .distance_squared(pos_xz)
+                                .total_cmp(&b.pos_xz.distance_squared(pos_xz))
+                        })
                     {
-                        s.home_xz += flow * 0.65;
-                        s.pulse = 1.0;
+                        self.habitats.remove(far_idx);
                     }
                 }
-            }
-
-            // === FACE 4: LOOM SANCTUARY & CARTOGRAPHIC THREADS ===
-            // Frames the landing spot with 4 printmaker corner lanterns & crop-marks,
-            // and stitches dotted cobalt survey lines to the nearest landmarks!
-            4 => {
-                let corner_r = 1.32;
-                for i in 0..4 {
-                    let ang = yaw
-                        + std::f32::consts::FRAC_PI_4
-                        + (i as f32) * std::f32::consts::FRAC_PI_2;
-                    let desired = pos_xz + Vec2::new(ang.cos(), -ang.sin()) * corner_r;
-                    let spot = if self.is_spot_clear(desired, pos_xz, 0.44) {
-                        desired
-                    } else {
-                        self.find_clear_spot(pos_xz, ang, corner_r + 0.12, 0.44)
-                    };
-                    self.props.push(WorldProp {
-                        mark_id,
-                        kind: PropKind::Bollard,
-                        pos_xz: spot,
-                        yaw,
-                        scale: 0.86 * power.sqrt(),
-                        rise: 0.0,
-                        age: 0.0,
-                        pulse: 1.0,
-                        bloom: if amplified_stars > 0 { 0.5 } else { 0.15 },
-                        solid_radius: 0.0,
-                        solid_height: 0.0,
-                        hit_count: 0,
-                        hit_cooldown: 0.0,
-                        sway: 0.25,
-                    });
-                }
-
-                // Stitch cartographic survey threads to up to 3 nearest existing landmarks!
-                let mut candidates: Vec<(f32, usize)> = self
-                    .marks
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| m.active && m.id != mark_id)
-                    .map(|(idx, m)| (m.pos_xz.distance(pos_xz), idx))
-                    .filter(|&(d, _)| d > 0.65 && d < 9.5)
-                    .collect();
-                candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-                for &(_, idx) in candidates.iter().take(3) {
-                    let target_xz = self.marks[idx].pos_xz;
-                    self.marks[idx].pulse = 0.9;
-                    let t_slot = self.thread_cursor;
-                    self.thread_cursor = (self.thread_cursor + 1) % MAX_THREADS;
-                    self.threads[t_slot] = SurveyThread {
-                        owner_mark_id: mark_id,
-                        start_xz: pos_xz,
-                        end_xz: target_xz,
-                        progress: 0.0,
-                        pulse: 1.0,
-                        active: true,
-                    };
-                }
-            }
-
-            // === FACE 5: ORIGAMI STAR-CHART & ORBITING STARS ===
-            // Etches a 5-point celestial chart and releases 5 floating 3D origami stars
-            // that the die can sweep up into its orbit to supercharge future rolls!
-            5 => {
-                for i in 0..5 {
-                    let slot = self.alloc_star_slot();
-                    let angle = yaw + (i as f32) * (std::f32::consts::TAU / 5.0);
-                    let radius = 0.96 + (i % 2) as f32 * 0.24;
-                    let height = 0.72 + (i as f32) * 0.11;
-                    let start_pos = Vec3::new(
-                        pos_xz.x + angle.cos() * 0.35,
-                        0.30,
-                        pos_xz.y + angle.sin() * 0.35,
-                    );
-                    self.stars[slot] = StarMote {
-                        mark_id,
-                        behavior: StarBehavior::OrbitMark,
-                        home_xz: pos_xz,
-                        pos: start_pos,
-                        dive_target: Vec3::ZERO,
-                        orbit_angle: angle,
-                        orbit_radius: radius * power.sqrt().min(1.25),
-                        orbit_height: height,
-                        orbit_speed: 0.85 + (i % 3) as f32 * 0.18,
-                        spin: angle * 1.7,
-                        age: 0.0,
-                        life: 1.0,
-                        pulse: 1.0,
-                        active: true,
-                    };
-                }
-            }
-
-            // === FACE 6: GRAND STEPPED OBELISK & DOUBLE-PLATE INK TIDE ===
-            // Raises a monumental 3-tiered risograph obelisk and sends a sweeping Ink Tide
-            // across the world that awakens and harmonizes every creation it touches!
-            6 => {
-                let obelisk_spot = self.find_clear_spot(pos_xz, yaw - 0.75, 1.42, 0.82);
-                let prop_scale = (0.94 + 0.32 * (power - 1.0)).clamp(0.92, 1.38);
-                self.props.push(WorldProp {
-                    mark_id,
-                    kind: PropKind::Obelisk,
-                    pos_xz: obelisk_spot,
-                    yaw,
-                    scale: prop_scale,
+                let hab_yaw = yaw + self.rand_range(-0.4, 0.4);
+                let hab_scale = self.rand_range(0.88, 1.14);
+                self.habitats.push(PondHabitat {
+                    pos_xz: spot,
+                    kelp_offset_xz: kelp_offset,
+                    yaw: hab_yaw,
+                    scale: hab_scale,
                     rise: 0.0,
                     age: 0.0,
+                    bob: -0.10,
+                    bob_vel: 0.45,
                     pulse: 1.0,
-                    bloom: 0.65,
-                    solid_radius: 0.35 * prop_scale,
-                    solid_height: 1.32 * prop_scale,
-                    hit_count: 0,
-                    hit_cooldown: 0.0,
-                    sway: 0.4,
+                    has_lily_pad: true,
                 });
-
-                let tide_slot = self.tide_cursor;
-                self.tide_cursor = (self.tide_cursor + 1) % MAX_TIDES;
-                self.tides[tide_slot] = InkTide {
-                    origin_xz: pos_xz,
-                    age: 0.0,
-                    prev_radius: 0.0,
-                    strength: (1.0 + 0.25 * (power - 1.0)).clamp(1.0, 1.45),
-                    echo_count: 0,
-                    active: true,
-                };
-                self.camera_awe = 1.0;
+                self.spawn_pond_ripple(spot, 0, 2.4, 1.6, 0.80);
+                for i in 0..4 {
+                    let y = -1.6 + (i as f32) * 0.28;
+                    let r = self.rand_range(0.04, 0.065);
+                    self.spawn_bubble(
+                        Vec3::new(spot.x + kelp_offset.x, y, spot.y + kelp_offset.y),
+                        r,
+                    );
+                }
+                1
             }
 
-            _ => {}
-        }
+            // === FACE 5: PADDLING POND TURTLE ===
+            // A charming domed-shell pond turtle paddles out and rises curiously to inspect the die!
+            5 => {
+                let heading = yaw + self.rand_range(-0.5, 0.5);
+                let dir = Vec2::new(heading.cos(), -heading.sin());
+                let spawn_pos = Vec3::new(
+                    pos_xz.x + dir.x * 0.35,
+                    self.rand_range(-0.78, -1.05),
+                    pos_xz.y + dir.y * 0.35,
+                );
+                let scale = self.rand_range(0.92, 1.08);
+                self.spawn_creature_at(CreatureKind::Turtle, spawn_pos, heading, scale, 0.0);
+                self.spawn_pond_ripple(pos_xz, 0, 2.6, 1.7, 0.92);
+                for _ in 0..5 {
+                    let ox = self.rand_range(-0.45, 0.45);
+                    let oz = self.rand_range(-0.45, 0.45);
+                    let r = self.rand_range(0.045, 0.075);
+                    self.spawn_bubble(Vec3::new(pos_xz.x + ox, -0.85, pos_xz.y + oz), r);
+                }
+                1
+            }
+
+            // === FACE 6: GIANT MYSTERY LEVIATHAN + ROYAL SNACK & POND CALL! ===
+            // From the deep shadows rises a grand whiskered royal carp, accompanied by 3 royal
+            // pellets and a sweeping Pond Call Wave that summons the entire ecosystem to gather!
+            6 => {
+                let heading = yaw + self.rand_range(-0.6, 0.6);
+                let spawn_pos = Vec3::new(pos_xz.x, -1.90, pos_xz.y);
+                let scale = self.rand_range(0.96, 1.12);
+                self.spawn_creature_at(CreatureKind::Leviathan, spawn_pos, heading, scale, 0.0);
+
+                // Drop 3 royal food pellets so everyone rushes over in celebration!
+                self.drop_food_cluster(pos_xz, 3, yaw + 0.4);
+                self.feeding_excitement = (self.feeding_excitement + 0.75).min(1.0);
+
+                // Sweeping double-plate Pond Call Wave!
+                self.spawn_pond_ripple(pos_xz, 2, POND_CALL_SPEED, POND_CALL_MAX_AGE, 1.25);
+                self.camera_awe = 1.0;
+
+                for _ in 0..7 {
+                    let ox = self.rand_range(-0.65, 0.65);
+                    let oz = self.rand_range(-0.65, 0.65);
+                    let y = self.rand_range(-1.85, -0.75);
+                    let r = self.rand_range(0.055, 0.09);
+                    self.spawn_bubble(Vec3::new(pos_xz.x + ox, y, pos_xz.y + oz), r);
+                }
+                4
+            }
+
+            _ => 0,
+        };
 
         events.push(WorldEvent::FaceSettled {
             face,
-            amplified_stars,
-            nourished_count,
+            spawned_count,
         });
         events
     }
 
-    /// Advances world animations, expanding tides, floating origami stars, and reactive pulses.
-    /// Also checks tabletop wave crests washing over landmarks for tactile visual feedback.
+    /// Advances all pond creatures, food pellets, habitats, bubbles, and underwater ripples.
     pub fn update(
         &mut self,
         dt: f32,
@@ -683,470 +725,673 @@ impl WorldState {
         let mut events = Vec::new();
         let die_xz = Vec2::new(die_pos.x, die_pos.z);
 
-        self.camera_awe *= (-1.15 * dt).exp();
+        self.camera_awe *= (-0.95 * dt).exp();
         if self.camera_awe < 0.004 {
             self.camera_awe = 0.0;
         }
-        self.wind_audio_cooldown = (self.wind_audio_cooldown - dt).max(0.0);
+        self.feeding_excitement *= (-0.08 * dt).exp();
+        if self.feeding_excitement < 0.004 {
+            self.feeding_excitement = 0.0;
+        }
+        self.eat_audio_cooldown = (self.eat_audio_cooldown - dt).max(0.0);
+        self.startle_audio_cooldown = (self.startle_audio_cooldown - dt).max(0.0);
 
-        // 1. Age & decay paper marks.
-        for m in &mut self.marks {
-            if !m.active {
+        // 1. Update floating food pellets.
+        for pellet in &mut self.pellets {
+            if !pellet.active {
                 continue;
             }
-            m.age += dt;
-            m.pulse *= (-2.4 * dt).exp();
-            if m.pulse < 0.003 {
-                m.pulse = 0.0;
-            }
-            m.cooldown = (m.cooldown - dt).max(0.0);
+            pellet.age += dt;
+            pellet.pulse *= (-2.8 * dt).exp();
+            // Gentle drag in water & buoyancy spring toward `target_depth` just beneath the glass.
+            let buoy_acc = (pellet.target_depth - pellet.pos.y) * 9.5 - pellet.vel.y * 5.0;
+            pellet.vel.y += buoy_acc * dt;
+            pellet.vel.x *= (-2.6 * dt).exp();
+            pellet.vel.z *= (-2.6 * dt).exp();
+            pellet.pos += pellet.vel * dt;
+            pellet.pos.y = pellet.pos.y.clamp(POND_BED_Y + 0.25, -0.14);
 
-            // Loom shrine resonance when a moving die crosses through its courtyard.
-            if m.face == 4
-                && !die_is_resting
-                && die_speed > 0.8
-                && m.age > 0.7
-                && m.cooldown <= 0.0
-                && m.pos_xz.distance(die_xz) < 1.25
-                && die_pos.y < 1.8
-            {
-                m.pulse = 1.0;
-                m.cooldown = 1.8;
-                let mut conn = 0u8;
-                for t in &mut self.threads {
-                    if t.active && t.owner_mark_id == m.id {
-                        t.pulse = 1.0;
-                        conn = conn.saturating_add(1);
-                    }
-                }
-                events.push(WorldEvent::LoomResonance { connections: conn });
+            if pellet.age >= pellet.max_age {
+                pellet.active = false;
             }
         }
 
-        // 2. Animate 3D sculpted props.
-        for p in &mut self.props {
-            p.age += dt;
-            p.rise = (p.rise + dt * 2.15).min(1.0);
-            p.pulse *= (-2.6 * dt).exp();
-            if p.pulse < 0.003 {
-                p.pulse = 0.0;
-            }
-            p.sway *= (-3.8 * dt).exp();
-            if p.sway < 0.003 {
-                p.sway = 0.0;
-            }
-            p.hit_cooldown = (p.hit_cooldown - dt).max(0.0);
+        // 2. Update habitats (lily pads & swaying kelp) + react to glass tap waves.
+        for h in &mut self.habitats {
+            h.age += dt;
+            h.rise = (h.rise + dt * 1.65).min(1.0);
+            h.pulse *= (-2.2 * dt).exp();
+            let spring_acc = -h.bob * 22.0 - h.bob_vel * 4.5;
+            h.bob_vel += spring_acc * dt;
+            h.bob = (h.bob + h.bob_vel * dt).clamp(-0.22, 0.08);
         }
 
-        // 3. Animate cartographic Loom survey threads.
-        for t in &mut self.threads {
-            if !t.active {
-                continue;
-            }
-            t.progress = (t.progress + dt * 1.45).min(1.0);
-            t.pulse *= (-2.2 * dt).exp();
-            if t.pulse < 0.003 {
-                t.pulse = 0.0;
-            }
-        }
-
-        // 4. React gently when player tabletop tap-waves sweep past props & marks.
         for &(origin_xz, age, active) in table_waves {
             if !active || age < 0.0 {
                 continue;
             }
             let r_now = age * TABLE_WAVE_SPEED;
             let r_prev = ((age - dt).max(0.0)) * TABLE_WAVE_SPEED;
-            for p in &mut self.props {
-                let d = p.pos_xz.distance(origin_xz);
+            for h in &mut self.habitats {
+                let d = h.pos_xz.distance(origin_xz);
                 if d >= r_prev && d <= r_now {
-                    p.sway = (p.sway + 0.55).min(1.0);
-                    p.pulse = p.pulse.max(0.45);
+                    h.bob_vel -= 0.65;
+                    h.pulse = h.pulse.max(0.70);
+                }
+            }
+            for c in &mut self.creatures {
+                let d = Vec2::new(c.pos.x, c.pos.z).distance(origin_xz);
+                if d >= r_prev && d <= r_now {
+                    c.pulse = c.pulse.max(0.42);
+                    // Tapping the glass gently grabs curious creatures' attention!
+                    c.die_affinity = (c.die_affinity + 0.04).min(1.0);
                 }
             }
         }
 
-        // 5. Advance Face-6 Grand Ink Tides and cascade echoes across every creation they reach!
-        for tide in &mut self.tides {
-            if !tide.active {
+        // 3. Advance pond ripples & Face-6 Grand Call Wave echoes!
+        let mut call_wave_origins: Vec<(Vec2, f32, f32)> = Vec::new();
+        for rip in &mut self.pond_ripples {
+            if !rip.active {
                 continue;
             }
-            tide.age += dt;
-            let cur_r = tide.age * GRAND_TIDE_SPEED;
-            let prev_r = tide.prev_radius;
-            tide.prev_radius = cur_r;
+            rip.age += dt;
+            let cur_r = rip.age * rip.speed;
+            let prev_r = rip.prev_radius;
+            rip.prev_radius = cur_r;
 
-            for m in &mut self.marks {
-                if !m.active || m.age < 0.25 {
-                    continue;
+            if rip.kind == 2 {
+                call_wave_origins.push((rip.origin_xz, prev_r, cur_r));
+                for h in &mut self.habitats {
+                    if h.age < 0.25 {
+                        continue;
+                    }
+                    let d = h.pos_xz.distance(rip.origin_xz);
+                    if d > prev_r && d <= cur_r {
+                        h.pulse = 1.0;
+                        h.bob_vel -= 0.55;
+                        if rip.echo_count < 8 {
+                            rip.echo_count += 1;
+                            events.push(WorldEvent::PondCallEcho {
+                                step: rip.echo_count,
+                            });
+                        }
+                    }
                 }
-                let d = m.pos_xz.distance(tide.origin_xz);
-                if d > prev_r && d <= cur_r {
-                    m.pulse = 1.0;
-                    m.bloom = (m.bloom + 0.24).min(1.0);
-                    if tide.echo_count < 8 {
-                        tide.echo_count += 1;
-                        events.push(WorldEvent::TideEcho {
-                            step: tide.echo_count,
-                        });
+                for c in &mut self.creatures {
+                    if c.age < 0.25 {
+                        continue;
+                    }
+                    let d = Vec2::new(c.pos.x, c.pos.z).distance(rip.origin_xz);
+                    if d > prev_r && d <= cur_r {
+                        c.pulse = 1.0;
+                        c.die_affinity = (c.die_affinity + 0.22).min(1.0);
+                        if rip.echo_count < 8 {
+                            rip.echo_count += 1;
+                            events.push(WorldEvent::PondCallEcho {
+                                step: rip.echo_count,
+                            });
+                        }
                     }
                 }
             }
-            for p in &mut self.props {
-                if p.age < 0.25 {
-                    continue;
-                }
-                let d = p.pos_xz.distance(tide.origin_xz);
-                if d > prev_r && d <= cur_r {
-                    p.pulse = 1.0;
-                    p.bloom = (p.bloom + 0.24).min(1.0);
-                    p.sway = 1.0;
-                }
-            }
-            for t in &mut self.threads {
-                if !t.active {
-                    continue;
-                }
-                let mid = (t.start_xz + t.end_xz) * 0.5;
-                let d = mid.distance(tide.origin_xz);
-                if d > prev_r && d <= cur_r {
-                    t.pulse = 1.0;
-                }
-            }
 
-            if tide.age > GRAND_TIDE_MAX_AGE {
-                tide.active = false;
+            if rip.age >= rip.max_age {
+                rip.active = false;
             }
         }
+        let _ = call_wave_origins;
 
-        // 6. Update floating 3D Origami Stars (orbit chart, capture into die orbit, or dive on settle).
-        let mut carried_count = self.carried_star_count();
-        let mut carried_slot = 0usize;
-        let carried_total = carried_count.max(1) as f32;
-        for star in &mut self.stars {
-            if !star.active {
+        // 4. Steer & animate all living pond creatures!
+        self.update_creatures(dt, die_pos, die_xz, die_is_resting, die_speed, &mut events);
+
+        // 5. Update rising bubbles (they cling briefly to the underside of the glass and pop!).
+        let mut pop_spots: Vec<Vec2> = Vec::new();
+        for b in &mut self.bubbles {
+            if !b.active {
                 continue;
             }
-            star.age += dt;
-            star.spin += dt * 1.9;
-            star.pulse *= (-3.2 * dt).exp();
-
-            match star.behavior {
-                StarBehavior::OrbitMark => {
-                    star.orbit_angle += dt * star.orbit_speed;
-                    let bob = (star.age * 2.4 + star.orbit_angle).sin() * 0.08;
-                    let desired = Vec3::new(
-                        star.home_xz.x + star.orbit_angle.cos() * star.orbit_radius,
-                        star.orbit_height + bob,
-                        star.home_xz.y + star.orbit_angle.sin() * star.orbit_radius,
-                    );
-                    star.pos = star.pos.lerp(desired, (4.8 * dt).min(1.0));
-
-                    // Capture into die's personal constellation when the die rolls/leaps nearby!
-                    if !die_is_resting
-                        && star.age > 0.55
-                        && carried_count < MAX_CARRIED_STARS
-                        && star.pos.distance(die_pos) < 1.55
-                    {
-                        star.behavior = StarBehavior::OrbitDie;
-                        star.pulse = 1.0;
-                        star.orbit_speed = 1.85;
-                        carried_count += 1;
-                        events.push(WorldEvent::StarCaptured {
-                            carried_count: carried_count as u8,
-                        });
-                    }
-                }
-                StarBehavior::OrbitDie => {
-                    // Keep carried stars evenly spaced in a clean, non-overlapping constellation around the die.
-                    star.orbit_angle += dt * 1.85;
-                    let base_angle = self.elapsed_time * 1.85;
-                    let ring_phase = base_angle
-                        + (carried_slot as f32) * (std::f32::consts::TAU / carried_total);
-                    let r = 0.92 + (carried_slot % 2) as f32 * 0.14;
-                    let h = 0.56 + (ring_phase * 1.5).sin() * 0.16 + (carried_slot as f32) * 0.05;
-                    let desired = Vec3::new(
-                        die_pos.x + ring_phase.cos() * r,
-                        (die_pos.y + h).max(0.45),
-                        die_pos.z + ring_phase.sin() * r,
-                    );
-                    star.pos = star.pos.lerp(desired, (7.5 * dt).min(1.0));
-                    carried_slot += 1;
-                }
-                StarBehavior::DiveToTarget => {
-                    star.pos = star.pos.lerp(star.dive_target, (11.0 * dt).min(1.0));
-                    star.life -= dt * 2.8;
-                    if star.life <= 0.0 {
-                        star.active = false;
-                    }
+            b.age += dt;
+            let wobble = Vec2::new(
+                (self.elapsed_time * 3.4 + b.wobble_seed * 11.0).sin(),
+                (self.elapsed_time * 2.9 + b.wobble_seed * 7.3).cos(),
+            ) * 0.14;
+            if b.pos.y < -0.06 {
+                b.pos.y += b.rise_speed * dt;
+                b.pos.x += wobble.x * dt;
+                b.pos.z += wobble.y * dt;
+            } else {
+                b.pos.y = -0.055;
+                b.glass_cling += dt;
+                if b.glass_cling > 0.16 {
+                    b.active = false;
+                    pop_spots.push(Vec2::new(b.pos.x, b.pos.z));
                 }
             }
+        }
+        for spot in pop_spots {
+            self.spawn_pond_ripple(spot, 0, 1.35, 0.55, 0.28);
         }
 
         events
     }
 
-    /// Evaluates physical obstacle collisions (Face-2 Cairns & Face-6 Obelisks) inside a physics substep.
-    /// Mutates die position, velocity, and angular velocity directly for responsive ricochets.
-    pub fn resolve_prop_collisions(
+    fn update_creatures(
         &mut self,
-        die_pos: &mut Vec3,
-        die_vel: &mut Vec3,
-        die_ang_vel: &mut Vec3,
-        out_events: &mut Vec<WorldEvent>,
+        dt: f32,
+        die_pos: Vec3,
+        die_xz: Vec2,
+        die_is_resting: bool,
+        die_speed: f32,
+        events: &mut Vec<WorldEvent>,
     ) {
-        let die_r = DIE_HALF_SIZE * 1.02;
+        let count = self.creatures.len();
+        if count == 0 {
+            return;
+        }
 
-        for prop in &mut self.props {
-            if prop.solid_radius <= 0.0 || prop.rise < 0.30 {
-                continue;
-            }
-            let effective_h = prop.solid_height * prop.rise;
-            if die_pos.y - DIE_HALF_SIZE > effective_h {
-                continue;
-            }
+        // Snapshot positions/velocities/kinds for clean O(N^2) separation & minnow schooling (N <= 36).
+        let mut snap_pos = [Vec3::ZERO; MAX_CREATURES];
+        let mut snap_vel = [Vec3::ZERO; MAX_CREATURES];
+        let mut snap_kind = [CreatureKind::Koi; MAX_CREATURES];
+        let mut snap_rad = [0.5_f32; MAX_CREATURES];
+        let n = count.min(MAX_CREATURES);
+        for i in 0..n {
+            snap_pos[i] = self.creatures[i].pos;
+            snap_vel[i] = self.creatures[i].vel;
+            snap_kind[i] = self.creatures[i].kind;
+            snap_rad[i] = self.creatures[i].personal_radius();
+        }
 
-            let delta_xz = Vec2::new(die_pos.x - prop.pos_xz.x, die_pos.z - prop.pos_xz.y);
-            let dist_sq = delta_xz.length_squared();
-            let min_dist = die_r + prop.solid_radius;
-            if dist_sq >= min_dist * min_dist {
-                continue;
-            }
+        let mut new_bubbles: Vec<(Vec3, f32)> = Vec::new();
+        let mut new_ripples: Vec<(Vec2, u8, f32, f32, f32)> = Vec::new();
+        let elapsed = self.elapsed_time;
+        let excitement = self.feeding_excitement;
 
-            let (normal_xz, dist) = if dist_sq > 1e-6 {
-                let d = dist_sq.sqrt();
-                (delta_xz / d, d)
-            } else {
-                (Vec2::X, 0.0)
+        for i in 0..n {
+            let c = &mut self.creatures[i];
+            c.age += dt;
+            c.emerge = (c.emerge + dt * 2.1).min(1.0);
+            c.pulse *= (-2.5 * dt).exp();
+            if c.pulse < 0.003 {
+                c.pulse = 0.0;
+            }
+            c.startle_cooldown = (c.startle_cooldown - dt).max(0.0);
+            c.mood_timer = (c.mood_timer - dt).max(0.0);
+
+            // Find nearest active food pellet within detection radius.
+            let detect_r = match c.kind {
+                CreatureKind::Leviathan | CreatureKind::Turtle => 10.5,
+                CreatureKind::Koi | CreatureKind::Minnow => 9.2,
             };
+            let mut best_pellet: Option<(usize, f32)> = None;
+            for (p_idx, p) in self.pellets.iter().enumerate() {
+                if !p.active || p.age < 0.08 {
+                    continue;
+                }
+                let d = c.pos.distance(p.pos);
+                // Slight per-creature tie-breaker so creatures fan across multiple pellets naturally.
+                let score = d + ((p_idx as f32 * 1.73 + c.wander_seed * 9.0).sin() * 0.16);
+                if d < detect_r && best_pellet.map(|(_, bd)| score < bd).unwrap_or(true) {
+                    best_pellet = Some((p_idx, score));
+                }
+            }
 
-            // Separate cleanly so the die never penetrates a cairn or obelisk.
-            let overlap = min_dist - dist;
-            die_pos.x += normal_xz.x * overlap;
-            die_pos.z += normal_xz.y * overlap;
+            // Transition moods cleanly.
+            if c.mood == CreatureMood::Startled && c.mood_timer <= 0.0 {
+                c.mood = CreatureMood::Cruise;
+            } else if c.mood == CreatureMood::HappyWiggle && c.mood_timer <= 0.0 {
+                c.mood = CreatureMood::Curious;
+                c.mood_timer = 3.2;
+            }
 
-            let vel_xz = Vec2::new(die_vel.x, die_vel.z);
-            let vn = vel_xz.dot(normal_xz);
-            if vn < 0.0 {
-                let impact_speed = -vn;
-                let restitution = 0.72;
-                let j_n = -(1.0 + restitution) * vn;
-                die_vel.x += normal_xz.x * j_n;
-                die_vel.z += normal_xz.y * j_n;
+            if best_pellet.is_some()
+                && c.mood != CreatureMood::Startled
+                && c.mood != CreatureMood::HappyWiggle
+            {
+                c.mood = CreatureMood::Feeding;
+            } else if best_pellet.is_none() && c.mood == CreatureMood::Feeding {
+                // Food all gone — linger curiously right under the die!
+                c.mood = CreatureMood::Curious;
+                c.mood_timer = 3.8;
+            }
 
-                // Crisp pinball-like spin & tiny lively lift on strong caroms.
-                if impact_speed > 0.75 {
-                    let lift = (impact_speed * 0.24).clamp(0.35, 2.2);
-                    die_vel.y = die_vel.y.max(lift);
+            // Decide desired 3D target velocity based on mood & ecosystem forces.
+            let mut steer_xz = Vec2::ZERO;
+            let mut target_y = c.preferred_depth;
+            let mut desired_speed = c.base_cruise_speed();
 
-                    let tangent = Vec2::new(-normal_xz.y, normal_xz.x);
-                    let vt = vel_xz.dot(tangent);
-                    let spin_yaw = (vt * 1.4).clamp(-12.0, 12.0);
-                    let roll_axis = Vec3::new(-normal_xz.y, 0.0, normal_xz.x);
-                    *die_ang_vel +=
-                        Vec3::new(0.0, spin_yaw, 0.0) + roll_axis * (impact_speed * 1.15);
+            let c_xz = Vec2::new(c.pos.x, c.pos.z);
+            let to_die_xz = die_xz - c_xz;
+            let dist_to_die = to_die_xz.length();
 
-                    if prop.hit_cooldown <= 0.0 {
-                        prop.hit_cooldown = 0.14;
-                        prop.hit_count = prop.hit_count.saturating_add(1).min(8);
-                        prop.pulse = 1.0;
-                        prop.bloom = (prop.bloom + 0.34).min(1.0);
-                        prop.sway = 1.0;
+            match c.mood {
+                CreatureMood::Feeding => {
+                    if let Some((p_idx, _)) = best_pellet {
+                        let p_pos = self.pellets[p_idx].pos;
+                        let to_food_xz = Vec2::new(p_pos.x - c.pos.x, p_pos.z - c.pos.z);
+                        let food_dir = to_food_xz.normalize_or_zero();
+                        steer_xz += food_dir * 2.6;
+                        target_y = p_pos.y;
+                        desired_speed *= match c.kind {
+                            CreatureKind::Koi => 1.85,
+                            CreatureKind::Minnow => 1.80,
+                            CreatureKind::Turtle => 1.75,
+                            CreatureKind::Leviathan => 1.55,
+                        };
 
-                        let intensity = ((impact_speed - 0.5) / 6.5).clamp(0.18, 1.0);
-                        let contact_pt = Vec3::new(
-                            prop.pos_xz.x + normal_xz.x * prop.solid_radius,
-                            die_pos.y.min(effective_h),
-                            prop.pos_xz.y + normal_xz.y * prop.solid_radius,
-                        );
-                        out_events.push(WorldEvent::CairnRicochet {
-                            position: contact_pt,
-                            intensity,
-                            charge_level: prop.hit_count,
-                        });
+                        // Check if close enough to chomp the pellet!
+                        if c.pos.distance(p_pos) <= c.eat_radius() {
+                            self.pellets[p_idx].active = false;
+                            c.meals_eaten = c.meals_eaten.saturating_add(1);
+                            c.growth = (c.growth + 0.085).min(1.48);
+                            c.die_affinity = (c.die_affinity + 0.20).min(1.0);
+                            c.pulse = 1.0;
+                            c.mood = CreatureMood::HappyWiggle;
+                            c.mood_timer = 0.65;
+
+                            new_ripples.push((Vec2::new(p_pos.x, p_pos.z), 1, 2.1, 0.85, 0.62));
+                            new_bubbles.push((p_pos + Vec3::new(0.05, 0.02, 0.0), 0.058));
+                            new_bubbles.push((p_pos + Vec3::new(-0.06, -0.02, 0.05), 0.042));
+
+                            if self.eat_audio_cooldown <= 0.0 {
+                                self.eat_audio_cooldown = 0.095;
+                                events.push(WorldEvent::FoodEaten {
+                                    kind: c.kind,
+                                    meals_eaten: c.meals_eaten,
+                                });
+                            }
+                        }
+                    }
+                }
+                CreatureMood::Startled => {
+                    // Maintain burst away briefly before smoothly re-engaging.
+                    let fwd = c.forward_xz();
+                    steer_xz += fwd * 1.4;
+                    target_y = (c.preferred_depth - 0.35).max(POND_BED_Y + 0.40);
+                    desired_speed *= 1.65;
+                }
+                CreatureMood::HappyWiggle => {
+                    // Joyful little tight arc right under the glass after a meal!
+                    let fwd = c.forward_xz();
+                    let perp = Vec2::new(-fwd.y, fwd.x);
+                    steer_xz += fwd * 0.9 + perp * 1.3;
+                    target_y = -0.34;
+                    desired_speed *= 1.15;
+                }
+                CreatureMood::Curious => {
+                    // Circle slowly right underneath the die, rising close to the glass to peer up!
+                    let orbit_r = match c.kind {
+                        CreatureKind::Leviathan => 1.55,
+                        CreatureKind::Turtle => 1.05,
+                        CreatureKind::Koi => 1.15,
+                        CreatureKind::Minnow => 0.95,
+                    };
+                    let orbit_sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                    if dist_to_die > 0.05 {
+                        let radial = to_die_xz / dist_to_die;
+                        let tangent = Vec2::new(-radial.y, radial.x) * orbit_sign;
+                        let pull = ((dist_to_die - orbit_r) * 0.95).clamp(-1.2, 2.0);
+                        steer_xz += tangent * 1.15 + radial * pull;
+                    }
+                    // Rise close to the underside of the glass!
+                    target_y = match c.kind {
+                        CreatureKind::Leviathan => -0.78,
+                        CreatureKind::Turtle => -0.32,
+                        CreatureKind::Koi => -0.36,
+                        CreatureKind::Minnow => -0.30,
+                    };
+                    desired_speed *= 0.92;
+
+                    if c.mood_timer <= 0.0 {
+                        c.mood = CreatureMood::Cruise;
+                    }
+                }
+                CreatureMood::Cruise => {
+                    // Organic meandering figure-8 wander.
+                    let t = elapsed * 0.42 + c.wander_seed * 17.3;
+                    let wander_angle =
+                        c.wander_seed * std::f32::consts::TAU + (t * 0.7).sin() * 1.6 + t * 0.28;
+                    steer_xz += Vec2::new(wander_angle.cos(), wander_angle.sin()) * 0.85;
+
+                    // Gentle attraction toward the die (stronger as `die_affinity` or `excitement` grows!).
+                    let comfort_r = (3.8 - c.die_affinity * 1.5 - excitement * 0.8).clamp(1.3, 4.0);
+                    if dist_to_die > comfort_r {
+                        let pull_strength =
+                            ((dist_to_die - comfort_r) * 0.42 * (0.65 + c.die_affinity))
+                                .clamp(0.0, 2.3);
+                        steer_xz += (to_die_xz / dist_to_die) * pull_strength;
+                        // Catch up a little quicker if the player rolled far across the glass!
+                        if dist_to_die > 6.5 {
+                            desired_speed *= 1.45;
+                        }
+                    } else if dist_to_die < 2.2
+                        && die_is_resting
+                        && ((elapsed * 0.5 + c.wander_seed * 13.0).sin() > 0.78
+                            || excitement > 0.35)
+                    {
+                        // Periodically get curious and swim up near the glass to stare at the die!
+                        c.mood = CreatureMood::Curious;
+                        c.mood_timer = 2.6 + c.die_affinity * 2.2;
+                    }
+
+                    // Gentle cozy drift around nearby lily pads & kelp sanctuaries!
+                    if let Some(h) = self.habitats.iter().min_by(|a, b| {
+                        a.pos_xz
+                            .distance_squared(c_xz)
+                            .total_cmp(&b.pos_xz.distance_squared(c_xz))
+                    }) {
+                        let to_h = h.pos_xz - c_xz;
+                        let dh = to_h.length();
+                        if dh > 0.65 && dh < 3.4 && dist_to_die < 4.8 {
+                            let tang = Vec2::new(-to_h.y, to_h.x) / dh;
+                            steer_xz += tang * 0.32 + (to_h / dh) * 0.16;
+                        }
+                    }
+
+                    // If the die is actively tumbling nearby, perk up and rise slightly to watch!
+                    if !die_is_resting && die_speed > 1.2 && dist_to_die < 4.5 {
+                        target_y = (c.preferred_depth + 0.22).min(-0.36);
+                    } else {
+                        target_y =
+                            c.preferred_depth + (elapsed * 0.8 + c.wander_seed * 9.0).sin() * 0.14;
                     }
                 }
             }
-        }
-    }
 
-    /// Applies Face-3 Wind Stream aerodynamic forces to a moving die inside a substep.
-    pub fn apply_wind_forces(
-        &mut self,
-        sub_dt: f32,
-        die_pos: Vec3,
-        die_vel: &mut Vec3,
-        die_ang_vel: &mut Vec3,
-        out_events: &mut Vec<WorldEvent>,
-    ) {
-        if die_pos.y > 2.9 {
-            return;
-        }
-        let die_xz = Vec2::new(die_pos.x, die_pos.z);
+            // Personal-space separation + Minnow schooling boids forces.
+            let mut sep = Vec2::ZERO;
+            let mut align = Vec2::ZERO;
+            let mut coh_sum = Vec2::ZERO;
+            let mut school_neighbors = 0usize;
 
-        for m in &mut self.marks {
-            if !m.active || m.face != 3 || m.age < 0.45 {
-                continue;
-            }
-            let flow = Vec2::new(m.yaw.cos(), m.yaw.sin());
-            let perp = Vec2::new(-flow.y, flow.x);
-            let rel = die_xz - m.pos_xz;
-            let along = rel.dot(flow);
-            let across = rel.dot(perp);
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                let diff = c_xz - Vec2::new(snap_pos[j].x, snap_pos[j].z);
+                let dist_sq = diff.length_squared();
+                let min_sep = (snap_rad[i] + snap_rad[j]) * 0.72;
+                if dist_sq > 1e-5 && dist_sq < min_sep * min_sep {
+                    let dist = dist_sq.sqrt();
+                    sep += (diff / dist) * ((min_sep - dist) / min_sep) * 2.1;
+                }
 
-            let stream_len = 3.5 * m.scale.sqrt().min(1.3);
-            let half_w = 1.05;
-            if along < -0.85 || along > stream_len || across.abs() > half_w {
-                continue;
+                // Minnows form cohesive, aligned little darting schools!
+                if c.kind == CreatureKind::Minnow
+                    && snap_kind[j] == CreatureKind::Minnow
+                    && dist_sq < 2.6 * 2.6
+                {
+                    align += Vec2::new(snap_vel[j].x, snap_vel[j].z);
+                    coh_sum += Vec2::new(snap_pos[j].x, snap_pos[j].z);
+                    school_neighbors += 1;
+                }
             }
 
-            // Smooth spatial envelope so entry/exit feels silky.
-            let lat_env = (1.0 - (across.abs() / half_w).powi(2)).max(0.0);
-            let end_taper = if along > stream_len - 0.85 {
-                ((stream_len - along) / 0.85).clamp(0.0, 1.0)
+            steer_xz += sep;
+            if school_neighbors > 0 && c.mood != CreatureMood::Feeding {
+                let inv = 1.0 / school_neighbors as f32;
+                let align_dir = (align * inv).normalize_or_zero();
+                let coh_dir = ((coh_sum * inv) - c_xz).normalize_or_zero();
+                steer_xz += align_dir * 0.65 + coh_dir * 0.48;
+            }
+
+            // Convert desired horizontal heading into smooth angular steering + banking.
+            let desired_dir = if steer_xz.length_squared() > 1e-4 {
+                steer_xz.normalize()
+            } else {
+                c.forward_xz()
+            };
+            let desired_heading = (-desired_dir.y).atan2(desired_dir.x);
+            let angle_diff = wrap_angle(desired_heading - c.heading);
+            let max_turn = c.turn_rate() * dt;
+            let turn_step = angle_diff.clamp(-max_turn, max_turn);
+            c.heading = wrap_angle(c.heading + turn_step);
+
+            // Smooth roll bank into turns (hilarious and graceful!).
+            let target_bank = (angle_diff * 0.35).clamp(-0.32, 0.32);
+            c.bank += (target_bank - c.bank) * (6.0 * dt).min(1.0);
+
+            // Blend velocity smoothly along facing direction & vertical target depth.
+            let fwd = c.forward_xz();
+            let target_vx = fwd.x * desired_speed;
+            let target_vz = fwd.y * desired_speed;
+            let target_vy = ((target_y - c.pos.y) * 2.4).clamp(-1.35, 1.35);
+
+            let blend = (4.6 * dt).min(1.0);
+            c.vel.x += (target_vx - c.vel.x) * blend;
+            c.vel.z += (target_vz - c.vel.z) * blend;
+            c.vel.y += (target_vy - c.vel.y) * blend;
+
+            c.pos += c.vel * dt;
+            c.pos.y = c.pos.y.clamp(POND_BED_Y + 0.34, -0.22);
+
+            // Nose pitch tracks vertical climb/dive cleanly.
+            let horiz_spd = Vec2::new(c.vel.x, c.vel.z).length().max(0.25);
+            let target_pitch = (c.vel.y / horiz_spd).atan().clamp(-0.42, 0.42);
+            c.pitch += (target_pitch - c.pitch) * (7.0 * dt).min(1.0);
+
+            // Advance swimming wag / flipper paddle phase proportionally to speed!
+            let speed_mag = c.vel.length();
+            let phase_rate = match c.kind {
+                CreatureKind::Koi => 4.2 + speed_mag * 4.8,
+                CreatureKind::Minnow => 6.8 + speed_mag * 6.5,
+                CreatureKind::Turtle => 2.8 + speed_mag * 5.2,
+                CreatureKind::Leviathan => 2.8 + speed_mag * 3.4,
+            };
+            let wiggle_boost = if c.mood == CreatureMood::HappyWiggle {
+                2.2
             } else {
                 1.0
             };
-            let height_env = (1.0 - ((die_pos.y - DIE_HALF_SIZE).max(0.0) / 2.4)).clamp(0.25, 1.0);
-            let strength = lat_env * end_taper * height_env * m.scale.sqrt();
+            c.swim_phase += dt * phase_rate * wiggle_boost;
 
-            // Push along wind stream + gentle centering pull + playful rolling torque.
-            let accel = 10.5 * strength;
-            die_vel.x += (flow.x * accel - perp.x * across * 2.4 * strength) * sub_dt;
-            die_vel.z += (flow.y * accel - perp.y * across * 2.4 * strength) * sub_dt;
-            if die_vel.y < 1.8 {
-                die_vel.y += 2.6 * strength * sub_dt;
+            // Occasional cute ambient bubble when curious right under the glass or paddling hard!
+            let bubble_chance = if c.mood == CreatureMood::Curious && c.pos.y > -0.45 {
+                0.28
+            } else if c.kind == CreatureKind::Turtle || c.kind == CreatureKind::Leviathan {
+                0.14
+            } else {
+                0.04
+            };
+            let tick = ((elapsed * 10.0 + c.wander_seed * 97.0).sin() * 43758.547).fract();
+            if tick.abs() < bubble_chance * dt * 2.5 {
+                let mouth = c.pos + Vec3::new(fwd.x * 0.25, 0.05, fwd.y * 0.25);
+                new_bubbles.push((mouth, 0.036 + (c.base_scale * 0.015)));
             }
 
-            let roll_axis = Vec3::new(-flow.y, 0.0, flow.x);
-            *die_ang_vel += roll_axis * (6.2 * strength * sub_dt);
-
-            m.pulse = m.pulse.max(0.62 * strength);
-            if self.wind_audio_cooldown <= 0.0 && strength > 0.35 {
-                self.wind_audio_cooldown = 0.65;
-                out_events.push(WorldEvent::WindGust {
-                    intensity: strength.clamp(0.25, 1.0),
-                });
-            }
-        }
-    }
-
-    /// Checks whether a ground impact landed on a mature Face-1 Vermilion Sun-Bloom pad.
-    /// If so, launches a buoyant trampoline hop!
-    pub fn try_sun_bounce(
-        &mut self,
-        impact_pos: Vec3,
-        impact_intensity: f32,
-        die_vel: &mut Vec3,
-        die_ang_vel: &mut Vec3,
-    ) -> Option<WorldEvent> {
-        if impact_intensity < 0.16 {
-            return None;
-        }
-        let hit_xz = Vec2::new(impact_pos.x, impact_pos.z);
-
-        for m in &mut self.marks {
-            if !m.active || m.face != 1 || m.age < 0.65 || m.cooldown > 0.0 {
-                continue;
-            }
-            let pad_r = 1.08 * m.scale.sqrt().min(1.3);
-            if m.pos_xz.distance(hit_xz) <= pad_r {
-                m.cooldown = 1.15;
-                m.pulse = 1.0;
-
-                let boost_y = (5.9 + 1.4 * impact_intensity + 0.9 * (m.scale - 1.0)).min(8.6);
-                die_vel.y = die_vel.y.max(boost_y);
-                // Preserve lively forward momentum with a joyful spin twist.
-                die_vel.x *= 1.12;
-                die_vel.z *= 1.12;
-                die_ang_vel.y += 4.2;
-
-                // Sway nearby blossom prop on this mark!
-                let mid = m.id;
-                for p in &mut self.props {
-                    if p.mark_id == mid {
-                        p.sway = 1.0;
-                        p.pulse = 1.0;
+            // Softly nudge lily pads if a creature brushes close underneath one.
+            if c.pos.y > -0.52 {
+                for h in &mut self.habitats {
+                    if h.has_lily_pad && h.pos_xz.distance_squared(c_xz) < 0.42 * 0.42 {
+                        h.bob_vel += 0.35 * dt;
                     }
                 }
-
-                return Some(WorldEvent::SunBounce {
-                    position: impact_pos,
-                    intensity: (0.45 + impact_intensity * 0.55).clamp(0.4, 1.0),
-                });
             }
         }
-        None
+
+        // Emit queued bubbles & ripples outside the mutable creature loop.
+        for (bpos, br) in new_bubbles {
+            self.spawn_bubble(bpos, br);
+        }
+        for (origin, kind, speed, max_age, strength) in new_ripples {
+            self.spawn_pond_ripple(origin, kind, speed, max_age, strength);
+        }
+        let _ = die_pos;
     }
 
-    fn prune_mark_children(&mut self, evicted_id: u64) {
-        self.props.retain(|p| p.mark_id != evicted_id);
-        for t in &mut self.threads {
-            if t.active && t.owner_mark_id == evicted_id {
-                t.active = false;
-            }
+    fn spawn_creature_at(
+        &mut self,
+        kind: CreatureKind,
+        pos: Vec3,
+        heading: f32,
+        base_scale: f32,
+        emerge: f32,
+    ) {
+        if self.creatures.len() >= MAX_CREATURES {
+            // Retire the oldest/farthest non-leviathan (or oldest overall if all leviathans).
+            let pos_xz = Vec2::new(pos.x, pos.z);
+            let victim = self
+                .creatures
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    c.kind != CreatureKind::Leviathan || kind == CreatureKind::Leviathan
+                })
+                .max_by(|(_, a), (_, b)| {
+                    let da = Vec2::new(a.pos.x, a.pos.z).distance_squared(pos_xz) + a.age * 0.4;
+                    let db = Vec2::new(b.pos.x, b.pos.z).distance_squared(pos_xz) + b.age * 0.4;
+                    da.total_cmp(&db)
+                })
+                .map(|(idx, _)| idx)
+                .unwrap_or(0);
+            self.creatures.remove(victim);
         }
-        for s in &mut self.stars {
-            if s.active && s.mark_id == evicted_id && s.behavior == StarBehavior::OrbitMark {
-                s.active = false;
-            }
+
+        let id = self.next_creature_id;
+        self.next_creature_id += 1;
+        let preferred_depth = match kind {
+            CreatureKind::Koi => self.rand_range(-0.68, -1.12),
+            CreatureKind::Minnow => self.rand_range(-0.52, -0.96),
+            CreatureKind::Turtle => self.rand_range(-0.58, -1.04),
+            CreatureKind::Leviathan => self.rand_range(-1.12, -1.52),
+        };
+        let wander_seed = self.next_rand();
+        let color_variant = self.next_rand();
+        let fwd = Vec2::new(heading.cos(), -heading.sin());
+        let init_spd = match kind {
+            CreatureKind::Koi => 1.05,
+            CreatureKind::Minnow => 1.55,
+            CreatureKind::Turtle => 0.65,
+            CreatureKind::Leviathan => 0.85,
+        };
+
+        self.creatures.push(PondCreature {
+            id,
+            kind,
+            mood: CreatureMood::Cruise,
+            pos,
+            vel: Vec3::new(fwd.x * init_spd, 0.0, fwd.y * init_spd),
+            heading,
+            pitch: 0.0,
+            bank: 0.0,
+            base_scale,
+            growth: 1.0,
+            meals_eaten: 0,
+            swim_phase: wander_seed * std::f32::consts::TAU,
+            age: 0.0,
+            emerge,
+            pulse: 1.0,
+            mood_timer: 0.0,
+            wander_seed,
+            preferred_depth,
+            die_affinity: 0.42,
+            color_variant,
+            startle_cooldown: 0.6,
+        });
+    }
+
+    fn drop_food_cluster(&mut self, center_xz: Vec2, count: usize, yaw: f32) {
+        for i in 0..count {
+            let slot = self.alloc_pellet_slot();
+            let ang = yaw
+                + (i as f32) * (std::f32::consts::TAU / count.max(1) as f32)
+                + self.rand_range(-0.28, 0.28);
+            let spread = if i == 0 {
+                self.rand_range(0.05, 0.18)
+            } else {
+                self.rand_range(0.28, 0.88)
+            };
+            let dir = Vec2::new(ang.cos(), -ang.sin());
+            let target_depth = self.rand_range(-0.36, -0.22);
+            let spin_seed = self.next_rand();
+            let out_spd = self.rand_range(0.55, 1.35);
+
+            self.pellets[slot] = FoodPellet {
+                pos: Vec3::new(
+                    center_xz.x + dir.x * (spread * 0.45),
+                    -0.16,
+                    center_xz.y + dir.y * (spread * 0.45),
+                ),
+                vel: Vec3::new(dir.x * out_spd, -1.15, dir.y * out_spd),
+                target_depth,
+                age: 0.0,
+                max_age: 28.0,
+                pulse: 1.0,
+                spin_seed,
+                active: true,
+            };
         }
     }
 
-    fn alloc_star_slot(&mut self) -> usize {
-        // Prefer an inactive slot first, then recycle an oldest non-carried star so we never steal
-        // a star currently orbiting the die.
-        for i in 0..MAX_STARS {
-            let idx = (self.star_cursor + i) % MAX_STARS;
-            if !self.stars[idx].active {
-                self.star_cursor = (idx + 1) % MAX_STARS;
+    fn alloc_pellet_slot(&mut self) -> usize {
+        for i in 0..MAX_PELLETS {
+            let idx = (self.pellet_cursor + i) % MAX_PELLETS;
+            if !self.pellets[idx].active {
+                self.pellet_cursor = (idx + 1) % MAX_PELLETS;
                 return idx;
             }
         }
-        for i in 0..MAX_STARS {
-            let idx = (self.star_cursor + i) % MAX_STARS;
-            if self.stars[idx].behavior != StarBehavior::OrbitDie {
-                self.star_cursor = (idx + 1) % MAX_STARS;
-                return idx;
-            }
-        }
-        let idx = self.star_cursor;
-        self.star_cursor = (idx + 1) % MAX_STARS;
+        let idx = self.pellet_cursor;
+        self.pellet_cursor = (idx + 1) % MAX_PELLETS;
         idx
     }
 
-    fn is_spot_clear(&self, spot: Vec2, die_xz: Vec2, min_prop_sep: f32) -> bool {
-        if spot.distance(die_xz) < 1.04 {
-            return false;
-        }
-        for p in &self.props {
-            if p.pos_xz.distance(spot) < min_prop_sep {
-                return false;
-            }
-        }
-        true
+    fn spawn_bubble(&mut self, pos: Vec3, radius: f32) {
+        let slot = self.bubble_cursor;
+        self.bubble_cursor = (self.bubble_cursor + 1) % MAX_BUBBLES;
+        let wobble_seed = self.next_rand();
+        let rise_speed = self.rand_range(0.42, 0.78);
+        self.bubbles[slot] = PondBubble {
+            pos,
+            rise_speed,
+            radius,
+            wobble_seed,
+            age: 0.0,
+            glass_cling: 0.0,
+            active: true,
+        };
     }
 
-    fn find_clear_spot(
-        &self,
-        center: Vec2,
-        preferred_angle: f32,
-        radius: f32,
-        min_prop_sep: f32,
-    ) -> Vec2 {
-        // Search symmetrically around the preferred angle, expanding slightly if crowded.
-        let angle_offsets = [0.0, 0.35, -0.35, 0.75, -0.75, 1.25, -1.25, 1.9, -1.9, 2.6];
-        for r_scale in [1.0_f32, 1.22, 1.48] {
-            let r = radius * r_scale;
-            for &da in &angle_offsets {
+    fn spawn_pond_ripple(
+        &mut self,
+        origin_xz: Vec2,
+        kind: u8,
+        speed: f32,
+        max_age: f32,
+        strength: f32,
+    ) {
+        let slot = self.ripple_cursor;
+        self.ripple_cursor = (self.ripple_cursor + 1) % MAX_POND_RIPPLES;
+        self.pond_ripples[slot] = PondRipple {
+            origin_xz,
+            age: 0.0,
+            max_age,
+            speed,
+            strength,
+            kind,
+            prev_radius: 0.0,
+            echo_count: 0,
+            active: true,
+        };
+    }
+
+    fn find_habitat_spot(&self, center: Vec2, preferred_angle: f32) -> Vec2 {
+        let offsets = [0.0, 0.45, -0.45, 0.95, -0.95, 1.5, -1.5, 2.2];
+        for r in [0.95_f32, 1.35, 1.75] {
+            for &da in &offsets {
                 let a = preferred_angle + da;
                 let candidate = center + Vec2::new(a.cos(), -a.sin()) * r;
-                if self.is_spot_clear(candidate, center, min_prop_sep) {
+                let clear = self
+                    .habitats
+                    .iter()
+                    .all(|h| h.pos_xz.distance(candidate) >= 1.05);
+                if clear {
                     return candidate;
                 }
             }
         }
-        center + Vec2::new(preferred_angle.cos(), -preferred_angle.sin()) * (radius * 1.45)
+        center + Vec2::new(preferred_angle.cos(), -preferred_angle.sin()) * 1.4
     }
 }
 
@@ -1154,6 +1399,16 @@ impl Default for WorldState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn wrap_angle(mut a: f32) -> f32 {
+    while a > std::f32::consts::PI {
+        a -= std::f32::consts::TAU;
+    }
+    while a < -std::f32::consts::PI {
+        a += std::f32::consts::TAU;
+    }
+    a
 }
 
 fn ease_out_back(t: f32) -> f32 {
@@ -1168,184 +1423,188 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_six_faces_create_distinct_world_elements() {
-        let mut world = WorldState::new();
-
-        // Face 1: Sun-Bloom + blossom prop
-        world.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X);
-        assert!(world.marks.iter().any(|m| m.active && m.face == 1));
-        assert!(world.props.iter().any(|p| p.kind == PropKind::Blossom));
-
-        // Face 2: Twin Cairns (2 physical colliding pillars)
-        world.on_die_settled(2, Vec3::new(3.0, 0.5, 0.0), 0.0, Vec2::X);
-        let cairns: Vec<_> = world
-            .props
-            .iter()
-            .filter(|p| p.kind == PropKind::Cairn)
-            .collect();
-        assert_eq!(cairns.len(), 2);
-        assert!(cairns.iter().all(|c| c.solid_radius > 0.2));
-
-        // Face 3: Wind Stream + 2 vanes
-        world.on_die_settled(3, Vec3::new(6.0, 0.5, 0.0), 0.0, Vec2::new(1.0, 0.0));
-        assert_eq!(
-            world
-                .props
-                .iter()
-                .filter(|p| p.kind == PropKind::Vane)
-                .count(),
-            2
-        );
-
-        // Face 4: Loom Shrine + 4 bollards + cartographic threads to nearby landmarks
-        world.on_die_settled(4, Vec3::new(3.0, 0.5, 3.0), 0.0, Vec2::X);
-        assert_eq!(
-            world
-                .props
-                .iter()
-                .filter(|p| p.kind == PropKind::Bollard)
-                .count(),
-            4
+    fn starter_pond_is_immediately_alive() {
+        let world = WorldState::new();
+        assert!(
+            world.creatures.len() >= 3,
+            "mystery pond should start with welcoming starter fish"
         );
         assert!(
-            world.threads.iter().filter(|t| t.active).count() >= 2,
-            "Loom should weave survey threads to nearby landmarks"
+            world.creatures.iter().all(|c| c.pos.y < -0.2),
+            "all pond creatures must swim beneath the glass pane"
         );
+        assert!(
+            !world.habitats.is_empty(),
+            "pond should start with a subtle habitat reference for depth parallax"
+        );
+    }
 
-        // Face 5: Star-Chart + 5 orbiting stars
-        world.on_die_settled(5, Vec3::new(-3.0, 0.5, 0.0), 0.0, Vec2::X);
-        assert_eq!(world.stars.iter().filter(|s| s.active).count(), 5);
+    #[test]
+    fn all_six_faces_populate_distinct_pond_elements() {
+        let mut world = WorldState::new();
+        let initial_koi = world
+            .creatures
+            .iter()
+            .filter(|c| c.kind == CreatureKind::Koi)
+            .count();
+        let initial_minnows = world
+            .creatures
+            .iter()
+            .filter(|c| c.kind == CreatureKind::Minnow)
+            .count();
+        let initial_habitats = world.habitats.len();
 
-        // Face 6: Grand Obelisk + expanding Ink Tide
-        world.on_die_settled(6, Vec3::new(0.0, 0.5, -3.0), 0.0, Vec2::X);
+        // Face 1: Drops food shower beneath the glass.
+        world.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X);
+        assert_eq!(world.active_pellet_count(), 7);
+
+        // Face 2: Spawns Twin Koi.
+        world.on_die_settled(2, Vec3::new(2.0, 0.5, 0.0), 0.0, Vec2::X);
         assert_eq!(
             world
-                .props
+                .creatures
                 .iter()
-                .filter(|p| p.kind == PropKind::Obelisk)
+                .filter(|c| c.kind == CreatureKind::Koi)
+                .count(),
+            initial_koi + 2
+        );
+
+        // Face 3: Spawns a school of 3 Minnows.
+        world.on_die_settled(3, Vec3::new(4.0, 0.5, 0.0), 0.0, Vec2::X);
+        assert_eq!(
+            world
+                .creatures
+                .iter()
+                .filter(|c| c.kind == CreatureKind::Minnow)
+                .count(),
+            initial_minnows + 3
+        );
+
+        // Face 4: Sprouts a Lily Pad & Kelp sanctuary.
+        world.on_die_settled(4, Vec3::new(2.0, 0.5, 2.5), 0.0, Vec2::X);
+        assert_eq!(world.habitats.len(), initial_habitats + 1);
+
+        // Face 5: Spawns a Paddling Pond Turtle.
+        world.on_die_settled(5, Vec3::new(-2.0, 0.5, 1.0), 0.0, Vec2::X);
+        assert_eq!(
+            world
+                .creatures
+                .iter()
+                .filter(|c| c.kind == CreatureKind::Turtle)
                 .count(),
             1
         );
-        assert!(world.tides.iter().any(|t| t.active));
+
+        // Face 6: Summons Giant Mystery Leviathan + 3 royal pellets + Grand Call Wave.
+        world.on_die_settled(6, Vec3::new(0.0, 0.5, -2.5), 0.0, Vec2::X);
+        assert_eq!(
+            world
+                .creatures
+                .iter()
+                .filter(|c| c.kind == CreatureKind::Leviathan)
+                .count(),
+            1
+        );
+        assert_eq!(world.active_pellet_count(), 10);
+        assert!(world.pond_ripples.iter().any(|r| r.active && r.kind == 2));
     }
 
     #[test]
-    fn star_capture_amplifies_next_settled_creation() {
+    fn fish_swarm_to_dropped_food_and_grow_plumper() {
         let mut world = WorldState::new();
-        world.on_die_settled(5, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X);
+        // Add extra koi nearby and drop a Face-1 food shower right at the origin.
+        world.on_die_settled(2, Vec3::new(0.8, 0.5, 0.4), 0.0, Vec2::X);
+        world.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X);
+        assert_eq!(world.active_pellet_count(), 7);
 
-        // Let stars emerge past capture grace age (> 0.55s).
-        for _ in 0..45 {
-            world.update(1.0 / 60.0, Vec3::new(10.0, 0.5, 10.0), true, 0.0, &[]);
-        }
-
-        // Sweep the moving die right through the star-chart.
-        let mut captured = 0;
-        for _ in 0..20 {
-            let evs = world.update(1.0 / 60.0, Vec3::new(0.5, 0.8, 0.2), false, 3.5, &[]);
-            for e in evs {
-                if matches!(e, WorldEvent::StarCaptured { .. }) {
-                    captured += 1;
+        let mut eaten_events = 0usize;
+        for _ in 0..360 {
+            let evs = world.update(1.0 / 60.0, Vec3::new(0.0, 0.5, 0.0), true, 0.0, &[]);
+            for ev in evs {
+                if matches!(ev, WorldEvent::FoodEaten { .. }) {
+                    eaten_events += 1;
                 }
             }
         }
-        assert!(captured >= 2, "moving die should sweep up orbiting stars");
-        assert_eq!(world.carried_star_count(), captured);
 
-        // Now settle on Face 1: carried stars dive into the creation and amplify its scale!
-        let evs = world.on_die_settled(1, Vec3::new(4.0, 0.5, 0.0), 0.0, Vec2::X);
-        assert_eq!(world.carried_star_count(), 0);
-        let settled_amp = evs.iter().find_map(|e| match *e {
-            WorldEvent::FaceSettled {
-                amplified_stars, ..
-            } => Some(amplified_stars),
-            _ => None,
-        });
-        assert_eq!(settled_amp, Some(captured as u8));
-
-        let newest_mark = world
-            .marks
-            .iter()
-            .find(|m| m.active && m.face == 1)
-            .expect("face 1 mark");
         assert!(
-            newest_mark.scale > 1.25,
-            "carried stars should amplify scale"
+            world.active_pellet_count() < 7,
+            "creatures should swarm and eat dropped food pellets"
+        );
+        assert!(eaten_events > 0, "eating food should emit FoodEaten events");
+        assert!(
+            world
+                .creatures
+                .iter()
+                .any(|c| c.meals_eaten > 0 && c.growth > 1.05),
+            "fed creatures should grow visibly plumper"
         );
     }
 
     #[test]
-    fn sun_bloom_nourishes_neighbors_and_bounces_returning_die() {
+    fn creatures_follow_the_die_as_it_travels_across_glass() {
         let mut world = WorldState::new();
-        world.on_die_settled(2, Vec3::new(1.5, 0.5, 0.0), 0.0, Vec2::X);
+        let far_die = Vec3::new(8.0, 0.5, 0.0);
+        // Drop a snack at the new die spot to build affinity and draw the pond over.
+        world.on_die_settled(1, far_die, 0.0, Vec2::X);
 
-        // Roll Face 1 nearby -> nourishes Face 2 cairns!
-        let evs = world.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X);
-        let nourished = evs.iter().find_map(|e| match *e {
-            WorldEvent::FaceSettled {
-                nourished_count, ..
-            } => Some(nourished_count),
-            _ => None,
-        });
-        assert_eq!(nourished, Some(1));
-
-        // Mature the sun-bloom pad past cooldown & grace period.
-        for _ in 0..60 {
-            world.update(1.0 / 60.0, Vec3::new(5.0, 0.5, 5.0), true, 0.0, &[]);
-        }
-
-        let mut vel = Vec3::new(1.0, 0.5, 0.0);
-        let mut ang = Vec3::ZERO;
-        let bounce = world.try_sun_bounce(Vec3::new(0.1, 0.0, 0.1), 0.6, &mut vel, &mut ang);
-        assert!(matches!(bounce, Some(WorldEvent::SunBounce { .. })));
-        assert!(vel.y > 5.5, "sun pad should launch die upward");
-    }
-
-    #[test]
-    fn cairn_physically_deflects_incoming_die() {
-        let mut world = WorldState::new();
-        world.on_die_settled(2, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X);
-
-        // Fully rise the cairns.
-        for _ in 0..45 {
-            world.update(1.0 / 60.0, Vec3::new(5.0, 0.5, 5.0), true, 0.0, &[]);
-        }
-        let cairn_xz = world.props[0].pos_xz;
-
-        let mut die_pos = Vec3::new(cairn_xz.x - 0.65, 0.5, cairn_xz.y);
-        let mut die_vel = Vec3::new(4.0, 0.0, 0.0);
-        let mut die_ang = Vec3::ZERO;
-        let mut evs = Vec::new();
-
-        world.resolve_prop_collisions(&mut die_pos, &mut die_vel, &mut die_ang, &mut evs);
-        assert!(die_vel.x < -1.0, "cairn should reflect die velocity");
-        assert!(evs
+        let initial_avg_dist: f32 = world
+            .creatures
             .iter()
-            .any(|e| matches!(e, WorldEvent::CairnRicochet { .. })));
+            .map(|c| Vec2::new(c.pos.x, c.pos.z).distance(Vec2::new(far_die.x, far_die.z)))
+            .sum::<f32>()
+            / world.creatures.len() as f32;
+
+        for _ in 0..300 {
+            world.update(1.0 / 60.0, far_die, true, 0.0, &[]);
+        }
+
+        let final_avg_dist: f32 = world
+            .creatures
+            .iter()
+            .map(|c| Vec2::new(c.pos.x, c.pos.z).distance(Vec2::new(far_die.x, far_die.z)))
+            .sum::<f32>()
+            / world.creatures.len() as f32;
+
+        assert!(
+            final_avg_dist < initial_avg_dist - 2.0,
+            "pond creatures should swim toward the die (start={initial_avg_dist:.2}, end={final_avg_dist:.2})"
+        );
     }
 
     #[test]
-    fn grand_tide_echoes_existing_landmarks() {
+    fn creature_heading_matches_model_matrix_forward_axis() {
         let mut world = WorldState::new();
-        world.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X);
-        world.on_die_settled(2, Vec3::new(2.5, 0.5, 0.0), 0.0, Vec2::X);
-        for _ in 0..20 {
-            world.update(1.0 / 60.0, Vec3::new(5.0, 0.5, 0.0), true, 0.0, &[]);
-        }
-        world.on_die_settled(6, Vec3::new(5.0, 0.5, 0.0), 0.0, Vec2::X);
+        world.on_die_settled(2, Vec3::new(0.0, 0.5, 0.0), 0.7, Vec2::X);
+        let c = world.creatures.last().expect("spawned koi");
+        let m = c.model_matrix();
+        let world_x = m.transform_vector3(Vec3::X).normalize();
+        let fwd = c.forward_xz();
+        assert!((world_x.x - fwd.x).abs() < 0.05);
+        assert!((world_x.z - fwd.y).abs() < 0.05);
+    }
 
-        let mut echoes = 0;
-        for _ in 0..120 {
-            let evs = world.update(1.0 / 60.0, Vec3::new(5.0, 0.5, 0.0), true, 0.0, &[]);
-            for e in evs {
-                if matches!(e, WorldEvent::TideEcho { .. }) {
+    #[test]
+    fn face_six_pond_call_wave_echoes_across_inhabitants() {
+        let mut world = WorldState::new();
+        world.on_die_settled(4, Vec3::new(1.5, 0.5, 0.0), 0.0, Vec2::X);
+        for _ in 0..25 {
+            world.update(1.0 / 60.0, Vec3::new(3.0, 0.5, 0.0), true, 0.0, &[]);
+        }
+        world.on_die_settled(6, Vec3::new(3.0, 0.5, 0.0), 0.0, Vec2::X);
+
+        let mut echoes = 0usize;
+        for _ in 0..140 {
+            let evs = world.update(1.0 / 60.0, Vec3::new(3.0, 0.5, 0.0), true, 0.0, &[]);
+            for ev in evs {
+                if matches!(ev, WorldEvent::PondCallEcho { .. }) {
                     echoes += 1;
                 }
             }
         }
         assert!(
             echoes >= 2,
-            "grand ink tide should echo across existing landmarks, got {echoes}"
+            "Face-6 pond call wave should echo across existing pond life, got {echoes}"
         );
     }
 }
