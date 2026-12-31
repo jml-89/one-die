@@ -335,6 +335,7 @@ pub struct WorldState {
     rain_drop_accum: f32,
     pub hearth_center_xz: Vec2,
     pub hearth_glow: f32,
+    hearth_bubble_accum: f32,
     pub clarity_center_xz: Vec2,
     pub clarity_window: f32,
     pub resonance_pulse: f32,
@@ -397,6 +398,7 @@ impl WorldState {
             rain_drop_accum: 0.0,
             hearth_center_xz: Vec2::ZERO,
             hearth_glow: 0.0,
+            hearth_bubble_accum: 0.0,
             clarity_center_xz: Vec2::ZERO,
             clarity_window: 0.0,
             resonance_pulse: 0.0,
@@ -475,6 +477,16 @@ impl WorldState {
     #[must_use]
     pub fn habitat_current_boost(&self, pos_xz: Vec2) -> f32 {
         self.portal_current_flow(pos_xz).length().clamp(0.0, 1.0)
+    }
+
+    /// Smooth `0..1` rising thermal updraft strength at `pos_xz` inside Face 4's Warm Lantern Hearth.
+    #[must_use]
+    pub fn thermal_updraft_at(&self, pos_xz: Vec2) -> f32 {
+        if self.hearth_glow < 0.01 {
+            return 0.0;
+        }
+        let d2 = pos_xz.distance_squared(self.hearth_center_xz);
+        (-d2 / (3.4 * 3.4)).exp() * self.hearth_glow.clamp(0.0, 1.0)
     }
 
     /// Records a user tap/roll cadence event at canonical `sim_time_sec`.
@@ -776,87 +788,78 @@ impl WorldState {
             4 => {
                 self.hearth_center_xz = pos_xz;
                 self.hearth_glow = 1.0;
+                self.hearth_bubble_accum = 0.0;
                 self.rain_timer *= 0.25;
                 self.spawn_pond_ripple(pos_xz, 1, 2.5, 1.95, 0.82);
 
+                // Warm existing native flora inside the lantern pool (never spawning new plants)
+                // and spark initial photosynthetic oxygen pearling along their fronds.
                 let bloom_boost = if opposite_axis == Some(3) { 0.65 } else { 0.42 };
-                let mut bloomed = 0u8;
-                let mut nearest_hab_dist = f32::INFINITY;
-                let mut pollen_spots: Vec<Vec2> = Vec::new();
+                let mut warmed = 0u8;
+                let mut pearling_spots: Vec<Vec2> = Vec::new();
                 for h in &mut self.habitats {
                     let d = h.pos_xz.distance(pos_xz);
-                    nearest_hab_dist = nearest_hab_dist.min(d);
                     if d < 7.8 {
                         h.bloom = (h.bloom + bloom_boost).min(1.0);
                         h.pulse = 1.0;
                         h.bob_vel += 0.35;
-                        pollen_spots.push(h.pos_xz);
-                        bloomed = bloomed.saturating_add(1);
+                        pearling_spots.push(h.pos_xz);
+                        warmed = warmed.saturating_add(1);
                     }
                 }
-                for spot in pollen_spots {
+                for spot in pearling_spots {
+                    let pearl_y = (bed_y(spot) * 0.45).clamp(-1.60, -0.42);
                     for _ in 0..2 {
-                        let ox = self.rand_range(-0.35, 0.35);
-                        let oz = self.rand_range(-0.35, 0.35);
-                        let r = self.rand_range(0.038, 0.062);
-                        self.spawn_bubble(Vec3::new(spot.x + ox, -0.52, spot.y + oz), r);
+                        let ox = self.rand_range(-0.32, 0.32);
+                        let oz = self.rand_range(-0.32, 0.32);
+                        let r = self.rand_range(0.026, 0.044);
+                        self.spawn_bubble(Vec3::new(spot.x + ox, pearl_y, spot.y + oz), r);
                     }
                 }
 
-                if nearest_hab_dist > 2.8 && local_depth < 0.62 {
-                    let spot = self.find_habitat_spot(pos_xz, yaw);
-                    let spot_depth = depth_norm(spot);
-                    let kelp_angle = yaw + self.rand_range(0.8, 2.2);
-                    let kelp_offset = Vec2::new(kelp_angle.cos(), -kelp_angle.sin()) * 0.42;
-                    let hab_yaw = yaw + self.rand_range(-0.4, 0.4);
-                    let hab_scale = self.rand_range(0.90, 1.15);
-                    let (flora, has_lily_pad, has_duckweed) = if spot_depth < 0.16 {
-                        (FloraKind::Cattail, false, true)
-                    } else if spot_depth < 0.32 {
-                        (FloraKind::Kelp, true, self.next_rand() > 0.45)
-                    } else if spot_depth < 0.48 {
-                        (FloraKind::Hornwort, false, false)
-                    } else {
-                        (FloraKind::Eelgrass, false, false)
-                    };
-                    self.push_habitat_capped(
-                        PondHabitat {
-                            pos_xz: spot,
-                            kelp_offset_xz: kelp_offset,
-                            cell: cell_coords(spot),
-                            yaw: hab_yaw,
-                            scale: hab_scale,
-                            rise: 0.0,
-                            age: 0.0,
-                            bob: -0.10,
-                            bob_vel: 0.45,
-                            pulse: 1.0,
-                            bloom: 0.72,
-                            flora,
-                            has_lily_pad,
-                            has_duckweed,
-                        },
-                        pos_xz,
+                // Immediate rising thermal plume from the warmed bed / midwater beneath the portal,
+                // giving tactile warmth even over bare shoals, steep drop-offs, and murky troughs.
+                let plume_base_y = (bed_y(pos_xz) + 0.32).clamp(-3.10, -0.58);
+                let plume_count = if opposite_axis == Some(3) { 6 } else { 4 };
+                for i in 0..plume_count {
+                    let a = yaw + (i as f32) * (std::f32::consts::TAU / plume_count as f32);
+                    let rad = 0.24 + (i as f32) * 0.14;
+                    let y = self.rand_range(plume_base_y, -0.45);
+                    let r = self.rand_range(0.028, 0.048);
+                    self.spawn_bubble(
+                        Vec3::new(pos_xz.x + a.cos() * rad, y, pos_xz.y - a.sin() * rad),
+                        r,
                     );
-                    bloomed = bloomed.saturating_add(1);
                 }
 
+                // Shallow swimmers gather to bask in the warm updraft, while deep Lantern fish are
+                // drawn upward out of murky shelves toward the matching warm lantern cone.
+                let lantern_reach = if opposite_axis == Some(3) { 16.0 } else { 13.5 };
                 for c in &mut self.creatures {
+                    if c.mood == CreatureMood::Feeding || c.mood == CreatureMood::Summoned {
+                        continue;
+                    }
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
-                    if d < 8.5
-                        && c.mood != CreatureMood::Feeding
-                        && c.mood != CreatureMood::Summoned
-                    {
+                    if c.kind == CreatureKind::Lantern && d < lantern_reach {
+                        c.mood = CreatureMood::Basking;
+                        c.mood_timer = if opposite_axis == Some(3) { 8.4 } else { 6.6 };
+                        c.die_affinity = (c.die_affinity + 0.18).min(1.0);
+                        c.pulse = 1.0;
+                        warmed = warmed.saturating_add(1);
+                    } else if c.kind == CreatureKind::Leviathan && d < 10.5 {
+                        c.die_affinity = (c.die_affinity + 0.08).min(1.0);
+                        c.pulse = c.pulse.max(0.60);
+                    } else if d < 8.5 {
                         c.mood = CreatureMood::Basking;
                         c.mood_timer = if opposite_axis == Some(3) { 7.5 } else { 5.8 };
                         c.die_affinity = (c.die_affinity + 0.12).min(1.0);
                         c.pulse = c.pulse.max(0.72);
+                        warmed = warmed.saturating_add(1);
                     }
                 }
-                if opposite_axis == Some(3) {
-                    self.camera_awe = (self.camera_awe + 0.35).min(1.0);
-                }
-                bloomed.max(1)
+                let awe_boost = if opposite_axis == Some(3) { 0.35 } else { 0.16 };
+                self.camera_awe = (self.camera_awe + awe_boost).min(1.0);
+                warmed.max(1)
             }
 
             5 => {
@@ -1161,10 +1164,10 @@ impl WorldState {
                     let dh = to_hearth.length();
                     let orbit_r = match c.kind {
                         CreatureKind::Leviathan => 1.85,
-                        CreatureKind::Turtle => 1.15,
-                        CreatureKind::Koi => 1.25,
-                        CreatureKind::Lantern => 1.40,
-                        CreatureKind::Minnow => 0.95,
+                        CreatureKind::Lantern => 1.32,
+                        CreatureKind::Koi => 1.20,
+                        CreatureKind::Turtle => 1.05,
+                        CreatureKind::Minnow => 0.92,
                     };
                     let sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
                     if dh > 0.05 {
@@ -1173,14 +1176,20 @@ impl WorldState {
                         let pull = ((dh - orbit_r) * 0.85).clamp(-1.0, 1.8);
                         steer_xz += tang * 1.05 + rad * pull;
                     }
+                    let thermal_lift = hearth_glow * 0.09;
                     target_y = match c.kind {
-                        CreatureKind::Leviathan => -0.88,
-                        CreatureKind::Lantern => -0.92,
-                        CreatureKind::Turtle => -0.34,
-                        CreatureKind::Koi => -0.36,
-                        CreatureKind::Minnow => -0.30,
+                        CreatureKind::Leviathan => -0.88 + thermal_lift,
+                        // Deep Lantern fish ascend out of murky channels into the warm lantern beam.
+                        CreatureKind::Lantern => -0.82 + hearth_glow * 0.16,
+                        CreatureKind::Turtle => -0.34 + thermal_lift,
+                        CreatureKind::Koi => -0.36 + thermal_lift,
+                        CreatureKind::Minnow => -0.30 + thermal_lift * 0.7,
                     };
-                    desired_speed *= 0.76;
+                    desired_speed *= if c.kind == CreatureKind::Lantern && dh > 3.2 {
+                        1.15
+                    } else {
+                        0.76
+                    };
                     if hearth_glow < 0.08 && c.mood_timer > 0.8 {
                         c.mood_timer = 0.8;
                     }
@@ -1541,7 +1550,7 @@ impl WorldState {
         if self.current_strength < 0.004 {
             self.current_strength = 0.0;
         }
-        self.hearth_glow *= (-0.18 * dt).exp();
+        self.hearth_glow *= (-0.15 * dt).exp();
         if self.hearth_glow < 0.004 {
             self.hearth_glow = 0.0;
         }
@@ -1558,7 +1567,7 @@ impl WorldState {
         self.startle_audio_cooldown = (self.startle_audio_cooldown - dt).max(0.0);
         self.under_nudge_audio_cooldown = (self.under_nudge_audio_cooldown - dt).max(0.0);
 
-        // Advance Face-3 Ink Rain droplets using a while loop so droplets are never dropped.
+        // Advance Face-3 Ink Rain droplets using a bounded loop so droplets are never dropped.
         if self.rain_timer > 0.0 {
             self.rain_timer = (self.rain_timer - dt).max(0.0);
             self.rain_drop_accum += dt;
@@ -1582,6 +1591,48 @@ impl WorldState {
                 let pitch_norm = self.next_rand();
                 events.push(WorldEvent::RainDrop { pitch_norm });
             }
+        }
+
+        // Advance Face-4 Warm Lantern Hearth sustained thermal plume & existing-flora oxygen pearling.
+        if self.hearth_glow > 0.14 {
+            self.hearth_bubble_accum += dt * self.hearth_glow;
+            let pearl_interval = 0.24;
+            for _ in 0..4 {
+                if self.hearth_bubble_accum < pearl_interval {
+                    break;
+                }
+                self.hearth_bubble_accum -= pearl_interval;
+
+                // Fine thermal bubble rising from the warmed bed / midwater beneath the lantern cone.
+                let ang = self.rand_range(0.0, std::f32::consts::TAU);
+                let rad = self.rand_range(0.18, 2.05);
+                let thermal_xz = self.hearth_center_xz + Vec2::new(ang.cos(), -ang.sin()) * rad;
+                let bed = bed_y(thermal_xz);
+                let start_y = self.rand_range((bed + 0.30).clamp(-3.20, -0.60), -0.46);
+                let tr = self.rand_range(0.024, 0.042);
+                self.spawn_bubble(Vec3::new(thermal_xz.x, start_y, thermal_xz.y), tr);
+
+                // Existing native flora within the lantern cone pearls slow oxygen bead-chains.
+                let nearby_flora: Vec<Vec2> = self
+                    .habitats
+                    .iter()
+                    .filter(|h| h.pos_xz.distance_squared(self.hearth_center_xz) < 4.8 * 4.8)
+                    .map(|h| h.pos_xz)
+                    .collect();
+                if !nearby_flora.is_empty() {
+                    let _ = self.next_rand();
+                    let pick = u16::try_from(self.prng_state >> 48).map_or(0, usize::from)
+                        % nearby_flora.len();
+                    let spot = nearby_flora[pick];
+                    let ox = self.rand_range(-0.28, 0.28);
+                    let oz = self.rand_range(-0.28, 0.28);
+                    let py = (bed_y(spot) * 0.48).clamp(-1.45, -0.38);
+                    let pr = self.rand_range(0.022, 0.036);
+                    self.spawn_bubble(Vec3::new(spot.x + ox, py, spot.y + oz), pr);
+                }
+            }
+        } else {
+            self.hearth_bubble_accum = 0.0;
         }
 
         let calm_rate = if die_is_resting {
@@ -1666,10 +1717,12 @@ impl WorldState {
             let pxz = Vec2::new(self.pellets[i].pos.x, self.pellets[i].pos.z);
             let p_flow =
                 attractor_flow(pxz, sim_time_sec).flow_xz + self.portal_current_flow(pxz) * 1.45;
+            let thermal_lift = self.thermal_updraft_at(pxz) * 0.18;
             let pellet = &mut self.pellets[i];
             pellet.age += dt;
             pellet.pulse *= (-2.8 * dt).exp();
-            let buoy_acc = (pellet.target_depth - pellet.pos.y) * 9.5 - pellet.vel.y * 5.0;
+            let desired_y = (pellet.target_depth + thermal_lift).min(-0.16);
+            let buoy_acc = (desired_y - pellet.pos.y) * 9.5 - pellet.vel.y * 5.0;
             pellet.vel.y += buoy_acc * dt;
             pellet.vel.x += p_flow.x * 0.85 * dt;
             pellet.vel.z += p_flow.y * 0.85 * dt;
@@ -1788,6 +1841,18 @@ impl WorldState {
             let bxz = Vec2::new(self.bubbles[i].pos.x, self.bubbles[i].pos.z);
             let b_flow =
                 attractor_flow(bxz, sim_time_sec).flow_xz + self.portal_current_flow(bxz) * 1.25;
+            let thermal = self.thermal_updraft_at(bxz);
+            let thermal_swirl = if thermal > 0.02 {
+                let rel = bxz - self.hearth_center_xz;
+                let r_len = rel.length();
+                if r_len > 0.08 {
+                    Vec2::new(-rel.y, rel.x) / r_len * (0.28 * thermal)
+                } else {
+                    Vec2::ZERO
+                }
+            } else {
+                Vec2::ZERO
+            };
             let b = &mut self.bubbles[i];
             b.age += dt;
             let wobble = Vec2::new(
@@ -1795,9 +1860,9 @@ impl WorldState {
                 (sim_time_sec * 2.9 + b.wobble_seed * 7.3).cos(),
             ) * 0.14;
             if b.pos.y < -0.06 {
-                b.pos.y += b.rise_speed * dt;
-                b.pos.x += (wobble.x + b_flow.x * 0.55) * dt;
-                b.pos.z += (wobble.y + b_flow.y * 0.55) * dt;
+                b.pos.y += b.rise_speed * (1.0 + thermal * 0.38) * dt;
+                b.pos.x += (wobble.x + b_flow.x * 0.55 + thermal_swirl.x) * dt;
+                b.pos.z += (wobble.y + b_flow.y * 0.55 + thermal_swirl.y) * dt;
             } else {
                 b.pos.y = -0.055;
                 b.glass_cling += dt;
@@ -2684,24 +2749,6 @@ impl WorldState {
             active: true,
         };
     }
-
-    fn find_habitat_spot(&self, center: Vec2, preferred_angle: f32) -> Vec2 {
-        let offsets = [0.0, 0.45, -0.45, 0.95, -0.95, 1.5, -1.5, 2.2];
-        for r in [0.95_f32, 1.35, 1.75] {
-            for &da in &offsets {
-                let a = preferred_angle + da;
-                let candidate = center + Vec2::new(a.cos(), -a.sin()) * r;
-                let clear = self
-                    .habitats
-                    .iter()
-                    .all(|h| h.pos_xz.distance(candidate) >= 1.05);
-                if clear {
-                    return candidate;
-                }
-            }
-        }
-        center + Vec2::new(preferred_angle.cos(), -preferred_angle.sin()) * 1.4
-    }
 }
 
 impl Default for WorldState {
@@ -2778,6 +2825,59 @@ mod tests {
         }
         let after_ids: Vec<u64> = world.creatures.iter().map(|c| c.id).collect();
         assert_eq!(initial_ids, after_ids);
+    }
+
+    #[test]
+    fn portal_die_never_spawns_flora_on_any_face() {
+        let mut world = WorldState::new();
+        // Verify both populated shallows and an explicitly bare shallow patch never conjure flora.
+        let initial_spots: Vec<Vec2> = world.habitats.iter().map(|h| h.pos_xz).collect();
+        for face in 1..=6u8 {
+            world.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.3, Vec2::X, 0.0);
+        }
+        let after_origin: Vec<Vec2> = world.habitats.iter().map(|h| h.pos_xz).collect();
+        assert_eq!(initial_spots, after_origin);
+
+        world.habitats.clear();
+        for face in 1..=6u8 {
+            world.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.7, Vec2::X, 0.0);
+        }
+        assert!(world.habitats.is_empty());
+    }
+
+    #[test]
+    fn face_four_warm_lantern_hearth_pearls_and_draws_lantern_fish() {
+        let mut world = WorldState::new();
+        let lantern_idx = world
+            .creatures
+            .iter()
+            .position(|c| c.kind == CreatureKind::Lantern)
+            .expect("initial cell should contain a native Lantern fish");
+        world.creatures[lantern_idx].pos = Vec3::new(4.2, -2.05, -2.4);
+        let start_y = world.creatures[lantern_idx].pos.y;
+
+        world.on_die_settled(4, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+        assert!(world.thermal_updraft_at(Vec2::ZERO) > 0.95);
+        assert!(world.thermal_updraft_at(Vec2::new(12.0, 0.0)) < 0.05);
+        assert_eq!(world.creatures[lantern_idx].mood, CreatureMood::Basking);
+
+        // Clear initial bubbles and step 1.5s to verify sustained pearling/thermal bubble emission
+        // and upward Lantern fish ascent into the warm lantern cone.
+        for b in &mut world.bubbles {
+            b.active = false;
+        }
+        for step in 0..90u64 {
+            step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        }
+        let active_bubbles = world.bubbles.iter().filter(|b| b.active).count();
+        assert!(
+            active_bubbles >= 3,
+            "expected sustained thermal/pearling bubbles, got {active_bubbles}"
+        );
+        assert!(
+            world.creatures[lantern_idx].pos.y > start_y + 0.35,
+            "expected Lantern fish to ascend toward the warm lantern cone"
+        );
     }
 
     #[test]
