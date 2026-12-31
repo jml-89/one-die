@@ -1,0 +1,13 @@
+[package]
+name = "one-die-sim"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Pure deterministic simulation domain and multi-rate time kernel for one-die."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+
+[lints]
+workspace = true
