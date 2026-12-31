@@ -8,6 +8,8 @@ pub const MAT_STOCK: f32 = 10.0;
 pub const MAT_VERMILION: f32 = 11.0;
 pub const MAT_COBALT: f32 = 12.0;
 pub const MAT_CHARCOAL: f32 = 13.0;
+/// Material ID for self-luminous deep-water bio-lantern accents that glow warmly through murky depth.
+pub const MAT_LUMINOUS: f32 = 14.0;
 /// Material ID for the translucent glass pane resting at `y ≈ 0` above the pond.
 pub const MAT_GLASS: f32 = 20.0;
 
@@ -753,6 +755,356 @@ pub fn build_bubble_mesh() -> DieMesh {
     b.build()
 }
 
+/// Native Deep-Water Inhabitant: Luminous Lantern Fish (facing `+X`, delicate veil fins & glowing bio-lantern lure).
+#[must_use]
+pub fn build_lantern_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    let rings = [
+        x_ring(0.24, 0.072, -0.068, 0.095),
+        x_ring(0.08, 0.118, -0.105, 0.125),
+        x_ring(-0.10, 0.095, -0.088, 0.092),
+        x_ring(-0.26, 0.048, -0.044, 0.042),
+        x_ring(-0.38, 0.025, -0.022, 0.020),
+    ];
+    let top_mats = [MAT_COBALT, MAT_STOCK, MAT_LUMINOUS, MAT_COBALT];
+    let bot_mats = [MAT_LUMINOUS, MAT_LUMINOUS, MAT_STOCK, MAT_STOCK];
+
+    b.loft_x_rings(&rings, &top_mats, &bot_mats);
+    b.cap_x_ring(
+        rings[0],
+        Vec3::new(0.35, 0.008, 0.0),
+        true,
+        MAT_STOCK,
+        MAT_LUMINOUS,
+    );
+    b.cap_x_ring(
+        rings[4],
+        Vec3::new(-0.42, 0.0, 0.0),
+        false,
+        MAT_LUMINOUS,
+        MAT_STOCK,
+    );
+
+    // Expressive dark eyes + glowing lateral flank ember gems.
+    b.tiny_octa(Vec3::new(0.25, 0.036, 0.078), 0.024, MAT_CHARCOAL);
+    b.tiny_octa(Vec3::new(0.25, 0.036, -0.078), 0.024, MAT_CHARCOAL);
+    b.tiny_octa(Vec3::new(0.06, -0.015, 0.118), 0.028, MAT_LUMINOUS);
+    b.tiny_octa(Vec3::new(0.06, -0.015, -0.118), 0.028, MAT_LUMINOUS);
+
+    // Graceful arching forehead filament & suspended glowing lantern orb ahead of the snout!
+    let f0 = Vec3::new(0.22, 0.082, 0.0);
+    let f1 = Vec3::new(0.34, 0.175, 0.0);
+    let f2 = Vec3::new(0.47, 0.125, 0.0);
+    b.fin_tri(
+        f0,
+        f1,
+        f0 + Vec3::new(0.04, -0.015, 0.0),
+        MAT_CHARCOAL,
+        MAT_CHARCOAL,
+    );
+    b.fin_tri(
+        f1,
+        f2,
+        f1 + Vec3::new(0.02, -0.022, 0.0),
+        MAT_CHARCOAL,
+        MAT_CHARCOAL,
+    );
+    b.tiny_octa(Vec3::new(0.48, 0.105, 0.0), 0.056, MAT_LUMINOUS);
+
+    // Flowing translucent pectoral veil fins.
+    for sign in [1.0_f32, -1.0] {
+        let root_f = Vec3::new(0.14, -0.015, sign * 0.10);
+        let root_b = Vec3::new(-0.04, -0.025, sign * 0.09);
+        let mid_out = Vec3::new(-0.02, -0.04, sign * 0.30);
+        let tip = Vec3::new(-0.24, -0.05, sign * 0.25);
+        b.fin_quad(root_f, mid_out, tip, root_b, MAT_STOCK, MAT_LUMINOUS);
+    }
+
+    // Tall sweeping lantern-tipped dorsal ribbon fin.
+    b.fin_quad(
+        Vec3::new(0.10, 0.112, 0.0),
+        Vec3::new(-0.04, 0.255, 0.0),
+        Vec3::new(-0.30, 0.215, 0.0),
+        Vec3::new(-0.20, 0.068, 0.0),
+        MAT_LUMINOUS,
+        MAT_STOCK,
+    );
+
+    // Long, ethereal forked veil tail fin catching light in the dark water.
+    let t_root = Vec3::new(-0.36, 0.0, 0.0);
+    let t_mid = Vec3::new(-0.50, 0.0, 0.0);
+    let t_up = Vec3::new(-0.76, 0.16, 0.06);
+    let t_up_r = Vec3::new(-0.76, 0.16, -0.06);
+    let t_dn = Vec3::new(-0.74, -0.14, -0.06);
+    let t_dn_r = Vec3::new(-0.74, -0.14, 0.06);
+    b.fin_tri(t_root, t_up, t_mid, MAT_LUMINOUS, MAT_STOCK);
+    b.fin_tri(t_root, t_up_r, t_mid, MAT_LUMINOUS, MAT_STOCK);
+    b.fin_tri(t_root, t_mid, t_dn, MAT_STOCK, MAT_LUMINOUS);
+    b.fin_tri(t_root, t_mid, t_dn_r, MAT_STOCK, MAT_LUMINOUS);
+
+    b.build()
+}
+
+/// Freshwater Drop-Off Flora: Tall Sinuous Ribbon Eelgrass (`Vallisneria`, rooted at `y = 0`).
+/// Long tapering blades rise out of murky shelves so sunlit upper tips sway into the visible cone.
+#[must_use]
+pub fn build_eelgrass_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Nestled river-silt base cobbles anchoring the meadow cluster.
+    b.frustum(6, 0.0, 0.34, 0.10, 0.24, 0.15, true, true, MAT_CHARCOAL);
+    b.frustum(5, 0.0, 0.20, 0.08, 0.13, 1.45, true, true, MAT_COBALT);
+
+    // 7 tall, gracefully curling eelgrass ribbons of staggered heights.
+    let blades = [
+        (0.15_f32, 0.06_f32, 3.10_f32, 0.068_f32, 0.22_f32),
+        (1.05, 0.14, 2.55, 0.062, -0.18),
+        (1.92, 0.10, 2.85, 0.064, 0.16),
+        (2.84, 0.15, 2.25, 0.058, -0.20),
+        (3.75, 0.09, 2.95, 0.066, 0.19),
+        (4.62, 0.16, 2.40, 0.056, -0.15),
+        (5.52, 0.12, 2.68, 0.060, 0.14),
+    ];
+
+    for &(ang, r_base, height, width, curl) in &blades {
+        let dir = Vec3::new(ang.cos(), 0.0, -ang.sin());
+        let perp = Vec3::new(ang.sin(), 0.0, ang.cos());
+        let segs = 7usize;
+        for s in 0..segs {
+            let t0 = s as f32 / segs as f32;
+            let t1 = (s + 1) as f32 / segs as f32;
+            let y0 = 0.05 + t0 * height;
+            let y1 = 0.05 + t1 * height;
+            let w0 = width * (1.0 - t0 * 0.80);
+            let w1 = width * (1.0 - t1 * 0.86);
+            let c0 = dir * (r_base + (t0 * 3.1).sin() * 0.14 + t0 * t0 * 0.22)
+                + perp * ((t0 * 2.2).cos() * curl * t0);
+            let c1 = dir * (r_base + (t1 * 3.1).sin() * 0.14 + t1 * t1 * 0.22)
+                + perp * ((t1 * 2.2).cos() * curl * t1);
+
+            let p0l = c0 + Vec3::new(0.0, y0, 0.0) + perp * w0;
+            let p0r = c0 + Vec3::new(0.0, y0, 0.0) - perp * w0;
+            let p1l = c1 + Vec3::new(0.0, y1, 0.0) + perp * w1;
+            let p1r = c1 + Vec3::new(0.0, y1, 0.0) - perp * w1;
+
+            let (mat_a, mat_b) = if s >= segs - 2 {
+                (MAT_STOCK, MAT_VERMILION)
+            } else if s >= segs - 4 {
+                (MAT_COBALT, MAT_STOCK)
+            } else {
+                (MAT_COBALT, MAT_CHARCOAL)
+            };
+            b.fin_quad(p0l, p0r, p1r, p1l, mat_a, mat_b);
+        }
+    }
+
+    b.build()
+}
+
+/// Freshwater Aquaculture Flora: Feathery Whorled Hornwort / Water Milfoil Spires (`y = 0` at bed).
+#[must_use]
+pub fn build_hornwort_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Mossy gravel anchor stone.
+    b.frustum(6, 0.0, 0.26, 0.11, 0.18, 0.4, true, true, MAT_CHARCOAL);
+
+    // 3 gracefully leaning feathery bottle-brush stems with tiered starburst leaf whorls.
+    let stems = [
+        (0.35_f32, 0.06_f32, 1.82_f32, 6usize),
+        (2.45, 0.12, 1.48, 5usize),
+        (4.55, 0.10, 1.28, 4usize),
+    ];
+
+    for &(ang, r_base, height, whorls) in &stems {
+        let dir = Vec3::new(ang.cos(), 0.0, -ang.sin());
+        let perp = Vec3::new(ang.sin(), 0.0, ang.cos());
+
+        // Slender central stem segments.
+        let segs = 5usize;
+        for s in 0..segs {
+            let t0 = s as f32 / segs as f32;
+            let t1 = (s + 1) as f32 / segs as f32;
+            let p0 = dir * (r_base + t0 * 0.16) + Vec3::new(0.0, 0.06 + t0 * height, 0.0);
+            let p1 = dir * (r_base + t1 * 0.16) + Vec3::new(0.0, 0.06 + t1 * height, 0.0);
+            b.fin_quad(
+                p0 + perp * 0.024,
+                p0 - perp * 0.024,
+                p1 - perp * 0.018,
+                p1 + perp * 0.018,
+                MAT_CHARCOAL,
+                MAT_COBALT,
+            );
+        }
+
+        // Stacked starburst whorls of delicate needle fronds along each spire.
+        for w in 0..whorls {
+            let frac = (w as f32 + 1.0) / (whorls as f32 + 0.35);
+            let center = dir * (r_base + frac * 0.16) + Vec3::new(0.0, 0.10 + frac * height, 0.0);
+            let frond_len = 0.24 * (1.0 - (frac - 0.45).abs() * 0.55);
+            let fronds = 5usize;
+            for f in 0..fronds {
+                let fa =
+                    ang + (w as f32 * 0.62) + (f as f32) * (std::f32::consts::TAU / fronds as f32);
+                let fd = Vec3::new(fa.cos(), 0.0, -fa.sin());
+                let fp = Vec3::new(fa.sin(), 0.0, fa.cos());
+                let tip = center + fd * frond_len + Vec3::new(0.0, 0.09, 0.0);
+                let l_pt =
+                    center + fd * (frond_len * 0.38) + fp * 0.042 + Vec3::new(0.0, 0.04, 0.0);
+                let r_pt =
+                    center + fd * (frond_len * 0.38) - fp * 0.042 + Vec3::new(0.0, 0.04, 0.0);
+                let (m_top, m_bot) = if w + 1 == whorls {
+                    (MAT_VERMILION, MAT_STOCK)
+                } else if w + 2 == whorls {
+                    (MAT_STOCK, MAT_COBALT)
+                } else {
+                    (MAT_COBALT, MAT_STOCK)
+                };
+                b.fin_tri(center, r_pt, tip, m_top, m_bot);
+                b.fin_tri(center, tip, l_pt, m_top, m_bot);
+            }
+        }
+    }
+
+    b.build()
+}
+
+/// Sunlit Shallow-Shoal Flora: Sword-Blade Sedge Reeds & Plump Cattail Flower Spikes (`y = 0` at bed).
+#[must_use]
+pub fn build_cattail_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Sunlit shallow gravel bar stones at base.
+    b.frustum(6, 0.0, 0.32, 0.11, 0.22, 0.3, true, true, MAT_STOCK);
+    b.frustum(5, 0.0, 0.22, 0.09, 0.14, 1.2, true, true, MAT_CHARCOAL);
+
+    // 6 crisp sword-like sedge blades fanning gracefully outward.
+    let blades = [
+        (0.20_f32, 0.08_f32, 1.62_f32, 0.065_f32, 0.22_f32),
+        (1.25, 0.11, 1.48, 0.060, 0.26),
+        (2.35, 0.09, 1.72, 0.062, 0.19),
+        (3.40, 0.12, 1.42, 0.058, 0.28),
+        (4.45, 0.10, 1.56, 0.060, 0.24),
+        (5.45, 0.11, 1.38, 0.055, 0.25),
+    ];
+
+    for &(ang, r_base, height, width, flare) in &blades {
+        let dir = Vec3::new(ang.cos(), 0.0, -ang.sin());
+        let perp = Vec3::new(ang.sin(), 0.0, ang.cos());
+        let segs = 5usize;
+        for s in 0..segs {
+            let t0 = s as f32 / segs as f32;
+            let t1 = (s + 1) as f32 / segs as f32;
+            let y0 = 0.06 + t0 * height;
+            let y1 = 0.06 + t1 * height;
+            let w0 = width * (1.0 - t0 * 0.85);
+            let w1 = width * (1.0 - t1 * 0.92);
+            let c0 = dir * (r_base + t0 * t0 * flare);
+            let c1 = dir * (r_base + t1 * t1 * flare);
+            b.fin_quad(
+                c0 + Vec3::new(0.0, y0, 0.0) + perp * w0,
+                c0 + Vec3::new(0.0, y0, 0.0) - perp * w0,
+                c1 + Vec3::new(0.0, y1, 0.0) - perp * w1,
+                c1 + Vec3::new(0.0, y1, 0.0) + perp * w1,
+                if s >= 3 { MAT_STOCK } else { MAT_COBALT },
+                MAT_COBALT,
+            );
+        }
+    }
+
+    // 2 signature plump cattail stalks crowned with faceted vermilion-and-charcoal cylindrical spikes!
+    for &(ang, r_off, stalk_h, head_len) in &[
+        (0.85_f32, 0.07_f32, 1.72_f32, 0.34_f32),
+        (3.95, 0.09, 1.54, 0.30),
+    ] {
+        let dir = Vec3::new(ang.cos(), 0.0, -ang.sin());
+        let perp = Vec3::new(ang.sin(), 0.0, ang.cos());
+        let base = dir * r_off + Vec3::new(0.0, 0.06, 0.0);
+        let head_y0 = stalk_h - head_len - 0.12;
+        let head_y1 = stalk_h - 0.12;
+        let spike_bot = dir * (r_off + 0.06) + Vec3::new(0.0, head_y0, 0.0);
+        let spike_top = dir * (r_off + 0.08) + Vec3::new(0.0, head_y1, 0.0);
+        let tip = dir * (r_off + 0.09) + Vec3::new(0.0, stalk_h + 0.04, 0.0);
+
+        // Slender rigid reed stalk.
+        b.fin_quad(
+            base + perp * 0.022,
+            base - perp * 0.022,
+            spike_bot - perp * 0.018,
+            spike_bot + perp * 0.018,
+            MAT_CHARCOAL,
+            MAT_COBALT,
+        );
+
+        // Faceted 6-sided cattail flower head.
+        let sides = 6usize;
+        let step = std::f32::consts::TAU / sides as f32;
+        let r_head = 0.056;
+        for i in 0..sides {
+            let next = (i + 1) % sides;
+            let a0 = (i as f32) * step;
+            let a1 = (next as f32) * step;
+            let o0 = Vec3::new(a0.cos() * r_head, 0.0, -a0.sin() * r_head);
+            let o1 = Vec3::new(a1.cos() * r_head, 0.0, -a1.sin() * r_head);
+            let mat = if i % 2 == 0 {
+                MAT_VERMILION
+            } else {
+                MAT_CHARCOAL
+            };
+            b.quad(
+                spike_bot + o0,
+                spike_bot + o1,
+                spike_top + o1,
+                spike_top + o0,
+                mat,
+            );
+            b.tri(spike_top + o0, spike_top + o1, tip, MAT_STOCK);
+        }
+    }
+
+    b.build()
+}
+
+/// Floating Surface Aquaculture Flora: Clustered Duckweed & Water-Clover Drift (`y = 0` at waterline).
+#[must_use]
+pub fn build_duckweed_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Organic constellation of 11 tiny faceted floating micro-pads casting dainty shadows below.
+    let pads: &[(f32, f32, f32, f32, f32)] = &[
+        (0.00, 0.00, 0.135, 0.2, MAT_COBALT),
+        (0.18, 0.11, 0.110, 1.1, MAT_COBALT),
+        (-0.17, 0.14, 0.120, 2.3, MAT_STOCK),
+        (0.24, -0.14, 0.095, 0.8, MAT_COBALT),
+        (-0.22, -0.13, 0.105, 3.1, MAT_COBALT),
+        (0.04, 0.26, 0.088, 1.7, MAT_VERMILION),
+        (-0.08, -0.27, 0.092, 4.2, MAT_COBALT),
+        (0.36, 0.02, 0.082, 2.9, MAT_STOCK),
+        (-0.35, 0.04, 0.085, 0.5, MAT_COBALT),
+        (0.15, -0.32, 0.075, 5.1, MAT_COBALT),
+        (-0.28, 0.27, 0.078, 3.8, MAT_VERMILION),
+    ];
+
+    let sides = 6usize;
+    let step = std::f32::consts::TAU / sides as f32;
+    for &(px, pz, r, rot, top_mat) in pads {
+        let top_c = Vec3::new(px, 0.016, pz);
+        let bot_c = Vec3::new(px, -0.018, pz);
+        for i in 0..sides {
+            let next = (i + 1) % sides;
+            let a0 = rot + (i as f32) * step;
+            let a1 = rot + (next as f32) * step;
+            let p0 = Vec3::new(px + a0.cos() * r, 0.010, pz - a0.sin() * r);
+            let p1 = Vec3::new(px + a1.cos() * r, 0.010, pz - a1.sin() * r);
+            b.tri(top_c, p0, p1, top_mat);
+            b.tri(bot_c, p1, p0, MAT_STOCK);
+        }
+    }
+
+    b.build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -775,7 +1127,7 @@ mod tests {
                 n.length()
             );
             let mat = chunk[9];
-            let valid = (9.5..=13.5).contains(&mat)
+            let valid = (9.5..=14.5).contains(&mat)
                 || (allow_glass && ((mat - MAT_GLASS).abs() < 0.1 || mat.abs() < 0.1));
             assert!(valid, "{name} material id out of valid range: {mat}");
         }
@@ -783,7 +1135,7 @@ mod tests {
 
     #[test]
     fn all_pond_meshes_are_valid() {
-        assert_valid_mesh("pond_bed", &build_pond_bed_mesh(22.0, 24), true);
+        assert_valid_mesh("pond_bed", &build_pond_bed_mesh(24.0, 24), true);
         assert_valid_mesh("water_skin", &build_water_skin_mesh(18.0, 20), true);
         assert_valid_mesh("glass", &build_glass_mesh(34.0), true);
         assert_valid_mesh("stone_ring", &build_stone_ring_mesh(), false);
@@ -791,8 +1143,13 @@ mod tests {
         assert_valid_mesh("minnow", &build_minnow_mesh(), false);
         assert_valid_mesh("turtle", &build_turtle_mesh(), false);
         assert_valid_mesh("leviathan", &build_leviathan_mesh(), false);
+        assert_valid_mesh("lantern", &build_lantern_mesh(), false);
         assert_valid_mesh("lily_pad", &build_lily_pad_mesh(), false);
         assert_valid_mesh("kelp", &build_kelp_mesh(), false);
+        assert_valid_mesh("eelgrass", &build_eelgrass_mesh(), false);
+        assert_valid_mesh("hornwort", &build_hornwort_mesh(), false);
+        assert_valid_mesh("cattail", &build_cattail_mesh(), false);
+        assert_valid_mesh("duckweed", &build_duckweed_mesh(), false);
         assert_valid_mesh("pellet", &build_pellet_mesh(), false);
         assert_valid_mesh("bubble", &build_bubble_mesh(), false);
     }

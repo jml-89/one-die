@@ -30,8 +30,8 @@ pub use time::{
     PHYSICS_HZ, PHYSICS_SUBSTEPS,
 };
 pub use world::{
-    CreatureKind, CreatureMood, FoodPellet, PondBubble, PondCreature, PondHabitat, PondRipple,
-    SteeringIntent, WorldEvent, WorldState, GLASS_PANE_Y, LILY_PAD_Y, MAX_BUBBLES, MAX_CREATURES,
-    MAX_HABITATS, MAX_PELLETS, MAX_POND_RIPPLES, POND_BED_Y, POND_CALL_MAX_AGE, POND_CALL_SPEED,
-    RAIN_DURATION,
+    CreatureKind, CreatureMood, FloraKind, FoodPellet, PondBubble, PondCreature, PondHabitat,
+    PondRipple, SteeringIntent, WorldEvent, WorldState, GLASS_PANE_Y, LILY_PAD_Y, MAX_BUBBLES,
+    MAX_CREATURES, MAX_HABITATS, MAX_PELLETS, MAX_POND_RIPPLES, POND_BED_Y, POND_CALL_MAX_AGE,
+    POND_CALL_SPEED, RAIN_DURATION,
 };

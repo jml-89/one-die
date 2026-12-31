@@ -6,15 +6,17 @@
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use one_die_sim::{
-    bed_y, CreatureKind, CreatureMood, CreatureSnapshot, FoodPellet, HabitatSnapshot, PondBubble,
-    RenderAlpha, SimSnapshot, LILY_PAD_Y, MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TABLE_WAVES,
-    RAIN_DURATION,
+    bed_y, CreatureKind, CreatureMood, CreatureSnapshot, FloraKind, FoodPellet, HabitatSnapshot,
+    PondBubble, RenderAlpha, SimSnapshot, LILY_PAD_Y, MAX_POND_RIPPLES, MAX_RIPPLES,
+    MAX_TABLE_WAVES, RAIN_DURATION,
 };
 
 use crate::camera::DieCamera;
 
 /// Maximum number of near-surface creatures contributing meniscus dimples to the water-skin shader.
 pub const MAX_SURFACE_DIMPLES: usize = 8;
+/// Maximum number of luminous Lantern fish casting warm underwater light pools through murky depth.
+pub const MAX_LANTERN_LIGHTS: usize = 4;
 
 /// Re-exported simulation buffer capacities so renderer crates never depend on `one-die-sim`.
 pub const RENDER_MAX_RIPPLES: usize = MAX_RIPPLES;
@@ -22,8 +24,8 @@ pub const RENDER_MAX_TABLE_WAVES: usize = MAX_TABLE_WAVES;
 pub const RENDER_MAX_POND_RIPPLES: usize = MAX_POND_RIPPLES;
 
 /// Half-extent and subdivision density of the scrolling 3D bathymetry pond floor mesh.
-pub const POND_BED_HALF_EXTENT: f32 = 22.0;
-pub const POND_BED_SEGMENTS: usize = 56;
+pub const POND_BED_HALF_EXTENT: f32 = 24.0;
+pub const POND_BED_SEGMENTS: usize = 96;
 /// Half-extent and subdivision density of the scrolling living water-skin mesh.
 pub const WATER_SKIN_HALF_EXTENT: f32 = 18.0;
 pub const WATER_SKIN_SEGMENTS: usize = 40;
@@ -39,8 +41,13 @@ pub enum MeshKind {
     Minnow,
     Turtle,
     Leviathan,
+    Lantern,
     LilyPad,
     Kelp,
+    Eelgrass,
+    Hornwort,
+    Cattail,
+    Duckweed,
     Pellet,
     Bubble,
 }
@@ -149,6 +156,20 @@ impl SurfaceDimple {
     }
 }
 
+/// Dynamic underwater light pool emitted by a luminous Lantern fish gliding through murky water.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LanternLight {
+    pub pos: Vec3,
+    pub intensity: f32,
+}
+
+impl LanternLight {
+    #[must_use]
+    pub const fn to_shader_vec4(self) -> [f32; 4] {
+        [self.pos.x, self.pos.y, self.pos.z, self.intensity]
+    }
+}
+
 /// Surface impact ink ripple descriptor (`age < 0.0` marks an inactive slot).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InkRippleFrame {
@@ -199,6 +220,7 @@ pub struct RenderFrame {
     pub basin: BasinRenderInfo,
     pub portal: PortalFieldsFrame,
     pub surface_dimples: [SurfaceDimple; MAX_SURFACE_DIMPLES],
+    pub lantern_lights: [LanternLight; MAX_LANTERN_LIGHTS],
     pub ripples: [InkRippleFrame; RENDER_MAX_RIPPLES],
     pub table_waves: [TableWaveFrame; RENDER_MAX_TABLE_WAVES],
     pub pond_ripples: Vec<PondRippleFrame>,
@@ -339,7 +361,7 @@ impl SceneExtractor {
             underwater_draws.push(ring_inst);
         }
 
-        // Habitats (kelp groves & floating lily pads).
+        // Habitats (stratified freshwater flora, floating lotus pads, and duckweed drifts).
         for (idx, h_curr) in curr.world.habitats.iter().enumerate() {
             let h_interp = prev
                 .world
@@ -349,22 +371,22 @@ impl SceneExtractor {
                 .map_or(*h_curr, |h_prev| interpolate_habitat(h_prev, h_curr, a));
 
             let dist_sq = h_interp.pos_xz.distance_squared(focus_xz);
-            if dist_sq > 225.0 {
+            if dist_sq > 280.0 {
                 continue;
             }
-            let in_shadow = dist_sq <= 120.0;
+            let in_shadow = dist_sq <= 132.0;
             let hab_glow = h_interp.pulse.max((h_interp.bloom - 0.30).max(0.0) * 0.55);
 
-            let kelp_inst = DrawInstance {
-                mesh: MeshKind::Kelp,
-                model: kelp_model_matrix(&h_interp),
-                anim: kelp_anim_params(&h_interp, sim_time_sec),
+            let flora_inst = DrawInstance {
+                mesh: flora_mesh_kind(h_interp.flora),
+                model: flora_model_matrix(&h_interp),
+                anim: flora_anim_params(&h_interp, sim_time_sec),
                 prop_fx: [hab_glow, 0.2],
             };
             if in_shadow {
-                shadow_casters.push(kelp_inst);
+                shadow_casters.push(flora_inst);
             }
-            underwater_draws.push(kelp_inst);
+            underwater_draws.push(flora_inst);
 
             if h_interp.has_lily_pad {
                 let lily_inst = DrawInstance {
@@ -378,10 +400,24 @@ impl SceneExtractor {
                 }
                 underwater_draws.push(lily_inst);
             }
+
+            if h_interp.has_duckweed {
+                let duck_inst = DrawInstance {
+                    mesh: MeshKind::Duckweed,
+                    model: duckweed_model_matrix(&h_interp, sim_time_sec),
+                    anim: AnimParams::RIGID,
+                    prop_fx: [hab_glow * 0.75, 0.15],
+                };
+                if in_shadow {
+                    shadow_casters.push(duck_inst);
+                }
+                underwater_draws.push(duck_inst);
+            }
         }
 
-        // Interpolated creatures + near-surface meniscus dimple candidates.
+        // Interpolated creatures + near-surface meniscus dimple & luminous lantern light candidates.
         let mut dimple_candidates: Vec<(f32, SurfaceDimple)> = Vec::new();
+        let mut lantern_candidates: Vec<(f32, LanternLight)> = Vec::new();
         for c_curr in &curr.world.creatures {
             let c = prev
                 .world
@@ -399,7 +435,24 @@ impl SceneExtractor {
                 }
             }
 
-            if dist_sq > 240.0 {
+            if c.kind == CreatureKind::Lantern && dist_sq <= 260.0 {
+                let breath = 0.86
+                    + 0.14 * (sim_time_sec * 2.2 + c.color_variant * std::f32::consts::TAU).sin();
+                let intensity = ((0.82 + c.pulse * 0.45) * breath * c.emerge).clamp(0.0, 1.35);
+                if intensity > 0.05 {
+                    let fwd = Vec3::new(c.heading.cos(), 0.0, -c.heading.sin());
+                    let lure_pos = c.pos + fwd * (0.28 * c.base_scale) + Vec3::new(0.0, 0.04, 0.0);
+                    lantern_candidates.push((
+                        dist_sq,
+                        LanternLight {
+                            pos: lure_pos,
+                            intensity,
+                        },
+                    ));
+                }
+            }
+
+            if dist_sq > 260.0 {
                 continue;
             }
             let inst = DrawInstance {
@@ -408,7 +461,7 @@ impl SceneExtractor {
                 anim: creature_anim_params(&c),
                 prop_fx: [c.pulse, c.color_variant],
             };
-            if dist_sq <= 120.0 {
+            if dist_sq <= 130.0 {
                 shadow_casters.push(inst);
             }
             underwater_draws.push(inst);
@@ -422,6 +475,16 @@ impl SceneExtractor {
             .enumerate()
         {
             surface_dimples[slot] = item;
+        }
+
+        lantern_candidates.sort_by(|lhs, rhs| lhs.0.total_cmp(&rhs.0));
+        let mut lantern_lights = [LanternLight::default(); MAX_LANTERN_LIGHTS];
+        for (slot, (_, item)) in lantern_candidates
+            .into_iter()
+            .take(MAX_LANTERN_LIGHTS)
+            .enumerate()
+        {
+            lantern_lights[slot] = item;
         }
 
         // Floating vermilion food pellets.
@@ -596,6 +659,7 @@ impl SceneExtractor {
             },
             portal,
             surface_dimples,
+            lantern_lights,
             ripples,
             table_waves,
             pond_ripples,
@@ -659,6 +723,16 @@ const fn creature_mesh_kind(kind: CreatureKind) -> MeshKind {
         CreatureKind::Minnow => MeshKind::Minnow,
         CreatureKind::Turtle => MeshKind::Turtle,
         CreatureKind::Leviathan => MeshKind::Leviathan,
+        CreatureKind::Lantern => MeshKind::Lantern,
+    }
+}
+
+const fn flora_mesh_kind(flora: FloraKind) -> MeshKind {
+    match flora {
+        FloraKind::Kelp => MeshKind::Kelp,
+        FloraKind::Eelgrass => MeshKind::Eelgrass,
+        FloraKind::Hornwort => MeshKind::Hornwort,
+        FloraKind::Cattail => MeshKind::Cattail,
     }
 }
 
@@ -712,6 +786,12 @@ const fn creature_anim_params(c: &CreatureSnapshot) -> AnimParams {
             freq: 3.6,
             kind: AnimKind::Fish,
         },
+        CreatureKind::Lantern => AnimParams {
+            phase: c.swim_phase,
+            amp: 0.17 * excited,
+            freq: 5.8,
+            kind: AnimKind::Fish,
+        },
     }
 }
 
@@ -739,6 +819,7 @@ fn compute_surface_dimple(
         CreatureKind::Leviathan => 1.05 * c.growth,
         CreatureKind::Turtle => 0.56 * c.growth,
         CreatureKind::Koi => 0.52 * c.growth,
+        CreatureKind::Lantern => 0.46 * c.growth,
         CreatureKind::Minnow => 0.34 * c.growth,
     };
     Some(SurfaceDimple {
@@ -771,28 +852,62 @@ fn lily_model_matrix(h: &HabitatSnapshot, time: f32) -> Mat4 {
     )
 }
 
-fn kelp_model_matrix(h: &HabitatSnapshot) -> Mat4 {
+fn duckweed_model_matrix(h: &HabitatSnapshot, time: f32) -> Mat4 {
     let ease = ease_out_back(h.rise);
-    let s = (h.scale * ease.max(0.02)).max(0.02);
-    let rot = Quat::from_rotation_y(h.yaw + 0.7);
-    let kelp_xz = h.pos_xz + h.kelp_offset_xz;
-    let floor_y = bed_y(kelp_xz);
-    let depth_stretch = ((-floor_y) / 2.4).clamp(0.85, 1.85);
+    let s = (h.scale * (0.85 + h.bloom * 0.18) * ease.max(0.02)).max(0.02);
+    let phase = h.pos_xz.x * 1.7 - h.pos_xz.y * 1.4;
+    let offset_ang = h.yaw + 2.1;
+    let drift_dist = if h.has_lily_pad { 0.72 } else { 0.34 };
+    let dx = offset_ang.cos() * drift_dist + (time * 0.45 + phase).sin() * 0.06;
+    let dz = -offset_ang.sin() * drift_dist + (time * 0.38 + phase).cos() * 0.06;
+    let gentle_bob = (time * 1.75 + phase).sin() * 0.012;
+    let rot = Quat::from_rotation_y(h.yaw * 1.3 + (time * 0.22 + phase).sin() * 0.16);
     Mat4::from_scale_rotation_translation(
-        Vec3::new(s, s * depth_stretch * (0.35 + 0.65 * h.rise), s),
+        Vec3::splat(s),
         rot,
-        Vec3::new(kelp_xz.x, floor_y, kelp_xz.y),
+        Vec3::new(
+            h.pos_xz.x + dx,
+            (LILY_PAD_Y + 0.045 + gentle_bob + h.bob * 0.85).min(-0.045),
+            h.pos_xz.y + dz,
+        ),
     )
 }
 
-fn kelp_anim_params(h: &HabitatSnapshot, time: f32) -> AnimParams {
+fn flora_model_matrix(h: &HabitatSnapshot) -> Mat4 {
+    let ease = ease_out_back(h.rise);
+    let s = (h.scale * ease.max(0.02)).max(0.02);
+    let rot = Quat::from_rotation_y(h.yaw + 0.7);
+    let root_xz = h.pos_xz + h.kelp_offset_xz;
+    let floor_y = bed_y(root_xz);
+    let water_depth = (-floor_y).max(1.2);
+    let depth_stretch = match h.flora {
+        FloraKind::Kelp => (water_depth / 2.35).clamp(0.85, 1.85),
+        FloraKind::Eelgrass => (water_depth / 3.45).clamp(0.95, 1.72),
+        FloraKind::Hornwort => (water_depth / 2.55).clamp(0.82, 1.50),
+        FloraKind::Cattail => ((water_depth - 0.14) / 1.76).clamp(0.76, 1.38),
+    };
+    let y_scale = s * depth_stretch * (0.35 + 0.65 * h.rise);
+    Mat4::from_scale_rotation_translation(
+        Vec3::new(s, y_scale, s),
+        rot,
+        Vec3::new(root_xz.x, floor_y, root_xz.y),
+    )
+}
+
+fn flora_anim_params(h: &HabitatSnapshot, time: f32) -> AnimParams {
     let extra_current = h.current_boost;
     let phase = time * (1.45 + extra_current * 1.1) + h.pos_xz.x * 0.9 + h.pos_xz.y * 1.3;
-    let amp = 0.075 + h.pulse * 0.065 + extra_current * 0.095;
+    let (base_amp, freq) = match h.flora {
+        FloraKind::Kelp => (0.075, 2.2),
+        FloraKind::Eelgrass => (0.052, 1.65),
+        FloraKind::Hornwort => (0.058, 2.5),
+        FloraKind::Cattail => (0.032, 1.4),
+    };
+    let amp = base_amp + h.pulse * 0.048 + extra_current * 0.082;
     AnimParams {
         phase,
         amp,
-        freq: 2.2,
+        freq,
         kind: AnimKind::Kelp,
     }
 }
@@ -882,5 +997,32 @@ mod tests {
             "near-surface creature should produce a visible water-skin dimple: {:?}",
             frame.surface_dimples[0]
         );
+    }
+
+    #[test]
+    fn scene_extracts_luminous_lantern_lights_and_diverse_flora() {
+        let sim = Simulation::with_seed(42);
+        let snap = sim.curr_snapshot();
+        let cam = DieCamera::new(snap.die.position);
+        let frame = SceneExtractor::extract(snap, snap, RenderAlpha::ONE, &cam, 16.0 / 9.0, 0.5);
+
+        assert!(
+            frame.lantern_lights[0].intensity > 0.5,
+            "expected at least one luminous Lantern fish light: {:?}",
+            frame.lantern_lights
+        );
+        for expected in [
+            MeshKind::Lantern,
+            MeshKind::Kelp,
+            MeshKind::Eelgrass,
+            MeshKind::Hornwort,
+            MeshKind::Cattail,
+            MeshKind::Duckweed,
+        ] {
+            assert!(
+                frame.underwater_draws.iter().any(|d| d.mesh == expected),
+                "expected {expected:?} in underwater draw list"
+            );
+        }
     }
 }

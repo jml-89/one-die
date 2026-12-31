@@ -7,12 +7,13 @@ use std::fmt;
 
 use js_sys::{Array, Float32Array, Uint32Array};
 use one_die_presentation::{
-    build_bubble_mesh, build_die_mesh, build_kelp_mesh, build_koi_mesh, build_leviathan_mesh,
-    build_lily_pad_mesh, build_minnow_mesh, build_pellet_mesh, build_pond_bed_mesh,
-    build_stone_ring_mesh, build_turtle_mesh, build_water_skin_mesh, AnimKind, DieMesh, MeshKind,
-    RenderFrame, MAX_SURFACE_DIMPLES, POND_BED_HALF_EXTENT, POND_BED_SEGMENTS,
-    RENDER_MAX_POND_RIPPLES, RENDER_MAX_RIPPLES, RENDER_MAX_TABLE_WAVES, VERTEX_STRIDE_FLOATS,
-    WATER_SKIN_HALF_EXTENT, WATER_SKIN_SEGMENTS,
+    build_bubble_mesh, build_cattail_mesh, build_die_mesh, build_duckweed_mesh,
+    build_eelgrass_mesh, build_hornwort_mesh, build_kelp_mesh, build_koi_mesh, build_lantern_mesh,
+    build_leviathan_mesh, build_lily_pad_mesh, build_minnow_mesh, build_pellet_mesh,
+    build_pond_bed_mesh, build_stone_ring_mesh, build_turtle_mesh, build_water_skin_mesh, AnimKind,
+    DieMesh, MeshKind, RenderFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES, POND_BED_HALF_EXTENT,
+    POND_BED_SEGMENTS, RENDER_MAX_POND_RIPPLES, RENDER_MAX_RIPPLES, RENDER_MAX_TABLE_WAVES,
+    VERTEX_STRIDE_FLOATS, WATER_SKIN_HALF_EXTENT, WATER_SKIN_SEGMENTS,
 };
 use wasm_bindgen::JsValue;
 use web_sys::{
@@ -54,6 +55,7 @@ struct SceneUniforms {
     portal_hearth: Option<WebGlUniformLocation>,
     portal_current: Option<WebGlUniformLocation>,
     surface_dimples: Option<WebGlUniformLocation>,
+    lantern_lights: Option<WebGlUniformLocation>,
     shadow_map: Option<WebGlUniformLocation>,
     light_dir: Option<WebGlUniformLocation>,
     camera_pos: Option<WebGlUniformLocation>,
@@ -107,8 +109,13 @@ pub struct RisographRenderer {
     minnow_mesh: MeshGpu,
     turtle_mesh: MeshGpu,
     leviathan_mesh: MeshGpu,
+    lantern_mesh: MeshGpu,
     lily_pad_mesh: MeshGpu,
     kelp_mesh: MeshGpu,
+    eelgrass_mesh: MeshGpu,
+    hornwort_mesh: MeshGpu,
+    cattail_mesh: MeshGpu,
+    duckweed_mesh: MeshGpu,
     pellet_mesh: MeshGpu,
     bubble_mesh: MeshGpu,
 }
@@ -159,6 +166,7 @@ impl RisographRenderer {
             portal_hearth: gl.get_uniform_location(&scene_program, "u_portal_hearth"),
             portal_current: gl.get_uniform_location(&scene_program, "u_portal_current"),
             surface_dimples: gl.get_uniform_location(&scene_program, "u_surface_dimples[0]"),
+            lantern_lights: gl.get_uniform_location(&scene_program, "u_lantern_lights[0]"),
             shadow_map: gl.get_uniform_location(&scene_program, "u_shadow_map"),
             light_dir: gl.get_uniform_location(&scene_program, "u_light_dir"),
             camera_pos: gl.get_uniform_location(&scene_program, "u_camera_pos"),
@@ -262,8 +270,13 @@ impl RisographRenderer {
         let minnow_mesh = upload_mesh(&gl, &build_minnow_mesh())?;
         let turtle_mesh = upload_mesh(&gl, &build_turtle_mesh())?;
         let leviathan_mesh = upload_mesh(&gl, &build_leviathan_mesh())?;
+        let lantern_mesh = upload_mesh(&gl, &build_lantern_mesh())?;
         let lily_pad_mesh = upload_mesh(&gl, &build_lily_pad_mesh())?;
         let kelp_mesh = upload_mesh(&gl, &build_kelp_mesh())?;
+        let eelgrass_mesh = upload_mesh(&gl, &build_eelgrass_mesh())?;
+        let hornwort_mesh = upload_mesh(&gl, &build_hornwort_mesh())?;
+        let cattail_mesh = upload_mesh(&gl, &build_cattail_mesh())?;
+        let duckweed_mesh = upload_mesh(&gl, &build_duckweed_mesh())?;
         let pellet_mesh = upload_mesh(&gl, &build_pellet_mesh())?;
         let bubble_mesh = upload_mesh(&gl, &build_bubble_mesh())?;
 
@@ -295,8 +308,13 @@ impl RisographRenderer {
             minnow_mesh,
             turtle_mesh,
             leviathan_mesh,
+            lantern_mesh,
             lily_pad_mesh,
             kelp_mesh,
+            eelgrass_mesh,
+            hornwort_mesh,
+            cattail_mesh,
+            duckweed_mesh,
             pellet_mesh,
             bubble_mesh,
         };
@@ -411,8 +429,13 @@ impl RisographRenderer {
             MeshKind::Minnow => &self.minnow_mesh,
             MeshKind::Turtle => &self.turtle_mesh,
             MeshKind::Leviathan => &self.leviathan_mesh,
+            MeshKind::Lantern => &self.lantern_mesh,
             MeshKind::LilyPad => &self.lily_pad_mesh,
             MeshKind::Kelp => &self.kelp_mesh,
+            MeshKind::Eelgrass => &self.eelgrass_mesh,
+            MeshKind::Hornwort => &self.hornwort_mesh,
+            MeshKind::Cattail => &self.cattail_mesh,
+            MeshKind::Duckweed => &self.duckweed_mesh,
             MeshKind::Pellet => &self.pellet_mesh,
             MeshKind::Bubble => &self.bubble_mesh,
         }
@@ -569,6 +592,14 @@ impl RisographRenderer {
             dimples_flat[base..base + 4].copy_from_slice(&v);
         }
         gl.uniform4fv_with_f32_array(self.scene_uniforms.surface_dimples.as_ref(), &dimples_flat);
+
+        let mut lanterns_flat = [0.0_f32; MAX_LANTERN_LIGHTS * 4];
+        for (i, l) in frame.lantern_lights.iter().enumerate() {
+            let v = l.to_shader_vec4();
+            let base = i * 4;
+            lanterns_flat[base..base + 4].copy_from_slice(&v);
+        }
+        gl.uniform4fv_with_f32_array(self.scene_uniforms.lantern_lights.as_ref(), &lanterns_flat);
 
         let mut ripples_flat = [0.0_f32; RENDER_MAX_RIPPLES * 4];
         for (i, r) in frame.ripples.iter().enumerate() {

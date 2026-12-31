@@ -419,6 +419,7 @@ impl AudioPlanner {
         let jitter = 0.93 + self.next_rand() * 0.14;
         let (f0, f1, vol) = match kind {
             CreatureKind::Minnow => (560.0, 1080.0, 0.028),
+            CreatureKind::Lantern => (480.0, 960.0, 0.034),
             CreatureKind::Koi => (360.0, 760.0, 0.036),
             CreatureKind::Turtle => (260.0, 560.0, 0.040),
             CreatureKind::Leviathan => (185.0, 420.0, 0.052),

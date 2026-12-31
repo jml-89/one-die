@@ -6,10 +6,10 @@
 
 use glam::{Vec2, Vec3};
 
-/// Nominal shallow floor depth near the starting sunlit shelf.
-pub const SHALLOW_BED_Y: f32 = -1.95;
-/// Deepest abyssal floor depth inside a Spiral Basin eye.
-pub const DEEP_BASIN_BED_Y: f32 = -6.15;
+/// Nominal shallow floor depth near the starting sunlit shoal.
+pub const SHALLOW_BED_Y: f32 = -1.85;
+/// Deepest abyssal floor depth inside a Spiral Basin eye (beyond passive optical visibility).
+pub const DEEP_BASIN_BED_Y: f32 = -8.60;
 /// World cell spacing for infinite deterministic Spiral Basins.
 pub const BASIN_CELL_SIZE: f32 = 28.0;
 
@@ -156,43 +156,65 @@ pub fn nearest_basin(pos_xz: Vec2) -> SpiralBasin {
     best
 }
 
-/// Continuous analytical pond-floor elevation `y` (negative below the `y = 0` water-skin).
-/// Matches the vertex & fragment bathymetry formula in `scene.vert.glsl` and `scene.frag.glsl`!
+/// Continuous analytical lakebed elevation `y` (negative below the `y = 0` water-skin).
+/// Matches the vertex & per-fragment bathymetry formula in `scene.vert.glsl` and `scene.frag.glsl`!
 ///
-/// - Sunlit shallows (`-1.85` to `-2.5`): around the starting shelf and meandering shoals.
-/// - Drop-off shelves (`-2.5` to `-4.7`): distinct steeper underwater terraces.
-/// - Deep indigo basins (`-4.7` to `-6.15`): abyssal troughs and Spiral Basin bowls.
+/// - Sunlit gravel/sand shoals (`-1.50` to `-2.35`): starting shelf and braided bars.
+/// - Stepped terraced drop-offs (`-2.35` to `-5.40`): dramatic cut shelves & meandering channels.
+/// - Murky abyssal sumps & Spiral Basins (`-5.40` to `-8.60`): plunging beyond passive optical reach.
 #[must_use]
 pub fn bed_y_with_basin(pos_xz: Vec2, basin: SpiralBasin) -> f32 {
-    // Low-frequency smooth organic shoals & deep channels (matching GLSL trig/harmonic field).
-    let w1 = (pos_xz.x * 0.145 + pos_xz.y * 0.085 + 0.4).sin()
-        * (pos_xz.y * 0.135 - pos_xz.x * 0.075 + 1.1).cos();
-    let w2 = (pos_xz.x * 0.27 - pos_xz.y * 0.22 + 2.3).sin() * 0.55
-        + (pos_xz.x * 0.11 + pos_xz.y * 0.29 - 0.8).cos() * 0.45;
-    let raw = 0.5 + 0.34 * w1 + 0.18 * w2;
+    // Domain-warp horizontal coordinates so shoals and shelves meander like a natural lake/moat bed.
+    let warp_x = (pos_xz.y * 0.125 + 0.6).sin() * 1.85 + (pos_xz.x * 0.082 - 1.3).cos() * 1.15;
+    let warp_z = (pos_xz.x * 0.118 - 0.9).cos() * 1.85 + (pos_xz.y * 0.091 + 0.7).sin() * 1.15;
+    let wp = Vec2::new(pos_xz.x + warp_x, pos_xz.y + warp_z);
 
-    // Shape into terraced shallow shelf -> steep drop-off -> deep trough.
-    let shelf = smoothstep(0.30, 0.72, raw);
-    let mut y = -1.95 - shelf * 2.55;
+    // Broad organic macro-bathymetry across shoal plateaus and sunken flats.
+    let w1 = (wp.x * 0.135 + wp.y * 0.075 + 0.4).sin() * (wp.y * 0.125 - wp.x * 0.068 + 1.1).cos();
+    let w2 = (wp.x * 0.25 - wp.y * 0.21 + 2.3).sin() * 0.55
+        + (wp.x * 0.105 + wp.y * 0.28 - 0.8).cos() * 0.45;
+    let raw = 0.5 + 0.36 * w1 + 0.20 * w2;
 
-    // Guarantee a welcoming sunlit shallow shelf around the starting origin (radius ~4.8).
+    // Sculpt into crisp 3-tier terraced drop-off shelves instead of smooth sine hills.
+    let shelf = smoothstep(0.24, 0.78, raw);
+    let st = shelf * 3.0;
+    let si = st.floor();
+    let sf = st - si;
+    let terraced = (si + smoothstep(0.20, 0.80, sf)) / 3.0;
+    let mut y = -1.78 - terraced * 3.10;
+
+    // Carve winding submerged lake channels / moat trenches with distinct steep banks.
+    let ch_phase = (pos_xz.x * 0.102 - pos_xz.y * 0.086 + 0.55)
+        + (pos_xz.y * 0.074 + pos_xz.x * 0.042 + 0.9).sin() * 1.35
+        + (pos_xz.x * 0.185 + pos_xz.y * 0.155 - 1.2).cos() * 0.38;
+    let ch_ridge = ch_phase.sin().abs();
+    let channel_cut = 1.0 - smoothstep(0.06, 0.38, ch_ridge);
+    // Subtle raised natural levee / gravel lip flanking the deep channel cut.
+    let channel_bank = (-(ch_ridge - 0.44).powi(2) / (0.16 * 0.16)).exp() * 0.24;
+    y += channel_bank;
+    y -= channel_cut * 2.25;
+
+    // Guarantee a welcoming sunlit shallow gravel shoal around the starting origin (radius ~4.5),
+    // dropping cleanly into darker shelf water just a few rolls away.
     let origin_d = pos_xz.length();
-    let start_shoal = 1.0 - smoothstep(3.2, 7.6, origin_d);
-    y = y + (-2.05 - y) * start_shoal * 0.88;
+    let start_shoal = 1.0 - smoothstep(2.9, 6.8, origin_d);
+    y = y + (-1.92 - y) * start_shoal * 0.90;
 
-    // Carve the deep Spiral Basin bowl with a pronounced shelf drop-off rim.
+    // Carve the deep Spiral Basin abyss with a dramatic terraced rim collar and steep inner plunge.
     let bd = pos_xz.distance(basin.center);
-    let outer_bowl = 1.0 - smoothstep(basin.eye_radius * 1.45, basin.eye_radius * 4.2, bd);
-    let inner_pit = 1.0 - smoothstep(basin.eye_radius * 0.45, basin.eye_radius * 1.75, bd);
-    // Subtle raised rim collar right outside the basin drop-off so the cliff reads dramatically.
+    let outer_bowl = 1.0 - smoothstep(basin.eye_radius * 1.45, basin.eye_radius * 4.35, bd);
+    let inner_pit = 1.0 - smoothstep(basin.eye_radius * 0.42, basin.eye_radius * 1.85, bd);
     let rim_bump =
-        (-(bd - basin.eye_radius * 3.15).powi(2) / (basin.eye_radius * 1.15).powi(2)).exp() * 0.34;
+        (-(bd - basin.eye_radius * 3.20).powi(2) / (basin.eye_radius * 1.05).powi(2)).exp() * 0.46;
     y += rim_bump;
-    y -= outer_bowl * 1.85 + inner_pit * 1.15;
+    y -= outer_bowl * 2.55 + inner_pit * 2.15;
 
-    // Tiny organic pebble undulation so the floor never feels mathematically sterile.
-    let micro = (pos_xz.x * 0.82 + 0.7).sin() * (pos_xz.y * 0.76 - 1.2).cos() * 0.08;
-    (y + micro).clamp(DEEP_BASIN_BED_Y, -1.65)
+    // Multi-scale silt mounds & river-bar irregularity so the bed never feels mathematically sterile.
+    let mound = (wp.x * 0.54 + 0.4).sin() * (wp.y * 0.49 - 0.8).cos() * 0.14;
+    let ripple = (pos_xz.x * 1.15 + pos_xz.y * 0.62 + 0.7).sin()
+        * (pos_xz.y * 1.02 - pos_xz.x * 0.58 - 1.2).cos()
+        * 0.065;
+    (y + mound + ripple).clamp(DEEP_BASIN_BED_Y, -1.45)
 }
 
 /// Convenience wrapper sampling `bed_y` using the nearest Spiral Basin.
@@ -202,11 +224,11 @@ pub fn bed_y(pos_xz: Vec2) -> f32 {
     bed_y_with_basin(pos_xz, basin)
 }
 
-/// Normalized depth metric at `pos_xz`: `0.0` = sunlit shallows (`y >= -2.1`), `1.0` = deep basin (`y <= -5.6`).
+/// Normalized depth metric at `pos_xz`: `0.0` = sunlit shallows (`y >= -1.85`), `1.0` = abyssal basin (`y <= -8.1`).
 #[must_use]
 pub fn depth_norm(pos_xz: Vec2) -> f32 {
     let y = bed_y(pos_xz);
-    ((-y - 2.05) / 3.65).clamp(0.0, 1.0)
+    ((-y - 1.85) / 6.25).clamp(0.0, 1.0)
 }
 
 /// Spatial gradient `∇bed_y(x, z)` pointing toward *shallower* water.
@@ -455,6 +477,31 @@ mod tests {
         assert!(
             max_eye < max_open * 0.5,
             "eye should be much calmer: eye={max_eye}, open={max_open}"
+        );
+    }
+
+    #[test]
+    fn abyssal_basin_and_carved_channels_span_wide_depth_range() {
+        let b0 = basin_in_cell(0, 0);
+        let eye_y = bed_y(b0.center);
+        assert!(
+            eye_y < -6.8,
+            "spiral basin should plunge deep into murky extinction, got {eye_y}"
+        );
+
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for iz in -12..=12 {
+            for ix in -12..=12 {
+                let p = Vec2::new(ix as f32 * 1.4, iz as f32 * 1.4);
+                let y = bed_y(p);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+        assert!(
+            max_y > -2.1 && min_y < -6.0,
+            "lakebed should span sunlit shallows to deep murky cuts: [{min_y}, {max_y}]"
         );
     }
 }
