@@ -101,7 +101,7 @@ impl DieCamera {
             let die_xz = Vec2::new(die.position.x, die.position.z);
             let deep_open = depth_norm(die_xz) * 0.85;
             let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
-            let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.22;
+            let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.28;
             w.local_richness_at_die * 0.72
                 + w.feeding_excitement * 0.32
                 + w.camera_awe * 0.65

@@ -146,6 +146,26 @@ float eval_lantern_glow(vec3 world_pos) {
     return clamp(glow, 0.0, 1.35);
 }
 
+// Face-4 Warm Lantern Hearth: descending 3D ember cone + gentle rising thermal shimmer
+// that penetrates murky shelves & channels in warm vermilion light.
+float eval_hearth_lantern_cone(vec3 world_pos) {
+    float h_glow = clamp(u_portal_hearth.z, 0.0, 1.0);
+    if (h_glow <= 0.01) {
+        return 0.0;
+    }
+    float under_y = max(-world_pos.y, 0.0);
+    float cone_r = 2.45 + under_y * 0.44;
+    float d = length(world_pos.xz - u_portal_hearth.xy);
+    float radial = exp(-(d * d) / (cone_r * cone_r));
+    float depth_reach = exp(-under_y * 0.19);
+    float shimmer = 0.90 + 0.10 * sin(
+        under_y * 3.8
+            + u_time * 3.1
+            + organic_noise(world_pos.xz * 1.15 - vec2(0.0, u_time * 0.35)) * 3.0
+    );
+    return clamp(radial * depth_reach * shimmer * h_glow, 0.0, 1.15);
+}
+
 // Face-6 Deep Bell traveling underwater acoustic shell that momentarily etches unseen shapes out of murk!
 float eval_sonar_etch(vec3 world_pos) {
     float under_y = max(-world_pos.y, 0.0);
@@ -224,10 +244,10 @@ vec3 eval_water_murk(
     float impact_silt = eval_impact_silt(world_pos.xz, u_time) * smoothstep(0.15, 1.25, under_y);
     float agitation = 1.0 - calmness;
 
-    // Effective optical extinction distance: calm stillness, Mirror Window, Hearth, Lanterns & Deep Bell push it deeper.
+    // Effective optical extinction distance: calm stillness, Mirror Window, Lantern Hearth, Lanterns & Deep Bell push it deeper.
     float ext_dist = mix(3.05, 5.10, calmness)
         + win_clear * 3.85
-        + hearth_pool * 1.15
+        + hearth_pool * 1.95
         + lantern_glow * 2.15
         + sonar_etch * 2.40;
     float raw_opt = clamp((water_ray_len - 0.32) / max(ext_dist, 1.2), 0.0, 1.45);
@@ -236,9 +256,9 @@ vec3 eval_water_murk(
         0.0,
         1.0
     );
-    // Clear back murk inside Face 5's Mirror Window, glowing Lantern aura, and passing Deep Bell shell.
+    // Clear back murk inside Face 5's Mirror Window, Face 4's warm lantern cone, glowing Lantern auras, and Deep Bell shell.
     murk *= (1.0 - win_clear * 0.56);
-    murk = max(murk - lantern_glow * 0.34 - sonar_etch * 0.30, 0.0);
+    murk = max(murk - lantern_glow * 0.34 - hearth_pool * 0.28 - sonar_etch * 0.30, 0.0);
 
     // Subtle stepped risographic ink strata so murky volume reads like overprinted soy-ink plates!
     float dither = (organic_noise(world_pos.xz * 2.8 + vec2(under_y * 1.4)) - 0.5) * 0.24;
@@ -246,9 +266,9 @@ vec3 eval_water_murk(
     murk = clamp(mix(murk, strata, 0.22), 0.0, 1.0);
 
     // Sobel edge visibility: crisp charcoal in shallows, dissolving cleanly into the unseen in deep murk,
-    // and briefly re-etched when Face-6 sonar or a passing Lantern fish sweeps across hidden forms!
+    // and re-etched warmly inside Face-4's lantern cone, passing Lantern fish, or Face-6 sonar!
     float edge_vis = clamp(
-        (1.0 - smoothstep(0.16, 0.80, murk)) + sonar_etch * 0.78 + lantern_glow * 0.48,
+        (1.0 - smoothstep(0.16, 0.80, murk)) + sonar_etch * 0.78 + lantern_glow * 0.48 + hearth_pool * 0.42,
         0.0,
         1.0
     );
@@ -437,16 +457,19 @@ void main() {
             vermilion += win_rim * res_pulse * 0.35;
         }
 
-        // Face 4 (Sunbeam Hearth): Warm four-cornered sunlight halo kissing the water-skin.
+        // Face 4 (Warm Lantern Hearth): Paper-lantern halo + gentle convective thermal shimmer on the water-skin.
         if (hearth_amt > 0.01) {
             vec2 h_rel = wp - u_portal_hearth.xy;
             float h_dist = length(h_rel);
             float h_ang = atan(h_rel.y, h_rel.x);
             float petal = 0.88 + 0.12 * cos(h_ang * 4.0 + u_time * 0.35);
             float h_rim = exp(-pow((h_dist - 2.35 * petal) / 0.24, 2.0)) * hearth_amt;
-            float h_pool = exp(-(h_dist * h_dist) / (2.6 * 2.6)) * hearth_amt;
-            veil_alpha = clamp(veil_alpha + h_rim * 0.22 - h_pool * 0.08, 0.0, 0.72);
-            vermilion += (h_rim * 0.36 + h_pool * 0.10) * (1.0 + res_pulse * 0.45);
+            float h_pool = exp(-(h_dist * h_dist) / (2.75 * 2.75)) * hearth_amt;
+            float thermal_wave = (0.5 + 0.5 * sin(h_dist * 4.8 - u_time * 2.3 + h_ang * 2.0))
+                * exp(-(h_dist * h_dist) / (2.1 * 2.1))
+                * hearth_amt;
+            veil_alpha = clamp(veil_alpha + h_rim * 0.24 + thermal_wave * 0.08 - h_pool * 0.10, 0.0, 0.72);
+            vermilion += (h_rim * 0.40 + h_pool * 0.16 + thermal_wave * 0.14) * (1.0 + res_pulse * 0.45);
         }
 
         // Face 2 (Twin Current): Sweeping directional cobalt-and-silk current ribbons!
@@ -685,8 +708,7 @@ void main() {
         // === SCULPTED 3D UNDERWATER CREATURES, FRESH FLORA, STONE RING, PELLETS & BUBBLES ===
         float win_d = length(v_world_pos.xz - u_portal_clarity.xy);
         float win_clear = (1.0 - smoothstep(2.0, 3.8, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
-        float h_d = length(v_world_pos.xz - u_portal_hearth.xy);
-        float hearth_in = exp(-(h_d * h_d) / (3.3 * 3.3)) * clamp(u_portal_hearth.z, 0.0, 1.0);
+        float hearth_in = eval_hearth_lantern_cone(v_world_pos);
         float lantern_glow = eval_lantern_glow(v_world_pos);
         float sonar_etch = eval_sonar_etch(v_world_pos);
 
@@ -747,18 +769,18 @@ void main() {
             edge_vis = max(edge_vis, 0.45);
         }
 
-        // Sunlit caustic shimmer + Face-4 Sunbeam Hearth + dynamic Lantern fish ember lighting!
+        // Sunlit caustic shimmer + Face-4 Warm Lantern Hearth cone + dynamic Lantern fish ember lighting!
         float back_caustic = pond_caustics(v_world_pos.xz + vec2(v_world_pos.y * 0.35), u_time)
             * clamp(N.y, 0.0, 1.0) * (1.0 - murk * 0.78);
-        cobalt = max(cobalt - back_caustic * (0.22 + hearth_in * 0.26) - hearth_in * 0.12 - lantern_glow * 0.32, 0.0);
+        cobalt = max(cobalt - back_caustic * (0.22 + hearth_in * 0.26) - hearth_in * 0.24 - lantern_glow * 0.32, 0.0);
         vermilion = clamp(
             vermilion - back_caustic * 0.06
-                + hearth_in * 0.20 * clamp(N.y, 0.0, 1.0)
+                + hearth_in * (0.24 * clamp(N.y, 0.0, 1.0) + rim * 0.20)
                 + lantern_glow * (0.24 + rim * 0.22),
             0.0,
             1.0
         );
-        black = max(black - lantern_glow * 0.18, 0.0);
+        black = max(black - lantern_glow * 0.18 - hearth_in * 0.12, 0.0);
 
         // Volumetric risographic murky extinction:
         // Objects sink through parallaxed cobalt silt curtains into velvety Prussian-indigo-plum abyss,
@@ -833,8 +855,7 @@ void main() {
 
         float win_d = length(wp - u_portal_clarity.xy);
         float win_clear = (1.0 - smoothstep(1.9, 3.8, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
-        float hearth_d = length(wp - u_portal_hearth.xy);
-        float hearth_pool = exp(-(hearth_d * hearth_d) / (3.4 * 3.4)) * clamp(u_portal_hearth.z, 0.0, 1.0);
+        float hearth_pool = eval_hearth_lantern_cone(v_world_pos);
         float lantern_glow = eval_lantern_glow(v_world_pos);
         float sonar_etch = eval_sonar_etch(v_world_pos);
 
@@ -861,7 +882,7 @@ void main() {
         float contour_line = exp(-pow(abs(fract(depth * 1.45) - 0.5) / 0.052, 2.0));
         float fine_strata = exp(-pow(abs(fract(depth * 4.2 + bed_detail * 0.35) - 0.5) / 0.085, 2.0));
         float bank_hatch = (contour_line * (0.10 + slope_steep * 0.56) + fine_strata * slope_steep * 0.34)
-            * (0.68 + calmness * 0.32 + win_clear * 0.45);
+            * (0.68 + calmness * 0.32 + win_clear * 0.45 + hearth_pool * 0.25);
 
         // Flowing sand-bar ripple texture across sunlit gravel shallows.
         float sand_ripple = sin(wp.x * 2.9 + wp.y * 1.45 + bed_detail * 3.8) * 0.5 + 0.5;
@@ -878,13 +899,14 @@ void main() {
             + bank_hatch * 0.28
             + slope_steep * silt_grain * 0.14;
 
-        // 2. Luminous drifting sunlight caustics — vivid in shallows, amplified inside Face-4 Sunbeam Hearth!
+        // 2. Luminous drifting sunlight caustics + Face-4 Warm Lantern Hearth cone illuminating shelves & banks!
         float caust = pond_caustics(wp, u_time);
         float caust_vis = mix(0.24, 0.03, depth_t) * (0.72 + calmness * 0.28)
-            + hearth_pool * 0.32
+            + hearth_pool * 0.36
             + win_clear * 0.14;
-        cobalt = max(cobalt - caust * caust_vis - hearth_pool * 0.16, 0.04);
-        vermilion += hearth_pool * (0.14 + caust * 0.36);
+        cobalt = max(cobalt - caust * caust_vis - hearth_pool * 0.26, 0.04);
+        black = max(black - hearth_pool * 0.16, 0.02);
+        vermilion += hearth_pool * (0.20 + caust * 0.38 + slope_steep * 0.22);
 
         // 3. Multi-scale natural river cobbles & gravel bars in sunlit shallows and shelf rims.
         if (shallow_t > 0.06) {
