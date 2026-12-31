@@ -271,7 +271,7 @@ pub fn build_stone_ring_mesh() -> DieMesh {
     b.build()
 }
 
-/// Face 2: Sculpted Origami Calico Koi (facing `+X`, ivory stock with bold vermilion patches & swept fins).
+/// Native Pond Inhabitant: Sculpted Origami Calico Koi (facing `+X`, ivory stock with bold vermilion patches & swept fins).
 pub fn build_koi_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -339,7 +339,7 @@ pub fn build_koi_mesh() -> DieMesh {
     b.build()
 }
 
-/// Face 3: Zippy Schooling Minnow / Tadpole (facing `+X`, deep cobalt back, ivory belly, vermilion tail flick).
+/// Native Pond Inhabitant: Zippy Schooling Minnow / Tadpole (facing `+X`, deep cobalt back, ivory belly, vermilion tail flick).
 pub fn build_minnow_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -395,7 +395,7 @@ pub fn build_minnow_mesh() -> DieMesh {
     b.build()
 }
 
-/// Face 5: Charming Domed-Shell Pond Turtle (facing `+X`, 4 paddling flippers animated in Mode 2).
+/// Native Pond Inhabitant: Charming Domed-Shell Pond Turtle (facing `+X`, 4 paddling flippers animated in Mode 2).
 pub fn build_turtle_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -483,7 +483,7 @@ pub fn build_turtle_mesh() -> DieMesh {
     b.build()
 }
 
-/// Face 6: Giant Whiskered Mystery Carp / Royal Pond Leviathan (facing `+X`).
+/// Native Deep Basin Inhabitant: Giant Whiskered Mystery Carp / Royal Pond Leviathan (facing `+X`).
 pub fn build_leviathan_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -570,7 +570,7 @@ pub fn build_leviathan_mesh() -> DieMesh {
     b.build()
 }
 
-/// Face 4 (Floating Surface): Notched Origami Lily Pad with a Cupped Vermilion Lotus Blossom.
+/// Native Floating Sanctuary: Notched Origami Lily Pad with a Cupped Vermilion Lotus Blossom.
 pub fn build_lily_pad_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -633,7 +633,7 @@ pub fn build_lily_pad_mesh() -> DieMesh {
     b.build()
 }
 
-/// Face 4 (Pond Bed): Swaying Aquatic Kelp & Reeds anchored in smooth river stones (y = 0 at pond bed).
+/// Native Pond Bed Flora: Swaying Aquatic Kelp & Reeds anchored in smooth river stones (y = 0 at pond bed).
 pub fn build_kelp_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
 
@@ -676,7 +676,7 @@ pub fn build_kelp_mesh() -> DieMesh {
     b.build()
 }
 
-/// Face 1 & Face 6: Plump Faceted Vermilion Food Pellet (unit radius ~1.0, scaled by pellet).
+/// Face 1 (Vermilion Offering): Plump Faceted Vermilion Food Pellet (unit radius ~1.0, scaled by pellet).
 pub fn build_pellet_mesh() -> DieMesh {
     let mut b = MeshBuilder::new();
     let sides = 6usize;

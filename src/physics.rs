@@ -526,18 +526,24 @@ impl DiePhysics {
         }
 
         if self.is_resting {
-            // Cradle the resting die gently on living surface tension swells & subtle basin drift!
+            // Cradle the resting die gently on living surface tension swells, subtle basin drift,
+            // Face-2 Twin Current streams, and two-way under-surface nudges from creatures below!
             let cur_xz = Vec2::new(self.position.x, self.position.z);
             let attr = attractor_flow(cur_xz, self.elapsed_sec);
-            // Only whisper-drift when riding the living pond (not during isolated synthetic tests without world).
-            if world.is_some() {
-                let drift = attr.flow_xz * (0.048 * (0.45 + calmness * 0.55));
+            let (nudge_lift, nudge_tilt) = if let Some(w) = world.as_deref() {
+                let drift =
+                    attr.flow_xz * (0.048 * (0.45 + calmness * 0.55)) + w.portal_die_drift(cur_xz);
                 self.position.x += drift.x * dt;
                 self.position.z += drift.y * dt;
-            }
+                (w.under_nudge_lift(), w.under_nudge_tilt())
+            } else {
+                (0.0, Vec2::ZERO)
+            };
             let new_xz = Vec2::new(self.position.x, self.position.z);
-            let swell_y = surface_height(new_xz, self.elapsed_sec, calmness);
-            let swell_n = surface_normal(new_xz, self.elapsed_sec, calmness);
+            let swell_y = surface_height(new_xz, self.elapsed_sec, calmness) + nudge_lift;
+            let base_n = surface_normal(new_xz, self.elapsed_sec, calmness);
+            let swell_n =
+                Vec3::new(base_n.x + nudge_tilt.x, base_n.y, base_n.z + nudge_tilt.y).normalize();
             // Smoothly blend vertical breathing and gentle swell tilt without ever tipping the face.
             let target_y = DIE_HALF_SIZE + swell_y;
             self.position.y += (target_y - self.position.y) * (8.5 * dt).min(1.0);

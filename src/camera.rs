@@ -91,11 +91,13 @@ impl DieCamera {
                 let richness = w.local_richness(die_xz);
                 let deep_open = depth_norm(die_xz) * 0.85;
                 let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
+                let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.22;
                 richness * 0.72
                     + w.feeding_excitement * 0.32
                     + w.camera_awe * 0.65
                     + deep_open
                     + eye_open
+                    + portal_open
             }
             None => 0.0,
         };

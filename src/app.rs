@@ -88,11 +88,8 @@ impl AppState {
         }
         for wev in events.world_events {
             match wev {
-                WorldEvent::FaceSettled {
-                    face,
-                    spawned_count,
-                } => {
-                    self.audio.play_face_settle(face, spawned_count);
+                WorldEvent::FaceSettled { face, effect_count } => {
+                    self.audio.play_face_settle(face, effect_count);
                 }
                 WorldEvent::FoodEaten { kind, meals_eaten } => {
                     self.audio.play_food_eaten(kind, meals_eaten);
@@ -102,6 +99,15 @@ impl AppState {
                 }
                 WorldEvent::PondCallEcho { step } => {
                     self.audio.play_pond_call_echo(step);
+                }
+                WorldEvent::RainDrop { pitch_norm } => {
+                    self.audio.play_rain_drop(pitch_norm);
+                }
+                WorldEvent::PortalResonance { axis } => {
+                    self.audio.play_portal_resonance(axis);
+                }
+                WorldEvent::UnderSurfaceNudge { is_leviathan } => {
+                    self.audio.play_under_surface_nudge(is_leviathan);
                 }
                 WorldEvent::BasinAwakened => {
                     self.audio.play_basin_awakened();
