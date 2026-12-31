@@ -8,8 +8,9 @@ pub use die_mesh::{
     PIP_OFFSET, PIP_RADIUS, VERTEX_STRIDE_FLOATS,
 };
 pub use world_meshes::{
-    build_bubble_mesh, build_glass_mesh, build_kelp_mesh, build_koi_mesh, build_leviathan_mesh,
-    build_lily_pad_mesh, build_minnow_mesh, build_pellet_mesh, build_pond_bed_mesh,
-    build_stone_ring_mesh, build_turtle_mesh, build_water_skin_mesh, MAT_CHARCOAL, MAT_COBALT,
-    MAT_GLASS, MAT_STOCK, MAT_VERMILION,
+    build_bubble_mesh, build_cattail_mesh, build_duckweed_mesh, build_eelgrass_mesh,
+    build_glass_mesh, build_hornwort_mesh, build_kelp_mesh, build_koi_mesh, build_lantern_mesh,
+    build_leviathan_mesh, build_lily_pad_mesh, build_minnow_mesh, build_pellet_mesh,
+    build_pond_bed_mesh, build_stone_ring_mesh, build_turtle_mesh, build_water_skin_mesh,
+    MAT_CHARCOAL, MAT_COBALT, MAT_GLASS, MAT_LUMINOUS, MAT_STOCK, MAT_VERMILION,
 };
