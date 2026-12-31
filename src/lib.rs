@@ -1,6 +1,7 @@
 pub mod camera;
 pub mod die_mesh;
 pub mod physics;
+pub mod pond_field;
 pub mod world;
 pub mod world_meshes;
 
