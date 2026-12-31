@@ -51,6 +51,9 @@ struct SceneUniforms {
     anim_params: Option<WebGlUniformLocation>,
     basin_info: Option<WebGlUniformLocation>,
     water_fx: Option<WebGlUniformLocation>,
+    portal_clarity: Option<WebGlUniformLocation>,
+    portal_hearth: Option<WebGlUniformLocation>,
+    portal_current: Option<WebGlUniformLocation>,
     surface_dimples: Option<WebGlUniformLocation>,
     shadow_map: Option<WebGlUniformLocation>,
     light_dir: Option<WebGlUniformLocation>,
@@ -133,6 +136,9 @@ impl RisographRenderer {
             anim_params: gl.get_uniform_location(&scene_program, "u_anim_params"),
             basin_info: gl.get_uniform_location(&scene_program, "u_basin_info"),
             water_fx: gl.get_uniform_location(&scene_program, "u_water_fx"),
+            portal_clarity: gl.get_uniform_location(&scene_program, "u_portal_clarity"),
+            portal_hearth: gl.get_uniform_location(&scene_program, "u_portal_hearth"),
+            portal_current: gl.get_uniform_location(&scene_program, "u_portal_current"),
             surface_dimples: gl.get_uniform_location(&scene_program, "u_surface_dimples[0]"),
             shadow_map: gl.get_uniform_location(&scene_program, "u_shadow_map"),
             light_dir: gl.get_uniform_location(&scene_program, "u_light_dir"),
@@ -496,7 +502,7 @@ impl RisographRenderer {
                 );
             }
 
-            let k_anim = hab.kelp_anim_params(time);
+            let k_anim = hab.kelp_anim_params(time, world.habitat_current_boost(hab.pos_xz));
             gl.uniform4f(
                 self.shadow_uniforms.anim_params.as_ref(),
                 k_anim[0],
@@ -619,6 +625,30 @@ impl RisographRenderer {
             world.basin_awakening_pulse,
             time,
         );
+        let p_clarity = world.portal_clarity_uniform();
+        gl.uniform4f(
+            self.scene_uniforms.portal_clarity.as_ref(),
+            p_clarity[0],
+            p_clarity[1],
+            p_clarity[2],
+            p_clarity[3],
+        );
+        let p_hearth = world.portal_hearth_uniform();
+        gl.uniform4f(
+            self.scene_uniforms.portal_hearth.as_ref(),
+            p_hearth[0],
+            p_hearth[1],
+            p_hearth[2],
+            p_hearth[3],
+        );
+        let p_current = world.portal_current_uniform();
+        gl.uniform4f(
+            self.scene_uniforms.portal_current.as_ref(),
+            p_current[0],
+            p_current[1],
+            p_current[2],
+            p_current[3],
+        );
 
         let dimples = world.surface_dimples(focus_xz);
         let mut dimples_flat = [0.0_f32; MAX_SURFACE_DIMPLES * 4];
@@ -730,9 +760,10 @@ impl RisographRenderer {
             if hab.pos_xz.distance_squared(focus_xz) > 225.0 {
                 continue;
             }
-            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), hab.pulse, 0.2);
+            let hab_glow = hab.pulse.max((hab.bloom - 0.30).max(0.0) * 0.55);
+            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), hab_glow, 0.2);
 
-            let k_anim = hab.kelp_anim_params(time);
+            let k_anim = hab.kelp_anim_params(time, world.habitat_current_boost(hab.pos_xz));
             gl.uniform4f(
                 self.scene_uniforms.anim_params.as_ref(),
                 k_anim[0],

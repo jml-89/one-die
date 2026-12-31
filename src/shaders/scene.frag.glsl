@@ -22,18 +22,24 @@ uniform vec2 u_prop_fx;
 uniform vec4 u_basin_info;
 // Living water state: x = calmness (0..1), y = eye_charge (0..1), z = awakening_pulse (0..1), w = time.
 uniform vec4 u_water_fx;
+// Portal Face 5 Mirror Window + opposite-face resonance: xy = center xz, z = clarity (0..1), w = resonance (0..1).
+uniform vec4 u_portal_clarity;
+// Portal Face 4 Sunbeam Hearth + Face 3 Ink Rain: xy = hearth center xz, z = hearth_glow (0..1), w = rain_norm (0..1).
+uniform vec4 u_portal_hearth;
+// Portal Face 2 Twin Current: xy = center xz, zw = dir_xz * strength.
+uniform vec4 u_portal_current;
 // Near-surface creature underside dimples: xy = world xz, z = strength (0..1), w = radius.
 uniform vec4 u_surface_dimples[8];
 // Die impact ink ripples on the water-skin: xy = world xz, z = age (<0 inactive), w = strength.
 uniform vec4 u_ripples[8];
 // Tap waves racing across the water-skin: xy = origin xz, z = age (<0 inactive), w = strength.
 uniform vec4 u_table_waves[4];
-// Underwater/under-surface pond ripples (splashes, food dinner-bells, Face-6 / Basin call waves):
+// Underwater/under-surface pond ripples (splashes, rain, sonar replies, food dinner-bells, Face-6 call waves):
 // a: xy = origin xz, z = age (<0 inactive), w = speed.
-// b: x = max_age, y = strength, z = kind (0 splash, 1 food, 2 grand call), w = unused.
+// b: x = max_age, y = strength, z = kind (0 splash/rain/sonar, 1 food/hearth, 2 grand bell), w = unused.
 uniform int u_pond_ripple_count;
-uniform vec4 u_pond_ripples_a[12];
-uniform vec4 u_pond_ripples_b[12];
+uniform vec4 u_pond_ripples_a[16];
+uniform vec4 u_pond_ripples_b[16];
 
 layout(location = 0) out vec4 out_inks;
 layout(location = 1) out vec4 out_normal_depth;
@@ -226,6 +232,64 @@ void main() {
             vermilion += (eye_charge * 0.32 + awake_pulse * 0.65) * eye_ring;
         }
 
+        // 2B. Portal Face Visuals on the Water-Skin (2 Current, 3 Ink Rain, 4 Sunbeam Hearth, 5 Mirror Window)!
+        float clarity_amt = clamp(u_portal_clarity.z, 0.0, 1.0);
+        float res_pulse = clamp(u_portal_clarity.w, 0.0, 1.0);
+        float hearth_amt = clamp(u_portal_hearth.z, 0.0, 1.0);
+        float rain_amt = clamp(u_portal_hearth.w, 0.0, 1.0);
+        float cur_str = length(u_portal_current.zw);
+
+        // Face 5 (Mirror Window): Part the milky sheen into crystal glass framed by a luminous aperture ring!
+        if (clarity_amt > 0.01) {
+            float c_dist = length(wp - u_portal_clarity.xy);
+            float win_r = 2.85 + (1.0 - clarity_amt) * 0.65;
+            float win_in = (1.0 - smoothstep(win_r * 0.62, win_r, c_dist)) * clarity_amt;
+            float win_rim = exp(-pow((c_dist - win_r * 0.92) / 0.14, 2.0)) * clarity_amt;
+            veil_alpha *= (1.0 - win_in * 0.86);
+            veil_alpha = clamp(veil_alpha + win_rim * 0.34, 0.0, 0.72);
+            cobalt += win_rim * 0.30;
+            vermilion += win_rim * res_pulse * 0.35;
+        }
+
+        // Face 4 (Sunbeam Hearth): Warm four-cornered sunlight halo kissing the water-skin.
+        if (hearth_amt > 0.01) {
+            vec2 h_rel = wp - u_portal_hearth.xy;
+            float h_dist = length(h_rel);
+            float h_ang = atan(h_rel.y, h_rel.x);
+            float petal = 0.88 + 0.12 * cos(h_ang * 4.0 + u_time * 0.35);
+            float h_rim = exp(-pow((h_dist - 2.35 * petal) / 0.24, 2.0)) * hearth_amt;
+            float h_pool = exp(-(h_dist * h_dist) / (2.6 * 2.6)) * hearth_amt;
+            veil_alpha = clamp(veil_alpha + h_rim * 0.22 - h_pool * 0.08, 0.0, 0.72);
+            vermilion += (h_rim * 0.36 + h_pool * 0.10) * (1.0 + res_pulse * 0.45);
+        }
+
+        // Face 2 (Twin Current): Sweeping directional cobalt-and-silk current ribbons!
+        if (cur_str > 0.01) {
+            vec2 cur_dir = u_portal_current.zw / max(cur_str, 0.001);
+            vec2 cur_perp = vec2(-cur_dir.y, cur_dir.x);
+            vec2 c_rel = wp - u_portal_current.xy;
+            float c_dist = length(c_rel);
+            float c_env = exp(-(c_dist * c_dist) / (5.4 * 5.4)) * cur_str;
+            if (c_env > 0.01) {
+                float along = dot(c_rel, cur_dir);
+                float across = dot(c_rel, cur_perp);
+                float wave_phase = across * 2.45 + sin(along * 0.85 - u_time * 2.6) * 0.95;
+                float ribbon = pow(max(sin(wave_phase), 0.0), 5.0)
+                    * (0.55 + 0.45 * sin(along * 1.4 - u_time * 3.8))
+                    * c_env;
+                veil_alpha = clamp(veil_alpha + ribbon * 0.24, 0.0, 0.74);
+                cobalt += ribbon * 0.34;
+            }
+        }
+
+        // Face 3 (Ink Rain): Subtle cool dappled shower shimmer across the surface.
+        if (rain_amt > 0.01) {
+            float dapple = organic_noise(wp * 3.2 + vec2(u_time * 1.8, -u_time * 2.2));
+            float shower = smoothstep(0.62, 0.92, dapple) * rain_amt * 0.22;
+            veil_alpha = clamp(veil_alpha + shower * 0.45, 0.0, 0.74);
+            cobalt += shower * 0.32;
+        }
+
         // 3. Underside creature surface-tension dimples!
         // When calm creatures rise near the water-skin, tiny luminous meniscus bulges shimmer above them!
         for (int i = 0; i < 8; i++) {
@@ -256,7 +320,7 @@ void main() {
         float breath_r = 0.52 + sin(u_time * 1.85) * 0.025;
         float meniscus_ring = exp(-pow((d_rad - breath_r) / 0.062, 2.0)) * rest_contact;
         float meniscus_outer = exp(-pow((d_rad - (breath_r + 0.18)) / 0.09, 2.0))
-            * rest_contact * (0.28 + eye_charge * 0.55);
+            * rest_contact * (0.28 + eye_charge * 0.55 + res_pulse * 0.45);
 
         veil_alpha = clamp(
             veil_alpha + surface_cast * 0.14 + contact_ao * 0.20 + meniscus_ring * 0.26 + meniscus_outer * 0.16,
@@ -266,20 +330,31 @@ void main() {
         cobalt += surface_cast * 0.32 + contact_ao * 0.24 + meniscus_ring * 0.14;
         black += contact_ao * 0.34 + surface_cast * 0.08;
         vermilion += smoothstep(0.10, 0.48, surface_cast) * (1.0 - smoothstep(0.48, 0.90, surface_cast)) * 0.08
-            + meniscus_outer * eye_charge * 0.42;
+            + meniscus_outer * (eye_charge * 0.42 + res_pulse * 0.48);
 
-        // 5. Face-tinted settle ring right beneath the die as it drops its gift into the pond.
+        // 5. Face-tinted settle ring right beneath the die as its portal transmission opens.
         if (u_settle_pulse > 0.01) {
-            float ring_r = 0.58 + (1.0 - u_settle_pulse) * 0.58;
+            float ring_r = 0.58 + (1.0 - u_settle_pulse) * 0.62;
             float ring = exp(-pow((d_rad - ring_r) / 0.095, 2.0)) * u_settle_pulse;
             if (u_settle_face < 1.5) {
-                vermilion += ring * 0.62;
+                // Face 1: Vermilion Offering
+                vermilion += ring * 0.66;
+            } else if (u_settle_face > 3.5 && u_settle_face < 4.5) {
+                // Face 4: Sunbeam Hearth (warm vermilion + luminous paper veil)
+                vermilion += ring * 0.52;
+                veil_alpha = clamp(veil_alpha + ring * 0.28, 0.0, 0.78);
+            } else if (u_settle_face > 4.5 && u_settle_face < 5.5) {
+                // Face 5: Mirror Window (pure glass-paper & cobalt rim)
+                cobalt += ring * 0.46;
+                veil_alpha = clamp(veil_alpha + ring * 0.36, 0.0, 0.78);
             } else if (u_settle_face > 5.5) {
-                vermilion += ring * 0.48;
-                cobalt += ring * 0.50;
+                // Face 6: Deep Bell (double-plate vermilion + cobalt)
+                vermilion += ring * 0.52;
+                cobalt += ring * 0.54;
             } else {
-                cobalt += ring * 0.44;
-                vermilion += ring * 0.16;
+                // Face 2 (Current) & Face 3 (Ink Rain): crisp cobalt + faint vermilion edge
+                cobalt += ring * 0.48;
+                vermilion += ring * (0.14 + res_pulse * 0.36);
             }
         }
 
@@ -335,8 +410,8 @@ void main() {
             }
         }
 
-        // 8. Under-surface pond ripples (splashes, food dinner-bells, Face-6 & Spiral Basin blooms).
-        for (int i = 0; i < 12; i++) {
+        // 8. Under-surface pond ripples (splashes, rain droplets, sonar replies, food bells, Deep Bell wave).
+        for (int i = 0; i < 16; i++) {
             if (i >= u_pond_ripple_count) {
                 break;
             }
@@ -407,9 +482,11 @@ void main() {
     if (v_face_id > 9.5) {
         // === SCULPTED 3D UNDERWATER POND CREATURES, HABITAT, STONE RING, PELLETS & BUBBLES ===
         // Deep-water ink-fog submergence: spans real aqueous depth (-0.22 down to -5.8),
-        // clarifying when the player slows down and letting deep shapes emerge from indigo!
-        float depth_span = mix(3.4, 5.2, calmness);
-        float submerge = clamp((-v_world_pos.y - 0.22) / depth_span, 0.0, 1.0);
+        // clarifying when the player slows down or opens Face 5's Mirror Window!
+        float win_d = length(v_world_pos.xz - u_portal_clarity.xy);
+        float win_clear = (1.0 - smoothstep(2.0, 3.6, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
+        float depth_span = mix(3.4, 5.2, calmness) + win_clear * 3.8;
+        float submerge = clamp((-v_world_pos.y - 0.22) / depth_span, 0.0, 1.0) * (1.0 - win_clear * 0.62);
         float deep_fog = smoothstep(0.25, 1.0, submerge);
         mask = mix(0.88, 0.16, submerge);
 
@@ -448,14 +525,16 @@ void main() {
             vermilion = lit_rim * 0.10 + pulse * 0.14;
         }
 
-        // Subtle sunlit caustic shimmer dancing over the backs of swimming fish!
+        // Subtle sunlit caustic shimmer dancing over the backs of swimming fish (+ Face-4 Hearth warmth)!
+        float h_d = length(v_world_pos.xz - u_portal_hearth.xy);
+        float hearth_in = exp(-(h_d * h_d) / (3.1 * 3.1)) * clamp(u_portal_hearth.z, 0.0, 1.0);
         float back_caustic = pond_caustics(v_world_pos.xz + vec2(v_world_pos.y * 0.35), u_time)
             * clamp(N.y, 0.0, 1.0) * (1.0 - submerge * 0.65);
-        cobalt = max(cobalt - back_caustic * 0.22, 0.0);
-        vermilion = max(vermilion - back_caustic * 0.08, 0.0);
+        cobalt = max(cobalt - back_caustic * (0.22 + hearth_in * 0.24) - hearth_in * 0.10, 0.0);
+        vermilion = clamp(vermilion - back_caustic * 0.08 + hearth_in * 0.18 * clamp(N.y, 0.0, 1.0), 0.0, 1.0);
 
         // Velvety indigo aqueous depth veil: shapes far down in a basin emerge slowly out of cobalt fog,
-        // then snap into crisp warm risograph color as they climb toward the water-skin!
+        // then snap into crisp warm risograph color as they climb toward the water-skin or Mirror Window!
         float fog_cobalt = mix(0.54, 0.78, deep_fog);
         cobalt = mix(cobalt, max(cobalt, fog_cobalt), submerge * 0.68);
         vermilion *= mix(1.0, 0.34, submerge);
@@ -504,8 +583,12 @@ void main() {
         // 0.0 = sunlit pebble shallows (~1.9), 1.0 = deep indigo basin (~6.0).
         float depth_t = clamp((depth - 1.85) / 4.15, 0.0, 1.0);
         float shallow_t = 1.0 - depth_t;
-        // Agitation slightly clouds the deep water veil; stillness clarifies the sunken floor!
-        float murk = (1.0 - calmness) * 0.14 * depth_t;
+        // Agitation slightly clouds the deep water veil; stillness & Face-5 Mirror Window clarify the sunken floor!
+        float win_d = length(wp - u_portal_clarity.xy);
+        float win_clear = (1.0 - smoothstep(1.9, 3.7, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
+        float hearth_d = length(wp - u_portal_hearth.xy);
+        float hearth_pool = exp(-(hearth_d * hearth_d) / (3.2 * 3.2)) * clamp(u_portal_hearth.z, 0.0, 1.0);
+        float murk = (1.0 - calmness) * 0.14 * depth_t * (1.0 - win_clear * 0.85);
 
         // 1. Directional 3D slope shading so underwater drop-off cliffs read dramatically!
         float slope_ndl = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
@@ -515,20 +598,23 @@ void main() {
         // 2. Risograph topographic bathymetry contour lines stepping down into the deep!
         float bed_detail = organic_noise(wp * 0.95 + vec2(14.3, 2.7));
         float contour_line = exp(-pow(abs(fract(depth * 1.55) - 0.5) / 0.048, 2.0));
-        float contour = contour_line * (0.09 + slope_steep * 0.38) * (0.65 + calmness * 0.35);
+        float contour = contour_line * (0.09 + slope_steep * 0.38) * (0.65 + calmness * 0.35 + win_clear * 0.45);
 
         // Layered cobalt wash: bright warm cotton paper in the shallows, velvety indigo in deep basins.
-        cobalt = mix(0.21, 0.78, pow(depth_t, 0.88))
+        cobalt = mix(0.21, 0.78, pow(depth_t, 0.88)) * (1.0 - win_clear * 0.32 * depth_t)
             + bed_detail * (0.055 * shallow_t)
             + slope_shade
             + contour
             + murk;
-        black = smoothstep(0.42, 1.0, depth_t) * 0.22 + slope_shade * 0.28 + contour * 0.22;
+        black = smoothstep(0.42, 1.0, depth_t) * 0.22 * (1.0 - win_clear * 0.35) + slope_shade * 0.28 + contour * 0.22;
 
-        // 3. Luminous drifting sunlight caustics — vivid in shallows, ghostly ribbons in the deep!
+        // 3. Luminous drifting sunlight caustics — vivid in shallows, amplified inside Face-4 Sunbeam Hearth!
         float caust = pond_caustics(wp, u_time);
-        float caust_vis = mix(0.21, 0.055, depth_t) * (0.72 + calmness * 0.28);
-        cobalt = max(cobalt - caust * caust_vis, 0.05);
+        float caust_vis = mix(0.21, 0.055, depth_t) * (0.72 + calmness * 0.28)
+            + hearth_pool * 0.28
+            + win_clear * 0.14;
+        cobalt = max(cobalt - caust * caust_vis - hearth_pool * 0.14, 0.04);
+        vermilion += hearth_pool * (0.12 + caust * 0.34);
 
         // 4. Smooth submerged river pebbles (read crisply in sunlit shallows, fade into silt in the deep).
         if (shallow_t > 0.12) {
@@ -550,7 +636,7 @@ void main() {
         if (bd < eye_r * 2.2) {
             float ring_glow = exp(-pow((bd - eye_r * 0.78) / 0.28, 2.0));
             float center_glow = exp(-(bd * bd) / (eye_r * eye_r * 0.45));
-            float resonance = 0.12 + eye_charge * 0.65 + awake_pulse * 0.95;
+            float resonance = 0.12 + eye_charge * 0.65 + awake_pulse * 0.95 + win_clear * 0.35;
             cobalt = max(cobalt - ring_glow * resonance * 0.22, 0.10);
             vermilion += (ring_glow * 0.45 + center_glow * 0.22) * resonance;
         }
@@ -565,7 +651,7 @@ void main() {
             * 0.075 * shadow_strength;
 
         // 7. Soft underwater caustic echo of active pond ripples projected down onto the bed!
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 16; i++) {
             if (i >= u_pond_ripple_count) {
                 break;
             }
