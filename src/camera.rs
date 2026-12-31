@@ -2,6 +2,7 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::die_mesh::DIE_HALF_SIZE;
 use crate::physics::DiePhysics;
+use crate::pond_field::depth_norm;
 use crate::world::WorldState;
 
 /// Exact surface hit on the 3D die from a user tap/click.
@@ -86,13 +87,20 @@ impl DieCamera {
         let rest_lean_in = if die.is_resting { -0.18 } else { 0.0 };
         let world_breath = match world {
             Some(w) => {
-                let richness = w.local_richness(Vec2::new(die.position.x, die.position.z));
-                richness * 0.72 + w.feeding_excitement * 0.32 + w.camera_awe * 0.65
+                let die_xz = Vec2::new(die.position.x, die.position.z);
+                let richness = w.local_richness(die_xz);
+                let deep_open = depth_norm(die_xz) * 0.85;
+                let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
+                richness * 0.72
+                    + w.feeding_excitement * 0.32
+                    + w.camera_awe * 0.65
+                    + deep_open
+                    + eye_open
             }
             None => 0.0,
         };
         let desired_zoom =
-            (4.45 + airborne_boost + speed_boost + rest_lean_in + world_breath).clamp(3.95, 7.15);
+            (4.45 + airborne_boost + speed_boost + rest_lean_in + world_breath).clamp(3.95, 7.75);
 
         let zoom_acc = (desired_zoom - self.zoom_distance) * 26.0 - self.zoom_vel * 9.5;
         self.zoom_vel += zoom_acc * dt;

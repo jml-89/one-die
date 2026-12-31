@@ -1,6 +1,7 @@
 use glam::{Quat, Vec2, Vec3};
 
 use crate::die_mesh::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
+use crate::pond_field::{attractor_flow, depth_norm, surface_height, surface_normal};
 use crate::world::{WorldEvent, WorldState};
 
 pub const MAX_RIPPLES: usize = 8;
@@ -26,6 +27,8 @@ const SUBSTEPS: usize = 6;
 pub struct ImpactEvent {
     pub position: Vec3,
     pub intensity: f32,
+    /// Normalized local pond depth beneath the impact (`0.0` shallow shelf .. `1.0` deep basin).
+    pub depth_norm: f32,
 }
 
 /// Emitted the instant the die comes cleanly to rest on a face.
@@ -129,15 +132,19 @@ pub struct DiePhysics {
     pub position: Vec3,
     pub velocity: Vec3,
     pub orientation: Quat,
+    /// Flat settled orientation before living water-skin swell tilt is layered on top.
+    rest_base_orientation: Quat,
     pub angular_velocity: Vec3,
     pub is_resting: bool,
     pub rest_timer: f32,
     pub roll_count: u64,
+    /// Cumulative simulation clock used to synchronize living water-skin swells.
+    pub elapsed_sec: f32,
     /// Decaying 0..1 energy used by the renderer for momentary ink-plate misregistration & camera shake.
     pub impact_jolt: f32,
     /// Decaying 0..1 settle glow right after a roll finishes.
     pub settle_pulse: f32,
-    /// Last significant horizontal heading of the die, used to orient Face-3 Wind Streams.
+    /// Last significant horizontal heading of the die, used to orient directional pond spawns.
     pub last_travel_dir: Vec2,
     pub ripples: [InkRipple; MAX_RIPPLES],
     ripple_cursor: usize,
@@ -158,10 +165,12 @@ impl DiePhysics {
             position: Vec3::new(0.0, DIE_HALF_SIZE, 0.0),
             velocity: Vec3::ZERO,
             orientation: initial_yaw,
+            rest_base_orientation: initial_yaw,
             angular_velocity: Vec3::ZERO,
             is_resting: true,
             rest_timer: 1.0,
             roll_count: 0,
+            elapsed_sec: 0.0,
             impact_jolt: 0.0,
             settle_pulse: 0.0,
             last_travel_dir: Vec2::new(1.0, 0.0),
@@ -454,13 +463,16 @@ impl DiePhysics {
         self.step_with_world(dt, None)
     }
 
-    /// Advances simulation by `dt` seconds, updating the living pond ecosystem beneath the glass
-    /// pane when impacts, tap-waves, and settled rolls occur.
+    /// Advances simulation by `dt` seconds, updating the living pond ecosystem beneath the
+    /// water-skin when impacts, tap-waves, and settled rolls occur.
     pub fn step_with_world(&mut self, dt: f32, mut world: Option<&mut WorldState>) -> StepEvents {
         let dt = dt.clamp(0.0, 0.05);
+        self.elapsed_sec += dt;
         let mut events = StepEvents::default();
 
-        // Age existing glass impact ink ripples.
+        let calmness = world.as_deref().map(|w| w.calmness).unwrap_or(0.65);
+
+        // Age existing surface impact ink ripples.
         for r in &mut self.ripples {
             if r.active {
                 r.age += dt;
@@ -470,7 +482,7 @@ impl DiePhysics {
             }
         }
 
-        // Advance traveling glass tap-waves and trigger wave-roll the instant a crest reaches the die.
+        // Advance traveling surface tap-waves and trigger wave-roll the instant a crest reaches the die.
         let mut arrived_waves: [(Vec2, f32); MAX_TABLE_WAVES] =
             [(Vec2::ZERO, 0.0); MAX_TABLE_WAVES];
         let mut arrived_count = 0usize;
@@ -514,6 +526,25 @@ impl DiePhysics {
         }
 
         if self.is_resting {
+            // Cradle the resting die gently on living surface tension swells & subtle basin drift!
+            let cur_xz = Vec2::new(self.position.x, self.position.z);
+            let attr = attractor_flow(cur_xz, self.elapsed_sec);
+            // Only whisper-drift when riding the living pond (not during isolated synthetic tests without world).
+            if world.is_some() {
+                let drift = attr.flow_xz * (0.048 * (0.45 + calmness * 0.55));
+                self.position.x += drift.x * dt;
+                self.position.z += drift.y * dt;
+            }
+            let new_xz = Vec2::new(self.position.x, self.position.z);
+            let swell_y = surface_height(new_xz, self.elapsed_sec, calmness);
+            let swell_n = surface_normal(new_xz, self.elapsed_sec, calmness);
+            // Smoothly blend vertical breathing and gentle swell tilt without ever tipping the face.
+            let target_y = DIE_HALF_SIZE + swell_y;
+            self.position.y += (target_y - self.position.y) * (8.5 * dt).min(1.0);
+            let tilt_q = Quat::from_rotation_arc(Vec3::Y, swell_n);
+            let target_orient = (tilt_q * self.rest_base_orientation).normalize();
+            self.orientation = self.orientation.slerp(target_orient, (7.0 * dt).min(1.0));
+
             if let Some(w) = world {
                 let w_evs = w.update(dt, self.position, true, 0.0, &wave_snapshot);
                 events.world_events.extend(w_evs);
@@ -527,9 +558,43 @@ impl DiePhysics {
         let inner = DIE_HALF_SIZE - DIE_BEVEL_RADIUS;
         let mut strongest_impact: Option<ImpactEvent> = None;
 
+        // Sample aqueous bathymetry & weird-attractor flow once per frame for clean, smooth motion.
+        let frame_xz = Vec2::new(self.position.x, self.position.z);
+        let local_depth = depth_norm(frame_xz);
+        let attr = attractor_flow(frame_xz, self.elapsed_sec);
+        let local_surface_y = surface_height(frame_xz, self.elapsed_sec, calmness);
+        // Shallows feel crisp & lively; deep indigo basins feel silkier & more cushioned.
+        let base_restitution = 0.45 - local_depth * 0.10;
+
         for _ in 0..substeps {
-            // 1. Integrate gravity & air drag.
+            // 1. Integrate gravity, air drag, and subtle weird-attractor push/pull drift.
             self.velocity.y += GRAVITY * sub_dt;
+
+            // Gentle horizontal current bias (influence without railroading):
+            // - Outer ring softly curls rolls along the Spiral Basin approach.
+            // - Inner rim softly pushes back against hurried fast rolls so they orbit;
+            //   calm gentle rolls soften the rim and glide into the Quiet Eye.
+            let h_vel = Vec2::new(self.velocity.x, self.velocity.z);
+            let h_speed = h_vel.length();
+            let mut flow_accel = attr.flow_xz * (0.95 + calmness * 0.65);
+            if attr.rim_push > 0.05 {
+                let to_center = (attr.basin.center - Vec2::new(self.position.x, self.position.z))
+                    .normalize_or_zero();
+                let inward_speed = h_vel.dot(to_center).max(0.0);
+                // Rushed / fast inward velocity feels a soft orbital deflection along the rim.
+                let impatience = (1.0 - calmness * 0.65) * (inward_speed / 3.2).clamp(0.0, 1.3);
+                let tangent = Vec2::new(-to_center.y, to_center.x) * attr.basin.spin;
+                flow_accel += (-to_center * 1.45 + tangent * 1.15) * (attr.rim_push * impatience);
+            }
+            // Quiet Eye gently cushions horizontal drift so the die likes to come to rest there.
+            if attr.in_eye > 0.25 && h_speed < 2.2 {
+                let eye_damp = (-attr.in_eye * 0.75 * sub_dt).exp();
+                self.velocity.x *= eye_damp;
+                self.velocity.z *= eye_damp;
+            }
+            self.velocity.x += flow_accel.x * sub_dt;
+            self.velocity.z += flow_accel.y * sub_dt;
+
             let lin_damp = (-AIR_LINEAR_DAMP * sub_dt).exp();
             let ang_damp = (-AIR_ANGULAR_DAMP * sub_dt).exp();
             self.velocity *= lin_damp;
@@ -549,9 +614,7 @@ impl DiePhysics {
                 self.last_travel_dir = horiz_v.normalize();
             }
 
-            // 2. Exact Minkowski-sum rounded-cube collision against the glass pane y = 0.
-            // Every corner of the inner box [-inner, inner]^3 shifted straight down by DIE_BEVEL_RADIUS
-            // defines the exact contact geometry of the beveled die.
+            // 2. Exact Minkowski-sum rounded-cube collision against the living water-skin plane.
             let mut max_penetration = 0.0_f32;
             let mut contact_count = 0usize;
             let mut contact_points = [Vec3::ZERO; 8];
@@ -562,8 +625,9 @@ impl DiePhysics {
                         let local_inner = Vec3::new(sx * inner, sy * inner, sz * inner);
                         let world_inner = self.position + self.orientation * local_inner;
                         let world_contact = world_inner - Vec3::Y * DIE_BEVEL_RADIUS;
-                        if world_contact.y < 0.0 {
-                            max_penetration = max_penetration.max(-world_contact.y);
+                        if world_contact.y < local_surface_y {
+                            max_penetration =
+                                max_penetration.max(local_surface_y - world_contact.y);
                             contact_points[contact_count] = world_contact;
                             contact_count += 1;
                         }
@@ -572,7 +636,7 @@ impl DiePhysics {
             }
 
             if contact_count > 0 {
-                // Push out of glass plane cleanly.
+                // Push cleanly back onto the water-skin.
                 self.position.y += max_penetration;
 
                 // Resolve impulse across all penetrating contacts (split equally so flat landings
@@ -582,7 +646,7 @@ impl DiePhysics {
                 let mut max_substep_impact = 0.0_f32;
 
                 for &cp in &contact_points[..contact_count] {
-                    let contact_world = Vec3::new(cp.x, 0.0, cp.z);
+                    let contact_world = Vec3::new(cp.x, local_surface_y, cp.z);
                     let r = contact_world - self.position;
                     let v_point = self.velocity + self.angular_velocity.cross(r);
                     let v_n = v_point.dot(normal);
@@ -591,9 +655,9 @@ impl DiePhysics {
                         let impact_speed = -v_n;
                         max_substep_impact = max_substep_impact.max(impact_speed);
                         let restitution = if impact_speed > 1.15 {
-                            0.43
+                            base_restitution
                         } else if impact_speed > 0.35 {
-                            0.43 * ((impact_speed - 0.35) / 0.80)
+                            base_restitution * ((impact_speed - 0.35) / 0.80)
                         } else {
                             0.0
                         };
@@ -606,7 +670,8 @@ impl DiePhysics {
                         self.velocity += impulse_n * INV_MASS;
                         self.angular_velocity += r.cross(impulse_n) * INV_INERTIA;
 
-                        // Coulomb tangential friction.
+                        // Coulomb tangential friction (slightly silkier over deep water).
+                        let mu = FRICTION_MU - local_depth * 0.06;
                         let v_point_after = self.velocity + self.angular_velocity.cross(r);
                         let v_t = v_point_after - normal * v_point_after.dot(normal);
                         let vt_len = v_t.length();
@@ -615,7 +680,7 @@ impl DiePhysics {
                             let r_cross_t = r.cross(tangent);
                             let denom_t = INV_MASS + r_cross_t.length_squared() * INV_INERTIA;
                             let j_t_unclamped = (-vt_len / denom_t) * inv_count;
-                            let max_friction = j_n * FRICTION_MU;
+                            let max_friction = j_n * mu;
                             let j_t = j_t_unclamped.clamp(-max_friction, max_friction);
 
                             let impulse_t = tangent * j_t;
@@ -632,20 +697,21 @@ impl DiePhysics {
                                 strongest_impact = Some(ImpactEvent {
                                     position: contact_world,
                                     intensity,
+                                    depth_norm: local_depth,
                                 });
                             }
                         }
                     }
                 }
 
-                // When 3+ corners rest flat on the glass during micro-contact, prevent residual
+                // When 3+ corners rest flat on the surface during micro-contact, prevent residual
                 // downward drift caused by per-corner inertia splitting so settling is frame-rate independent.
                 if contact_count >= 3 && max_substep_impact <= 0.45 && self.velocity.y < 0.0 {
                     self.velocity.y = 0.0;
                 }
 
-                // Smooth rolling resistance on the glass pane.
-                let ground_damp = (-2.4 * sub_dt).exp();
+                // Smooth rolling resistance on the water-skin (deep water glides a hair longer).
+                let ground_damp = (-(2.45 - local_depth * 0.35) * sub_dt).exp();
                 self.velocity.x *= ground_damp;
                 self.velocity.z *= ground_damp;
                 self.angular_velocity *= (-1.8 * sub_dt).exp();
@@ -668,30 +734,31 @@ impl DiePhysics {
         let lin_speed = self.velocity.length();
         let ang_speed = self.angular_velocity.length();
         let top_alignment = self.top_face_alignment();
+        let rest_y = DIE_HALF_SIZE + local_surface_y;
 
         // If balanced precariously on a corner/edge with nearly zero velocity, give a tiny physical nudge
         // so the die never impossibly balances on an edge forever.
-        if self.position.y > DIE_HALF_SIZE + 0.03 && lin_speed < 0.08 && ang_speed < 0.15 {
+        if self.position.y > rest_y + 0.03 && lin_speed < 0.08 && ang_speed < 0.15 {
             self.angular_velocity +=
                 Vec3::new(self.rng.range(-0.9, 0.9), 0.0, self.rng.range(-0.9, 0.9));
         }
 
-        if self.position.y <= DIE_HALF_SIZE + 0.025
-            && horiz_speed < 0.14
-            && self.velocity.y.abs() < 0.22
-            && ang_speed < 0.38
-            && top_alignment > 0.985
+        if self.position.y <= rest_y + 0.032
+            && horiz_speed < 0.18
+            && self.velocity.y.abs() < 0.24
+            && ang_speed < 0.42
+            && top_alignment > 0.982
         {
             self.rest_timer += dt;
             // Gently align pitch/roll to exact flat face while preserving yaw.
             let target = self.nearest_flat_orientation();
             self.orientation = self.orientation.slerp(target, (12.0 * dt).min(1.0));
-            self.position.y =
-                self.position.y + (DIE_HALF_SIZE - self.position.y) * (14.0 * dt).min(1.0);
+            self.position.y = self.position.y + (rest_y - self.position.y) * (14.0 * dt).min(1.0);
 
             if self.rest_timer > 0.18 {
+                self.rest_base_orientation = target;
                 self.orientation = target;
-                self.position.y = DIE_HALF_SIZE;
+                self.position.y = rest_y;
                 self.velocity = Vec3::ZERO;
                 self.angular_velocity = Vec3::ZERO;
                 self.is_resting = true;

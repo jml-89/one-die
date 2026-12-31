@@ -116,130 +116,142 @@ impl DieAudio {
         }
     }
 
-    /// Clean glass-pane knock + watery expanding ripple shimmer when the user taps the glass.
-    pub fn play_table_tap(&mut self) {
+    /// Living water-skin tap knock + expanding ripple shimmer modulated by pond depth beneath the tap.
+    pub fn play_table_tap(&mut self, depth_norm: f32) {
+        let depth = depth_norm.clamp(0.0, 1.0);
         let pitch_jitter = 0.94 + self.next_rand() * 0.12;
+        let depth_pitch = 1.0 - depth * 0.34;
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
         let now = ctx.current_time();
 
-        // Warm hollow aquarium-glass knock.
+        // Warm hollow water-skin knock: higher over shallow pebbles, deeper cavern-ring over basins.
         if let (Ok(osc), Ok(gain)) = (ctx.create_oscillator(), ctx.create_gain()) {
             osc.set_type(OscillatorType::Sine);
-            let _ = osc.frequency().set_value_at_time(210.0 * pitch_jitter, now);
             let _ = osc
                 .frequency()
-                .exponential_ramp_to_value_at_time(92.0 * pitch_jitter, now + 0.085);
+                .set_value_at_time(215.0 * depth_pitch * pitch_jitter, now);
+            let _ = osc
+                .frequency()
+                .exponential_ramp_to_value_at_time(86.0 * depth_pitch * pitch_jitter, now + 0.095);
 
+            let decay = 0.10 + (depth as f64) * 0.09;
             let _ = gain.gain().set_value_at_time(0.0001, now);
             let _ = gain.gain().linear_ramp_to_value_at_time(0.068, now + 0.004);
             let _ = gain
                 .gain()
-                .exponential_ramp_to_value_at_time(0.0001, now + 0.098);
+                .exponential_ramp_to_value_at_time(0.0001, now + decay);
 
             let _ = osc.connect_with_audio_node(&gain);
             let _ = gain.connect_with_audio_node(&ctx.destination());
             let _ = osc.start_with_when(now);
-            let _ = osc.stop_with_when(now + 0.11);
+            let _ = osc.stop_with_when(now + decay + 0.02);
         }
 
-        // Crisp subtle glass-ping overtone.
+        // Crisp subtle surface-tension shimmer overtone (softens & lowers in deep water).
         Self::schedule_tone(
             &ctx,
             now,
-            1380.0 * pitch_jitter,
-            0.022,
-            0.075,
+            (1380.0 - depth * 460.0) * pitch_jitter,
+            0.020,
+            0.075 + (depth as f64) * 0.08,
             OscillatorType::Sine,
-            3200.0,
+            3000.0 - depth * 1200.0,
         );
 
-        // Delicate rising water-ripple shimmer.
+        // Delicate rising water-ripple bloop.
         Self::schedule_bloop(
             &ctx,
             now + 0.015,
-            320.0 * pitch_jitter,
-            540.0 * pitch_jitter,
-            0.025,
-            0.09,
+            (325.0 - depth * 95.0) * pitch_jitter,
+            (545.0 - depth * 140.0) * pitch_jitter,
+            0.026,
+            0.09 + (depth as f64) * 0.04,
         );
     }
 
-    /// Crisp ivory-on-glass clack + subtle glass overtone + soft muffled pond resonance.
-    pub fn play_impact(&mut self, intensity: f32) {
+    /// Crisp skip in sunlit shallows morphing into a rounder, hollow resonant thrum over deep basins.
+    pub fn play_impact(&mut self, intensity: f32, depth_norm: f32) {
         let intensity = intensity.clamp(0.08, 1.0);
+        let depth = depth_norm.clamp(0.0, 1.0);
         let pitch_var = 0.88 + self.next_rand() * 0.26;
         let body_var = 0.90 + self.next_rand() * 0.20;
+        let depth_pitch = 1.0 - depth * 0.32;
 
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
         let now = ctx.current_time();
 
-        // 1. Crisp ivory-on-glass clack.
+        // 1. Tactile die-on-water-skin contact click (crisp in shallows, silkier in deep basins).
         if let (Ok(osc), Ok(gain), Ok(filter)) = (
             ctx.create_oscillator(),
             ctx.create_gain(),
             ctx.create_biquad_filter(),
         ) {
             osc.set_type(OscillatorType::Triangle);
-            let base_freq = (640.0 + intensity * 360.0) * pitch_var;
+            let base_freq = (660.0 + intensity * 350.0) * depth_pitch * pitch_var;
             let _ = osc.frequency().set_value_at_time(base_freq, now);
             let _ = osc
                 .frequency()
-                .exponential_ramp_to_value_at_time(base_freq * 0.45, now + 0.028);
+                .exponential_ramp_to_value_at_time(base_freq * 0.45, now + 0.032);
 
             filter.set_type(BiquadFilterType::Bandpass);
-            let _ = filter.frequency().set_value_at_time(base_freq * 1.45, now);
-            let _ = filter.q().set_value_at_time(2.6, now);
+            let _ = filter
+                .frequency()
+                .set_value_at_time(base_freq * (1.45 - depth * 0.30), now);
+            let _ = filter.q().set_value_at_time(2.5 + depth * 0.6, now);
 
-            let vol = (0.04 + intensity * 0.15).min(0.20);
+            let vol = ((0.04 + intensity * 0.145) * (1.0 - depth * 0.22)).min(0.20);
             let _ = gain.gain().set_value_at_time(0.0001, now);
             let _ = gain.gain().linear_ramp_to_value_at_time(vol, now + 0.002);
             let _ = gain
                 .gain()
-                .exponential_ramp_to_value_at_time(0.0001, now + 0.038);
+                .exponential_ramp_to_value_at_time(0.0001, now + 0.040 + (depth as f64) * 0.02);
 
             let _ = osc.connect_with_audio_node(&filter);
             let _ = filter.connect_with_audio_node(&gain);
             let _ = gain.connect_with_audio_node(&ctx.destination());
 
             let _ = osc.start_with_when(now);
-            let _ = osc.stop_with_when(now + 0.045);
+            let _ = osc.stop_with_when(now + 0.07);
         }
 
-        // 2. Subtle crystalline glass-pane tap ping.
+        // 2. Delicate crystalline droplet overtone (warmer & longer resonance over deep basins).
         Self::schedule_tone(
             &ctx,
             now,
-            (1580.0 + intensity * 460.0) * pitch_var,
-            (0.012 + intensity * 0.028).min(0.040),
-            0.055,
+            (1560.0 - depth * 560.0 + intensity * 420.0) * pitch_var,
+            (0.011 + intensity * 0.024).min(0.036),
+            0.055 + (depth as f64) * 0.095,
             OscillatorType::Sine,
-            3800.0,
+            3600.0 - depth * 1500.0,
         );
 
-        // 3. Soft resonant pond/glass body thump.
+        // 3. Resonant aqueous body thump (hollow cavern depth bloom when rolling over deep water!).
         if let (Ok(osc), Ok(gain)) = (ctx.create_oscillator(), ctx.create_gain()) {
             osc.set_type(OscillatorType::Sine);
-            let _ = osc.frequency().set_value_at_time(145.0 * body_var, now);
+            let start_f = (150.0 - depth * 46.0) * body_var;
+            let end_f = (60.0 - depth * 18.0) * body_var;
+            let decay = 0.075 + (depth as f64) * 0.14;
+            let _ = osc.frequency().set_value_at_time(start_f, now);
             let _ = osc
                 .frequency()
-                .exponential_ramp_to_value_at_time(58.0 * body_var, now + 0.065);
+                .exponential_ramp_to_value_at_time(end_f, now + decay * 0.9);
 
-            let vol = (0.028 + intensity * 0.12).min(0.16);
+            let vol = ((0.028 + intensity * 0.12) * (1.0 + depth * 0.25)).min(0.18);
             let _ = gain.gain().set_value_at_time(0.0001, now);
-            let _ = gain.gain().linear_ramp_to_value_at_time(vol, now + 0.003);
+            let _ = gain.gain().linear_ramp_to_value_at_time(vol, now + 0.004);
             let _ = gain
                 .gain()
-                .exponential_ramp_to_value_at_time(0.0001, now + 0.072);
+                .exponential_ramp_to_value_at_time(0.0001, now + decay);
 
             let _ = osc.connect_with_audio_node(&gain);
             let _ = gain.connect_with_audio_node(&ctx.destination());
 
             let _ = osc.start_with_when(now);
-            let _ = osc.stop_with_when(now + 0.08);
+            let _ = osc.stop_with_when(now + decay + 0.02);
         }
     }
 
@@ -522,5 +534,57 @@ impl DieAudio {
             OscillatorType::Sine,
             2400.0,
         );
+    }
+
+    /// Deep serene harmonic chord + rising bubble cascade when a Spiral Basin Quiet Eye awakens.
+    pub fn play_basin_awakened(&mut self) {
+        let Some(ctx) = self.ensure_context().cloned() else {
+            return;
+        };
+        let now = ctx.current_time();
+
+        // Warm resonant underwater bell fifth + octave bloom (D3, A3, D4, F#4).
+        Self::schedule_tone(&ctx, now, 146.83, 0.068, 2.2, OscillatorType::Sine, 520.0);
+        Self::schedule_tone(
+            &ctx,
+            now + 0.09,
+            220.00,
+            0.048,
+            1.9,
+            OscillatorType::Sine,
+            780.0,
+        );
+        Self::schedule_tone(
+            &ctx,
+            now + 0.22,
+            293.66,
+            0.036,
+            1.7,
+            OscillatorType::Triangle,
+            1100.0,
+        );
+        Self::schedule_tone(
+            &ctx,
+            now + 0.38,
+            369.99,
+            0.026,
+            1.5,
+            OscillatorType::Sine,
+            1450.0,
+        );
+
+        // Slow rising ring of crystal mineral bubbles from the sunken stone ring.
+        for (i, &(f0, f1)) in [
+            (290.0, 560.0),
+            (340.0, 680.0),
+            (410.0, 820.0),
+            (480.0, 960.0),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let delay = 0.14 + (i as f64) * 0.17;
+            Self::schedule_bloop(&ctx, now + delay, f0, f1, 0.026, 0.12);
+        }
     }
 }

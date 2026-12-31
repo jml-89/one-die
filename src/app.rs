@@ -11,6 +11,7 @@ use web_sys::{
 use crate::audio::DieAudio;
 use crate::camera::{DieCamera, TapTarget};
 use crate::physics::DiePhysics;
+use crate::pond_field::depth_norm;
 use crate::renderer::RisographRenderer;
 use crate::world::{WorldEvent, WorldState};
 
@@ -44,6 +45,7 @@ impl AppState {
     }
 
     fn handle_tap(&mut self, tap_ndc: Vec2) {
+        self.world.on_user_tap();
         let aspect = (self.canvas.width().max(1) as f32) / (self.canvas.height().max(1) as f32);
         match self.camera.classify_tap(tap_ndc, aspect, &self.die) {
             Some(TapTarget::Die(hit)) => {
@@ -52,7 +54,7 @@ impl AppState {
             }
             Some(TapTarget::Table(world_xz)) => {
                 self.die.tap_table(world_xz);
-                self.audio.play_table_tap();
+                self.audio.play_table_tap(depth_norm(world_xz));
             }
             None => {
                 let fb = self.die.roll(None);
@@ -62,6 +64,7 @@ impl AppState {
     }
 
     fn trigger_keyboard_roll(&mut self) {
+        self.world.on_user_tap();
         let fb = self.die.roll(None);
         self.audio.play_toss(fb.intensity, fb.spininess);
     }
@@ -81,7 +84,7 @@ impl AppState {
             self.audio.play_toss(toss.intensity, toss.spininess);
         }
         for ev in events.impacts {
-            self.audio.play_impact(ev.intensity);
+            self.audio.play_impact(ev.intensity, ev.depth_norm);
         }
         for wev in events.world_events {
             match wev {
@@ -99,6 +102,9 @@ impl AppState {
                 }
                 WorldEvent::PondCallEcho { step } => {
                     self.audio.play_pond_call_echo(step);
+                }
+                WorldEvent::BasinAwakened => {
+                    self.audio.play_basin_awakened();
                 }
             }
         }
