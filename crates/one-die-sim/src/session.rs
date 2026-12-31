@@ -18,8 +18,8 @@ use crate::die::{
 use crate::pond_field::{depth_norm, SpiralBasin};
 use crate::time::{FixedStepDriver, RenderAlpha, SimClock, SimTick, KINEMATICS_DT, PHYSICS_DT};
 use crate::world::{
-    CreatureKind, CreatureMood, FoodPellet, PondBubble, PondCreature, PondHabitat, PondRipple,
-    WorldEvent, WorldState, MAX_BUBBLES, MAX_PELLETS, MAX_POND_RIPPLES,
+    CreatureKind, CreatureMood, FloraKind, FoodPellet, PondBubble, PondCreature, PondHabitat,
+    PondRipple, WorldEvent, WorldState, MAX_BUBBLES, MAX_PELLETS, MAX_POND_RIPPLES,
 };
 
 /// World-space domain commands accepted by [`Simulation`].
@@ -132,7 +132,9 @@ pub struct HabitatSnapshot {
     pub bob: f32,
     pub pulse: f32,
     pub bloom: f32,
+    pub flora: FloraKind,
     pub has_lily_pad: bool,
+    pub has_duckweed: bool,
     pub current_boost: f32,
 }
 
@@ -147,7 +149,9 @@ impl HabitatSnapshot {
             bob: h.bob,
             pulse: h.pulse,
             bloom: h.bloom,
+            flora: h.flora,
             has_lily_pad: h.has_lily_pad,
+            has_duckweed: h.has_duckweed,
             current_boost: world.habitat_current_boost(h.pos_xz),
         }
     }

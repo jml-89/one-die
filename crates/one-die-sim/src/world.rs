@@ -18,9 +18,9 @@ pub const GLASS_PANE_Y: f32 = -0.002;
 /// Vertical placement of floating lily pads just beneath the underside of the water-skin.
 pub const LILY_PAD_Y: f32 = -0.14;
 
-pub const MAX_CREATURES: usize = 40;
+pub const MAX_CREATURES: usize = 48;
 pub const MAX_PELLETS: usize = 24;
-pub const MAX_HABITATS: usize = 24;
+pub const MAX_HABITATS: usize = 56;
 pub const MAX_BUBBLES: usize = 56;
 pub const MAX_POND_RIPPLES: usize = 16;
 
@@ -67,7 +67,7 @@ pub enum WorldEvent {
     BasinAwakened,
 }
 
-/// Autonomous native species inhabiting the mystery pond beneath the water-skin.
+/// Autonomous native species inhabiting the mystery lake/pond beneath the water-skin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreatureKind {
     /// Graceful calico Koi patrolling sunlit shoals and steep drop-off edges.
@@ -78,6 +78,8 @@ pub enum CreatureKind {
     Turtle,
     /// Solitary ancient whiskered royal carp dwelling deep inside Spiral Basins until called or discovered.
     Leviathan,
+    /// Luminous deep-water lantern fish gliding through murky channels and lighting unseen ledges & flora.
+    Lantern,
 }
 
 /// Current behavioral mood of a pond creature.
@@ -88,7 +90,7 @@ pub enum CreatureMood {
     Feeding,
     Startled,
     HappyWiggle,
-    /// Minnow darting briefly toward a nearby Spiral Basin and looping back to guide the player.
+    /// Minnow or Lantern fish darting briefly toward a nearby drop-off or Spiral Basin to guide the player.
     Scouting,
     /// Calm, hypnotic slow circular orbit near a Spiral Basin's Quiet Eye.
     Reverence,
@@ -100,6 +102,19 @@ pub enum CreatureMood {
     Basking,
     /// Deep inhabitant (especially a solitary Leviathan) rising from the indigo floor in answer to Face-6's Deep Bell.
     Summoned,
+}
+
+/// Native freshwater aquaculture flora thriving across depth bands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloraKind {
+    /// Rooted pond kelp / broad aquatic stems commonly paired with floating lotus lily pads.
+    Kelp,
+    /// Long sinuous freshwater eelgrass (`Vallisneria`) rising out of murky drop-off shelves.
+    Eelgrass,
+    /// Whorled feathery hornwort / water milfoil spires thriving along mid-depth terraced banks.
+    Hornwort,
+    /// Sunlit shallow-shoal sedge reeds & cattail flower spikes reaching close to the water-skin.
+    Cattail,
 }
 
 /// Steering target computed at the 15 Hz AI behavior cadence and followed smoothly at 60 Hz kinematics.
@@ -171,6 +186,7 @@ impl PondCreature {
             CreatureKind::Minnow => 1.38,
             CreatureKind::Turtle => 0.56,
             CreatureKind::Leviathan => 0.72,
+            CreatureKind::Lantern => 0.86,
         }
     }
 
@@ -180,6 +196,7 @@ impl PondCreature {
             CreatureKind::Minnow => 6.4,
             CreatureKind::Turtle => 2.1,
             CreatureKind::Leviathan => 1.55,
+            CreatureKind::Lantern => 4.2,
         }
     }
 
@@ -189,6 +206,7 @@ impl PondCreature {
             CreatureKind::Minnow => 0.28,
             CreatureKind::Turtle => 0.36,
             CreatureKind::Leviathan => 0.58,
+            CreatureKind::Lantern => 0.32,
         };
         base * self.growth.sqrt()
     }
@@ -199,6 +217,7 @@ impl PondCreature {
             CreatureKind::Minnow => 0.34,
             CreatureKind::Turtle => 0.68,
             CreatureKind::Leviathan => 1.15,
+            CreatureKind::Lantern => 0.50,
         }
     }
 }
@@ -231,7 +250,7 @@ impl Default for FoodPellet {
     }
 }
 
-/// A native pond sanctuary: floating notched lotus lily pad beneath the water-skin + swaying kelp grove.
+/// A native freshwater flora sanctuary: rooted aquatic plant + optional floating lotus lily pad & duckweed drift.
 #[derive(Clone, Copy, Debug)]
 pub struct PondHabitat {
     pub pos_xz: Vec2,
@@ -241,13 +260,15 @@ pub struct PondHabitat {
     pub scale: f32,
     pub rise: f32,
     pub age: f32,
-    /// Vertical bob displacement when waves, rain, or sheltering fish nudge the lily pad.
+    /// Vertical bob displacement when waves, rain, or sheltering fish nudge the floating canopy.
     pub bob: f32,
     pub bob_vel: f32,
     pub pulse: f32,
-    /// 0..1 lotus fullness awakened by Face 4's Sunbeam Hearth.
+    /// 0..1 lotus fullness & flora vibrancy awakened by Face 4's Sunbeam Hearth.
     pub bloom: f32,
+    pub flora: FloraKind,
     pub has_lily_pad: bool,
+    pub has_duckweed: bool,
 }
 
 /// Tiny faceted air bubble rising through the pond until it clings briefly and pops under the surface.
@@ -491,6 +512,7 @@ impl WorldState {
                     CreatureKind::Leviathan => 0.28,
                     CreatureKind::Turtle => 0.14,
                     CreatureKind::Koi => 0.12,
+                    CreatureKind::Lantern => 0.11,
                     CreatureKind::Minnow => 0.06,
                 };
                 score += (1.0 - d / 5.8) * w;
@@ -499,7 +521,7 @@ impl WorldState {
         for h in &self.habitats {
             let d = h.pos_xz.distance(pos_xz);
             if d < 5.5 {
-                score += (1.0 - d / 5.5) * 0.11;
+                score += (1.0 - d / 5.5) * 0.09;
             }
         }
         let pellet_bonus = (self.active_pellet_count() as f32 * 0.05).min(0.24);
@@ -566,6 +588,7 @@ impl WorldState {
                     let burst = match c.kind {
                         CreatureKind::Minnow => 2.5,
                         CreatureKind::Koi => 1.8,
+                        CreatureKind::Lantern => 1.45,
                         CreatureKind::Turtle => 0.85,
                         CreatureKind::Leviathan => 0.75,
                     };
@@ -780,12 +803,22 @@ impl WorldState {
                     }
                 }
 
-                if nearest_hab_dist > 3.1 && local_depth < 0.46 {
+                if nearest_hab_dist > 2.8 && local_depth < 0.62 {
                     let spot = self.find_habitat_spot(pos_xz, yaw);
+                    let spot_depth = depth_norm(spot);
                     let kelp_angle = yaw + self.rand_range(0.8, 2.2);
-                    let kelp_offset = Vec2::new(kelp_angle.cos(), -kelp_angle.sin()) * 0.45;
+                    let kelp_offset = Vec2::new(kelp_angle.cos(), -kelp_angle.sin()) * 0.42;
                     let hab_yaw = yaw + self.rand_range(-0.4, 0.4);
-                    let hab_scale = self.rand_range(0.90, 1.12);
+                    let hab_scale = self.rand_range(0.90, 1.15);
+                    let (flora, has_lily_pad, has_duckweed) = if spot_depth < 0.16 {
+                        (FloraKind::Cattail, false, true)
+                    } else if spot_depth < 0.32 {
+                        (FloraKind::Kelp, true, self.next_rand() > 0.45)
+                    } else if spot_depth < 0.48 {
+                        (FloraKind::Hornwort, false, false)
+                    } else {
+                        (FloraKind::Eelgrass, false, false)
+                    };
                     self.push_habitat_capped(
                         PondHabitat {
                             pos_xz: spot,
@@ -799,7 +832,9 @@ impl WorldState {
                             bob_vel: 0.45,
                             pulse: 1.0,
                             bloom: 0.72,
-                            has_lily_pad: true,
+                            flora,
+                            has_lily_pad,
+                            has_duckweed,
                         },
                         pos_xz,
                     );
@@ -866,7 +901,7 @@ impl WorldState {
                 self.spawn_pond_ripple(pos_xz, 2, POND_CALL_SPEED, POND_CALL_MAX_AGE, 1.25);
                 self.camera_awe = 1.0;
 
-                let deep_y = (bed_y(pos_xz) + 0.65).clamp(-4.8, -1.65);
+                let deep_y = (bed_y(pos_xz) + 0.65).clamp(-5.8, -1.65);
                 for _ in 0..7 {
                     let ox = self.rand_range(-0.65, 0.65);
                     let oz = self.rand_range(-0.65, 0.65);
@@ -885,14 +920,14 @@ impl WorldState {
                         c.die_affinity = (c.die_affinity + 0.28).min(1.0);
                         c.pulse = 1.0;
                         summoned = summoned.saturating_add(1);
-                    } else if c.kind == CreatureKind::Turtle
-                        && d < 12.5
+                    } else if (c.kind == CreatureKind::Turtle || c.kind == CreatureKind::Lantern)
+                        && d < 14.5
                         && c.mood != CreatureMood::Feeding
                     {
                         c.mood = CreatureMood::Summoned;
                         c.mood_timer = 7.5;
                         c.die_affinity = (c.die_affinity + 0.18).min(1.0);
-                        c.pulse = c.pulse.max(0.85);
+                        c.pulse = 1.0;
                         summoned = summoned.saturating_add(1);
                     }
                 }
@@ -964,6 +999,7 @@ impl WorldState {
 
             let detect_r = match c.kind {
                 CreatureKind::Leviathan => 12.5,
+                CreatureKind::Lantern => 11.2,
                 CreatureKind::Turtle => 10.5,
                 CreatureKind::Koi | CreatureKind::Minnow => 9.8,
             };
@@ -1029,6 +1065,7 @@ impl WorldState {
                         | CreatureMood::Summoned
                 )
                 && (c.kind == CreatureKind::Turtle
+                    || c.kind == CreatureKind::Lantern
                     || (c.kind == CreatureKind::Koi && calmness > 0.58))
             {
                 c.mood = CreatureMood::Reverence;
@@ -1052,6 +1089,7 @@ impl WorldState {
                             CreatureKind::Koi => 1.85,
                             CreatureKind::Minnow => 1.80,
                             CreatureKind::Turtle => 1.75,
+                            CreatureKind::Lantern => 1.70,
                             CreatureKind::Leviathan => 1.55,
                         };
                     }
@@ -1066,7 +1104,11 @@ impl WorldState {
                     let fwd = c.forward_xz();
                     let perp = Vec2::new(-fwd.y, fwd.x);
                     steer_xz += fwd * 0.9 + perp * 1.3;
-                    target_y = -0.32;
+                    target_y = if c.kind == CreatureKind::Lantern {
+                        -0.68
+                    } else {
+                        -0.32
+                    };
                     desired_speed *= 1.15;
                 }
                 CreatureMood::Sheltering => {
@@ -1121,6 +1163,7 @@ impl WorldState {
                         CreatureKind::Leviathan => 1.85,
                         CreatureKind::Turtle => 1.15,
                         CreatureKind::Koi => 1.25,
+                        CreatureKind::Lantern => 1.40,
                         CreatureKind::Minnow => 0.95,
                     };
                     let sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
@@ -1132,6 +1175,7 @@ impl WorldState {
                     }
                     target_y = match c.kind {
                         CreatureKind::Leviathan => -0.88,
+                        CreatureKind::Lantern => -0.92,
                         CreatureKind::Turtle => -0.34,
                         CreatureKind::Koi => -0.36,
                         CreatureKind::Minnow => -0.30,
@@ -1144,6 +1188,7 @@ impl WorldState {
                 CreatureMood::Summoned => {
                     let orbit_r = match c.kind {
                         CreatureKind::Leviathan => 1.45,
+                        CreatureKind::Lantern => 1.30,
                         _ => 1.05,
                     };
                     let sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
@@ -1156,18 +1201,24 @@ impl WorldState {
                     target_y = match c.kind {
                         CreatureKind::Leviathan => {
                             let near = (1.0 - (dist_to_die / 6.5).clamp(0.0, 1.0)).powi(2);
-                            -1.65 + near * 0.88
+                            -1.85 + near * 0.96
                         }
+                        CreatureKind::Lantern => -0.95,
                         _ => -0.38,
                     };
                     desired_speed *= if dist_to_die > 5.0 { 1.55 } else { 1.05 };
                 }
                 CreatureMood::Scouting => {
                     let basin_dir = (basin.center - die_xz).normalize_or_zero();
-                    let scout_target = if c.mood_timer > 1.35 {
-                        die_xz + basin_dir * 3.35
+                    let scout_dist = if c.kind == CreatureKind::Lantern {
+                        4.25
                     } else {
-                        die_xz + basin_dir * 0.85
+                        3.35
+                    };
+                    let scout_target = if c.mood_timer > 1.35 {
+                        die_xz + basin_dir * scout_dist
+                    } else {
+                        die_xz + basin_dir * 0.95
                     };
                     let to_scout = scout_target - c_xz;
                     let sd = to_scout.length();
@@ -1177,7 +1228,11 @@ impl WorldState {
                         let perp = Vec2::new(-basin_dir.y, basin_dir.x);
                         steer_xz += perp * (elapsed * 3.0 + c.wander_seed * 6.0).sin() * 1.2;
                     }
-                    target_y = (-0.42 + calm_depth_shift * 0.5).clamp(-0.75, -0.26);
+                    target_y = if c.kind == CreatureKind::Lantern {
+                        (-1.35 + calm_depth_shift * 0.4).clamp(-2.2, -0.78)
+                    } else {
+                        (-0.42 + calm_depth_shift * 0.5).clamp(-0.75, -0.26)
+                    };
                     desired_speed *= if c.mood_timer > 1.35 { 1.42 } else { 1.05 };
                 }
                 CreatureMood::Reverence => {
@@ -1193,12 +1248,14 @@ impl WorldState {
                     let ring_r = match c.kind {
                         CreatureKind::Turtle => 0.92,
                         CreatureKind::Koi => 1.35,
+                        CreatureKind::Lantern => 1.55,
                         _ => 1.15,
                     };
                     let pull = ((da - ring_r) * 1.1).clamp(-1.0, 1.5);
                     steer_xz += tangent * 1.25 + radial * pull;
                     target_y = match c.kind {
                         CreatureKind::Turtle => -0.44,
+                        CreatureKind::Lantern => -1.35,
                         _ => -0.58,
                     };
                     desired_speed *= 0.58;
@@ -1206,6 +1263,7 @@ impl WorldState {
                 CreatureMood::Curious => {
                     let orbit_r = match c.kind {
                         CreatureKind::Leviathan => 1.35,
+                        CreatureKind::Lantern => 1.22,
                         CreatureKind::Turtle => 0.88,
                         CreatureKind::Koi => 0.95,
                         CreatureKind::Minnow => 0.82,
@@ -1219,7 +1277,8 @@ impl WorldState {
                     }
                     let rise_bonus = (calmness - 0.45).max(0.0) * 0.14 + clarity * 0.12;
                     target_y = match c.kind {
-                        CreatureKind::Leviathan => -0.78 + rise_bonus,
+                        CreatureKind::Leviathan => -0.82 + rise_bonus,
+                        CreatureKind::Lantern => -0.86 + rise_bonus * 0.7,
                         CreatureKind::Turtle => -0.32 + rise_bonus * 0.6,
                         CreatureKind::Koi => -0.34 + rise_bonus * 0.6,
                         CreatureKind::Minnow => -0.28 + rise_bonus * 0.5,
@@ -1249,6 +1308,7 @@ impl WorldState {
                     let dist_anchor = to_anchor.length();
                     let home_radius = match c.kind {
                         CreatureKind::Leviathan => 4.2,
+                        CreatureKind::Lantern => 5.6,
                         CreatureKind::Turtle => 4.8,
                         CreatureKind::Koi => 5.2,
                         CreatureKind::Minnow => 4.6,
@@ -1283,14 +1343,18 @@ impl WorldState {
                         c.mood_timer = 2.8 + c.die_affinity * 2.2;
                     }
 
-                    if c.kind == CreatureKind::Minnow
+                    if (c.kind == CreatureKind::Minnow || c.kind == CreatureKind::Lantern)
                         && (3.2..=18.0).contains(&dist_die_to_basin)
-                        && dist_to_die < 4.8
-                        && c.id.is_multiple_of(2)
-                        && (elapsed * 0.42 + c.wander_seed * 19.0).sin() > 0.86
+                        && dist_to_die < 5.6
+                        && (c.kind == CreatureKind::Lantern || c.id.is_multiple_of(2))
+                        && (elapsed * 0.42 + c.wander_seed * 19.0).sin() > 0.82
                     {
                         c.mood = CreatureMood::Scouting;
-                        c.mood_timer = 3.2;
+                        c.mood_timer = if c.kind == CreatureKind::Lantern {
+                            3.8
+                        } else {
+                            3.2
+                        };
                     }
 
                     if c.kind == CreatureKind::Koi {
@@ -1307,6 +1371,19 @@ impl WorldState {
                                 steer_xz += (seam_tangent * 1.15 + shallow_dir * 0.45) * caution;
                                 desired_speed *= 1.0 - caution * 0.32;
                             }
+                        }
+                    } else if c.kind == CreatureKind::Lantern {
+                        // Luminous Lantern fish love tracing steep underwater drop-offs & murky channels!
+                        let grad = bed_gradient(c_xz);
+                        let grad_mag = grad.length();
+                        if grad_mag > 0.22 {
+                            let shallow_dir = grad / grad_mag;
+                            let shelf_tangent = Vec2::new(-shallow_dir.y, shallow_dir.x)
+                                * if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                            steer_xz += shelf_tangent * 0.92;
+                        } else if local_bed > -2.5 {
+                            // Drift gently out of bright shallow shoals toward deeper murky channels.
+                            steer_xz += to_basin_xz.normalize_or_zero() * 0.55;
                         }
                     }
 
@@ -1331,8 +1408,11 @@ impl WorldState {
                             + (elapsed * 0.8 + c.wander_seed * 9.0).sin() * 0.14;
                     }
                     if c.kind == CreatureKind::Leviathan && local_bed < -3.6 {
-                        let deep_bias = ((-local_bed - 3.6) * 0.62).min(1.85);
+                        let deep_bias = ((-local_bed - 3.6) * 0.62).min(2.65);
                         target_y -= deep_bias * (1.0 - clarity * 0.45);
+                    } else if c.kind == CreatureKind::Lantern && local_bed < -2.8 {
+                        let deep_bias = ((-local_bed - 2.8) * 0.42).min(1.45);
+                        target_y -= deep_bias * (1.0 - clarity * 0.35);
                     }
                 }
             }
@@ -1840,6 +1920,7 @@ impl WorldState {
                 CreatureKind::Minnow => 6.8 + speed_mag * 6.5,
                 CreatureKind::Turtle => 2.8 + speed_mag * 5.2,
                 CreatureKind::Leviathan => 2.8 + speed_mag * 3.4,
+                CreatureKind::Lantern => 5.0 + speed_mag * 5.2,
             };
             let wiggle_boost = if c.mood == CreatureMood::HappyWiggle {
                 2.2
@@ -1855,6 +1936,7 @@ impl WorldState {
                     CreatureKind::Leviathan => (1.45, -1.12, 1.0),
                     CreatureKind::Turtle => (0.85, -0.52, 0.58),
                     CreatureKind::Koi => (0.82, -0.48, 0.52),
+                    CreatureKind::Lantern => (0.76, -0.62, 0.42),
                     CreatureKind::Minnow => (0.68, -0.40, 0.28),
                 };
                 if d_now < nudge_r && c.pos.y > nudge_y_min {
@@ -1873,7 +1955,10 @@ impl WorldState {
                 && c.pos.y > -0.48
             {
                 0.28
-            } else if c.kind == CreatureKind::Turtle || c.kind == CreatureKind::Leviathan {
+            } else if c.kind == CreatureKind::Turtle
+                || c.kind == CreatureKind::Leviathan
+                || c.kind == CreatureKind::Lantern
+            {
                 0.14
             } else {
                 0.04
@@ -1887,7 +1972,9 @@ impl WorldState {
 
             if c.pos.y > -0.68 {
                 for h in &mut self.habitats {
-                    if h.has_lily_pad && h.pos_xz.distance_squared(c_xz) < 0.48 * 0.48 {
+                    if (h.has_lily_pad || h.has_duckweed)
+                        && h.pos_xz.distance_squared(c_xz) < 0.48 * 0.48
+                    {
                         h.bob_vel += 0.35 * dt;
                     }
                 }
@@ -1934,7 +2021,7 @@ impl WorldState {
             }
         }
 
-        if self.creatures.len() > MAX_CREATURES - 10 {
+        if self.creatures.len() > MAX_CREATURES - 12 {
             self.creatures.retain(|c| {
                 let d = Vec2::new(c.pos.x, c.pos.z).distance(die_xz);
                 d < 30.0 || c.die_affinity >= 0.62
@@ -1944,7 +2031,7 @@ impl WorldState {
                     || self.habitats.iter().any(|h| h.cell == cell)
             });
         }
-        if self.habitats.len() > MAX_HABITATS - 4 {
+        if self.habitats.len() > MAX_HABITATS - 10 {
             self.habitats
                 .retain(|h| h.pos_xz.distance(die_xz) < 32.0 || h.bloom > 0.72);
         }
@@ -2024,7 +2111,34 @@ impl WorldState {
                 1.0,
             );
 
-            let deep_y = (bed_y(basin.center) + 1.15).clamp(-4.8, -2.6);
+            // Luminous Lantern fish gliding along drop-offs and deeper channels to intrigue the player.
+            for &(lx, ly, lz, hx, hz, lh, ls) in &[
+                (
+                    3.95_f32, -1.65_f32, -3.35_f32, 4.4_f32, -3.8_f32, -0.72_f32, 1.04_f32,
+                ),
+                (-4.45, -1.92, -2.65, -4.8, -2.9, 1.15, 0.96),
+                (
+                    basin.center.x - 2.35,
+                    -2.45,
+                    basin.center.y + 1.95,
+                    basin.center.x - 1.6,
+                    basin.center.y + 1.4,
+                    0.42,
+                    1.08,
+                ),
+            ] {
+                self.spawn_native_creature(
+                    CreatureKind::Lantern,
+                    Vec3::new(lx, ly, lz),
+                    Vec2::new(hx, hz),
+                    cell,
+                    lh,
+                    ls,
+                    1.0,
+                );
+            }
+
+            let deep_y = (bed_y(basin.center) + 1.45).clamp(-6.8, -3.4);
             self.spawn_native_creature(
                 CreatureKind::Leviathan,
                 Vec3::new(basin.center.x + 0.85, deep_y, basin.center.y - 0.55),
@@ -2035,13 +2149,209 @@ impl WorldState {
                 1.0,
             );
 
-            for &(hx, hz, kx, kz, yaw, scale, bloom) in &[
+            // Thriving stratified freshwater aquaculture flora across cell (0, 0):
+            // floating lotus pads + duckweed, shallow cattail sedges, mid-shelf hornwort, and tall drop-off eelgrass.
+            let initial_flora: &[(f32, f32, f32, f32, f32, f32, f32, FloraKind, bool, bool)] = &[
+                // Sheltered sunlit shallows: Lotus Lily Pads + Kelp + Duckweed drifts
                 (
-                    -1.75_f32, -1.35_f32, 0.42_f32, 0.35_f32, 0.65_f32, 0.94_f32, 0.32_f32,
+                    -1.75,
+                    -1.35,
+                    0.42,
+                    0.35,
+                    0.65,
+                    0.94,
+                    0.32,
+                    FloraKind::Kelp,
+                    true,
+                    true,
                 ),
-                (2.25, 1.85, -0.38, 0.34, 2.25, 1.02, 0.26),
-                (3.85, -5.85, 0.45, -0.30, -0.85, 0.96, 0.24),
-            ] {
+                (
+                    2.25,
+                    1.85,
+                    -0.38,
+                    0.34,
+                    2.25,
+                    1.02,
+                    0.26,
+                    FloraKind::Kelp,
+                    true,
+                    false,
+                ),
+                (
+                    3.85,
+                    -5.85,
+                    0.45,
+                    -0.30,
+                    -0.85,
+                    0.96,
+                    0.24,
+                    FloraKind::Kelp,
+                    true,
+                    true,
+                ),
+                // Sunlit shoal gravel bars: emergent Cattail / Sedge reeds
+                (
+                    -2.85,
+                    1.55,
+                    0.0,
+                    0.0,
+                    1.10,
+                    1.04,
+                    0.25,
+                    FloraKind::Cattail,
+                    false,
+                    true,
+                ),
+                (
+                    1.65,
+                    -2.55,
+                    0.0,
+                    0.0,
+                    -0.45,
+                    0.94,
+                    0.22,
+                    FloraKind::Cattail,
+                    false,
+                    false,
+                ),
+                (
+                    -0.95,
+                    2.95,
+                    0.0,
+                    0.0,
+                    2.55,
+                    1.08,
+                    0.26,
+                    FloraKind::Cattail,
+                    false,
+                    true,
+                ),
+                // Mid-depth banks & shoal transitions: feathery Hornwort spires
+                (
+                    -3.45,
+                    -0.55,
+                    0.0,
+                    0.0,
+                    0.35,
+                    1.02,
+                    0.28,
+                    FloraKind::Hornwort,
+                    false,
+                    false,
+                ),
+                (
+                    3.15,
+                    -0.45,
+                    0.0,
+                    0.0,
+                    1.95,
+                    1.10,
+                    0.24,
+                    FloraKind::Hornwort,
+                    false,
+                    false,
+                ),
+                (
+                    0.45,
+                    -3.95,
+                    0.0,
+                    0.0,
+                    -1.25,
+                    0.98,
+                    0.26,
+                    FloraKind::Hornwort,
+                    false,
+                    false,
+                ),
+                (
+                    -2.25,
+                    -3.65,
+                    0.0,
+                    0.0,
+                    0.88,
+                    1.06,
+                    0.25,
+                    FloraKind::Hornwort,
+                    false,
+                    false,
+                ),
+                // Murky drop-off terraces & basin rim: tall swaying Eelgrass rising out of indigo depth
+                (
+                    4.75,
+                    -3.15,
+                    0.0,
+                    0.0,
+                    0.42,
+                    1.12,
+                    0.24,
+                    FloraKind::Eelgrass,
+                    false,
+                    false,
+                ),
+                (
+                    5.95,
+                    -5.05,
+                    0.0,
+                    0.0,
+                    2.15,
+                    1.18,
+                    0.22,
+                    FloraKind::Eelgrass,
+                    false,
+                    false,
+                ),
+                (
+                    2.45,
+                    -6.25,
+                    0.0,
+                    0.0,
+                    -0.65,
+                    1.14,
+                    0.22,
+                    FloraKind::Eelgrass,
+                    false,
+                    false,
+                ),
+                (
+                    -4.85,
+                    -2.95,
+                    0.0,
+                    0.0,
+                    1.48,
+                    1.16,
+                    0.22,
+                    FloraKind::Eelgrass,
+                    false,
+                    false,
+                ),
+                (
+                    7.85,
+                    -3.45,
+                    0.0,
+                    0.0,
+                    -1.85,
+                    1.20,
+                    0.24,
+                    FloraKind::Eelgrass,
+                    false,
+                    false,
+                ),
+                (
+                    10.85,
+                    -5.85,
+                    0.0,
+                    0.0,
+                    0.95,
+                    1.15,
+                    0.22,
+                    FloraKind::Eelgrass,
+                    false,
+                    false,
+                ),
+            ];
+            for &(hx, hz, kx, kz, yaw, scale, bloom, flora, has_lily_pad, has_duckweed) in
+                initial_flora
+            {
                 self.push_habitat_capped(
                     PondHabitat {
                         pos_xz: Vec2::new(hx, hz),
@@ -2055,7 +2365,9 @@ impl WorldState {
                         bob_vel: 0.0,
                         pulse: 0.0,
                         bloom,
-                        has_lily_pad: true,
+                        flora,
+                        has_lily_pad,
+                        has_duckweed,
                     },
                     Vec2::ZERO,
                 );
@@ -2065,7 +2377,7 @@ impl WorldState {
 
         let lev_ang = region_hash(cx, cz, 11) * std::f32::consts::TAU;
         let lev_xz = basin.center + Vec2::new(lev_ang.cos(), -lev_ang.sin()) * 1.1;
-        let lev_y = (bed_y(lev_xz) + 1.15).clamp(-5.0, -2.5);
+        let lev_y = (bed_y(lev_xz) + 1.45).clamp(-6.8, -3.2);
         self.spawn_native_creature(
             CreatureKind::Leviathan,
             Vec3::new(lev_xz.x, lev_y, lev_xz.y),
@@ -2088,6 +2400,22 @@ impl WorldState {
             0.92 + region_hash(cx, cz, 23) * 0.16,
             0.0,
         );
+
+        for l in 0..2u32 {
+            let la = region_hash(cx, cz, 25 + l * 3) * std::f32::consts::TAU;
+            let lr = basin.eye_radius * (1.9 + region_hash(cx, cz, 26 + l * 3) * 2.2);
+            let l_xz = basin.center + Vec2::new(la.cos(), -la.sin()) * lr;
+            let l_y = (bed_y(l_xz) * 0.52).clamp(-2.85, -1.25);
+            self.spawn_native_creature(
+                CreatureKind::Lantern,
+                Vec3::new(l_xz.x, l_y, l_xz.y),
+                l_xz,
+                cell,
+                la + 1.2,
+                0.92 + region_hash(cx, cz, 27 + l * 3) * 0.18,
+                0.0,
+            );
+        }
 
         for k in 0..2u32 {
             let a = region_hash(cx, cz, 30 + k * 3) * std::f32::consts::TAU;
@@ -2121,30 +2449,60 @@ impl WorldState {
             );
         }
 
-        for h in 0..2u32 {
-            let ha = region_hash(cx, cz, 50 + h * 4) * std::f32::consts::TAU;
-            let hr = basin.eye_radius * (3.0 + region_hash(cx, cz, 51 + h * 4) * 1.4);
+        // Populate ecological freshwater flora stratified by local depth & shelf gradient.
+        for h in 0..9u32 {
+            let ha = region_hash(cx, cz, 50 + h * 6) * std::f32::consts::TAU;
+            let hr = basin.eye_radius * (1.85 + region_hash(cx, cz, 51 + h * 6) * 3.25);
             let spot = basin.center + Vec2::new(ha.cos(), -ha.sin()) * hr;
-            if depth_norm(spot) < 0.56 {
-                let ka = region_hash(cx, cz, 52 + h * 4) * std::f32::consts::TAU;
-                self.push_habitat_capped(
-                    PondHabitat {
-                        pos_xz: spot,
-                        kelp_offset_xz: Vec2::new(ka.cos(), -ka.sin()) * 0.44,
-                        cell,
-                        yaw: region_hash(cx, cz, 53 + h * 4) * std::f32::consts::TAU,
-                        scale: 0.88 + region_hash(cx, cz, 54 + h * 4) * 0.24,
-                        rise: 1.0,
-                        age: 4.0,
-                        bob: 0.0,
-                        bob_vel: 0.0,
-                        pulse: 0.0,
-                        bloom: 0.20 + region_hash(cx, cz, 55 + h * 4) * 0.20,
-                        has_lily_pad: true,
-                    },
-                    basin.center,
-                );
+            let dn = depth_norm(spot);
+            if dn > 0.78 {
+                continue;
             }
+            let grad = bed_gradient(spot).length();
+            let roll = region_hash(cx, cz, 52 + h * 6);
+            let (flora, has_lily_pad, has_duckweed) = if dn < 0.18 {
+                if roll < 0.48 {
+                    (FloraKind::Cattail, false, roll > 0.22)
+                } else {
+                    (FloraKind::Kelp, true, roll > 0.68)
+                }
+            } else if dn < 0.36 && grad < 0.42 {
+                if roll < 0.42 {
+                    (FloraKind::Kelp, true, roll > 0.24)
+                } else {
+                    (FloraKind::Hornwort, false, false)
+                }
+            } else if dn < 0.56 && roll < 0.42 {
+                (FloraKind::Hornwort, false, false)
+            } else {
+                (FloraKind::Eelgrass, false, false)
+            };
+
+            let ka = region_hash(cx, cz, 53 + h * 6) * std::f32::consts::TAU;
+            let kelp_off = if has_lily_pad {
+                Vec2::new(ka.cos(), -ka.sin()) * 0.44
+            } else {
+                Vec2::ZERO
+            };
+            self.push_habitat_capped(
+                PondHabitat {
+                    pos_xz: spot,
+                    kelp_offset_xz: kelp_off,
+                    cell,
+                    yaw: region_hash(cx, cz, 54 + h * 6) * std::f32::consts::TAU,
+                    scale: 0.88 + region_hash(cx, cz, 55 + h * 6) * 0.30,
+                    rise: 1.0,
+                    age: 4.0,
+                    bob: 0.0,
+                    bob_vel: 0.0,
+                    pulse: 0.0,
+                    bloom: 0.20 + roll * 0.22,
+                    flora,
+                    has_lily_pad,
+                    has_duckweed,
+                },
+                basin.center,
+            );
         }
     }
 
@@ -2199,7 +2557,8 @@ impl WorldState {
             CreatureKind::Koi => self.rand_range(-0.68, -1.12),
             CreatureKind::Minnow => self.rand_range(-0.52, -0.96),
             CreatureKind::Turtle => self.rand_range(-0.58, -1.04),
-            CreatureKind::Leviathan => self.rand_range(-1.65, -2.35),
+            CreatureKind::Lantern => self.rand_range(-1.45, -2.35),
+            CreatureKind::Leviathan => self.rand_range(-2.15, -3.05),
         };
         let wander_seed = self.next_rand();
         let color_variant = self.next_rand();
@@ -2208,6 +2567,7 @@ impl WorldState {
             CreatureKind::Koi => 0.95,
             CreatureKind::Minnow => 1.45,
             CreatureKind::Turtle => 0.58,
+            CreatureKind::Lantern => 0.86,
             CreatureKind::Leviathan => 0.70,
         };
 
@@ -2270,11 +2630,11 @@ impl WorldState {
                 self.rand_range(0.28, 0.88)
             };
             let dir = Vec2::new(ang.cos(), -ang.sin());
-            let sink_deep = local_depth > 0.35 && i % 3 == 0;
+            let sink_deep = local_depth > 0.26 && i % 3 == 0;
             let target_depth = if sink_deep {
-                self.rand_range(-1.15, -0.68)
+                self.rand_range(-2.35, -1.10)
             } else {
-                self.rand_range(-0.36, -0.22)
+                self.rand_range(-0.38, -0.22)
             };
             let spin_seed = self.next_rand();
             let out_spd = self.rand_range(0.55, 1.35);
@@ -2413,9 +2773,23 @@ mod tests {
         assert!(world
             .creatures
             .iter()
+            .any(|c| c.kind == CreatureKind::Lantern));
+        assert!(world
+            .creatures
+            .iter()
             .any(|c| c.kind == CreatureKind::Leviathan));
         assert!(world.creatures.iter().all(|c| c.pos.y < -0.2));
-        assert!(world.habitats.len() >= 2);
+        assert!(world.habitats.iter().any(|h| h.flora == FloraKind::Kelp));
+        assert!(world
+            .habitats
+            .iter()
+            .any(|h| h.flora == FloraKind::Eelgrass));
+        assert!(world
+            .habitats
+            .iter()
+            .any(|h| h.flora == FloraKind::Hornwort));
+        assert!(world.habitats.iter().any(|h| h.flora == FloraKind::Cattail));
+        assert!(world.habitats.iter().any(|h| h.has_duckweed));
     }
 
     #[test]
