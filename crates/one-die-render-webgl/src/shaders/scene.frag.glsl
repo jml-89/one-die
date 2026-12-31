@@ -30,6 +30,8 @@ uniform vec4 u_portal_hearth;
 uniform vec4 u_portal_current;
 // Near-surface creature underside dimples: xy = world xz, z = strength (0..1), w = radius.
 uniform vec4 u_surface_dimples[8];
+// Luminous Lantern fish underwater light pools: xyz = world pos, w = glow intensity.
+uniform vec4 u_lantern_lights[4];
 // Die impact ink ripples on the water-skin: xy = world xz, z = age (<0 inactive), w = strength.
 uniform vec4 u_ripples[8];
 // Tap waves racing across the water-skin: xy = origin xz, z = age (<0 inactive), w = strength.
@@ -67,6 +69,190 @@ float organic_noise(vec2 p) {
     float n1 = value_noise(p);
     float n2 = value_noise(ROT * p * 2.13 + vec2(11.7, 5.3));
     return n1 * 0.62 + n2 * 0.38;
+}
+
+// Exact match with `pond_field::bed_y_with_basin` for razor-sharp per-fragment terrace & channel normals.
+float eval_bed_y(vec2 wp, vec4 basin) {
+    float warp_x = sin(wp.y * 0.125 + 0.6) * 1.85 + cos(wp.x * 0.082 - 1.3) * 1.15;
+    float warp_z = cos(wp.x * 0.118 - 0.9) * 1.85 + sin(wp.y * 0.091 + 0.7) * 1.15;
+    vec2 ww = wp + vec2(warp_x, warp_z);
+
+    float w1 = sin(ww.x * 0.135 + ww.y * 0.075 + 0.4)
+        * cos(ww.y * 0.125 - ww.x * 0.068 + 1.1);
+    float w2 = sin(ww.x * 0.25 - ww.y * 0.21 + 2.3) * 0.55
+        + cos(ww.x * 0.105 + ww.y * 0.28 - 0.8) * 0.45;
+    float raw = 0.5 + 0.36 * w1 + 0.20 * w2;
+
+    float shelf = smoothstep(0.24, 0.78, raw);
+    float st = shelf * 3.0;
+    float si = floor(st);
+    float sf = st - si;
+    float terraced = (si + smoothstep(0.20, 0.80, sf)) / 3.0;
+    float y = -1.78 - terraced * 3.10;
+
+    float ch_phase = (wp.x * 0.102 - wp.y * 0.086 + 0.55)
+        + sin(wp.y * 0.074 + wp.x * 0.042 + 0.9) * 1.35
+        + cos(wp.x * 0.185 + wp.y * 0.155 - 1.2) * 0.38;
+    float ch_ridge = abs(sin(ch_phase));
+    float channel_cut = 1.0 - smoothstep(0.06, 0.38, ch_ridge);
+    float dc = ch_ridge - 0.44;
+    float channel_bank = exp(-(dc * dc) / (0.16 * 0.16)) * 0.24;
+    y += channel_bank;
+    y -= channel_cut * 2.25;
+
+    float origin_d = length(wp);
+    float start_shoal = 1.0 - smoothstep(2.9, 6.8, origin_d);
+    y = y + (-1.92 - y) * start_shoal * 0.90;
+
+    float bd = length(wp - basin.xy);
+    float outer_bowl = 1.0 - smoothstep(basin.z * 1.45, basin.z * 4.35, bd);
+    float inner_pit = 1.0 - smoothstep(basin.z * 0.42, basin.z * 1.85, bd);
+    float dr = bd - basin.z * 3.20;
+    float rim_w = basin.z * 1.05;
+    float rim_bump = exp(-(dr * dr) / max(rim_w * rim_w, 0.1)) * 0.46;
+    y += rim_bump;
+    y -= outer_bowl * 2.55 + inner_pit * 2.15;
+
+    float mound = sin(ww.x * 0.54 + 0.4) * cos(ww.y * 0.49 - 0.8) * 0.14;
+    float ripple = sin(wp.x * 1.15 + wp.y * 0.62 + 0.7)
+        * cos(wp.y * 1.02 - wp.x * 0.58 - 1.2)
+        * 0.065;
+    return clamp(y + mound + ripple, -8.60, -1.45);
+}
+
+// Per-fragment analytical lakebed normal + subtle sand-ripple / strata micro-relief.
+vec3 eval_bed_normal(vec2 wp, vec4 basin) {
+    float eps = 0.14;
+    float hx = (eval_bed_y(wp + vec2(eps, 0.0), basin) - eval_bed_y(wp - vec2(eps, 0.0), basin)) / (2.0 * eps);
+    float hz = (eval_bed_y(wp + vec2(0.0, eps), basin) - eval_bed_y(wp - vec2(0.0, eps), basin)) / (2.0 * eps);
+    // Subtle micro-ripple relief from flowing water across sand bars and silt ledges.
+    float rx = cos(wp.x * 3.4 + wp.y * 1.5 + organic_noise(wp * 0.7) * 2.2) * 0.07;
+    float rz = sin(wp.y * 3.1 - wp.x * 1.4 + organic_noise(wp * 0.7 + vec2(4.1, 8.3)) * 2.2) * 0.07;
+    return normalize(vec3(-(hx + rx), 1.0, -(hz + rz)));
+}
+
+// Warm 3D light pools cast by luminous Lantern fish gliding through murky depth.
+float eval_lantern_glow(vec3 world_pos) {
+    float glow = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec4 lt = u_lantern_lights[i];
+        if (lt.w > 0.02) {
+            vec3 d = world_pos - lt.xyz;
+            // Slightly broader horizontal reach so lantern embers illuminate nearby shelves & flora.
+            float dist2 = dot(d.xz, d.xz) * 0.65 + d.y * d.y * 1.15;
+            glow += exp(-dist2 / 4.4) * lt.w;
+        }
+    }
+    return clamp(glow, 0.0, 1.35);
+}
+
+// Face-6 Deep Bell traveling underwater acoustic shell that momentarily etches unseen shapes out of murk!
+float eval_sonar_etch(vec3 world_pos) {
+    float under_y = max(-world_pos.y, 0.0);
+    float etch = 0.0;
+    for (int i = 0; i < 16; i++) {
+        if (i >= u_pond_ripple_count) {
+            break;
+        }
+        vec4 pa = u_pond_ripples_a[i];
+        vec4 pb = u_pond_ripples_b[i];
+        float t = pa.z;
+        float max_t = max(pb.x, 0.05);
+        if (pb.z > 1.5 && t >= 0.0 && t < max_t) {
+            float dist = length(world_pos.xz - pa.xy);
+            // Acoustic shell sweeps slightly downward into deeper trenches as it expands outward.
+            float r_wave = max(t * pa.w - under_y * 0.28, 0.0);
+            float norm_t = t / max_t;
+            float fade = (1.0 - norm_t) * (1.0 - norm_t) * pb.y;
+            float band = exp(-pow((dist - r_wave) / (0.42 + t * 0.14), 2.0));
+            etch = max(etch, band * fade);
+        }
+    }
+    return clamp(etch, 0.0, 1.0);
+}
+
+// Swirling suspended silt plumes stirred up beneath recent die impacts.
+float eval_impact_silt(vec2 wp, float t_now) {
+    float silt = 0.0;
+    for (int i = 0; i < 8; i++) {
+        vec4 rip = u_ripples[i];
+        if (rip.z >= 0.0 && rip.z < 3.2) {
+            float age = rip.z;
+            float d = length(wp - rip.xy);
+            float r = 0.55 + age * 0.65;
+            float cloud = exp(-(d * d) / (r * r)) * exp(-age * 0.85) * rip.w;
+            float swirl = 0.55 + 0.45 * organic_noise(wp * 2.1 + vec2(t_now * 0.35, -t_now * 0.28));
+            silt += cloud * swirl;
+        }
+    }
+    return clamp(silt, 0.0, 1.0);
+}
+
+// Volumetric risographic murky-depth evaluation along the real underwater view ray!
+// Returns vec3(murk_extinction, parallax_silt_veil, sobel_edge_visibility).
+vec3 eval_water_murk(
+    vec3 world_pos,
+    float calmness,
+    float win_clear,
+    float hearth_pool,
+    float lantern_glow,
+    float sonar_etch
+) {
+    vec3 ray = world_pos - u_camera_pos;
+    float under_y = max(-world_pos.y, 0.0);
+    // True underwater optical path length: steep straight-down rays see deeper than glancing angles!
+    float water_frac = under_y / max(-ray.y, 0.12);
+    float water_ray_len = length(ray) * clamp(water_frac, 0.0, 1.0);
+
+    // 2 parallaxed suspended-silt volumetric strata drifting slowly in 3D depth space.
+    float silt_veil = 0.0;
+    if (under_y > 1.35) {
+        float t1 = (-1.45 - u_camera_pos.y) / min(ray.y, -0.05);
+        vec2 p1 = u_camera_pos.xz + ray.xz * t1;
+        float w1 = smoothstep(1.35, 2.55, under_y);
+        float c1 = organic_noise(p1 * 0.46 + vec2(u_time * 0.045, -u_time * 0.032));
+        silt_veil += smoothstep(0.32, 0.82, c1) * w1 * 0.38;
+    }
+    if (under_y > 2.95) {
+        float t2 = (-3.15 - u_camera_pos.y) / min(ray.y, -0.05);
+        vec2 p2 = u_camera_pos.xz + ray.xz * t2;
+        float w2 = smoothstep(2.95, 4.60, under_y);
+        float c2 = organic_noise(p2 * 0.34 + vec2(-u_time * 0.035, u_time * 0.028) + vec2(9.4, 3.7));
+        silt_veil += smoothstep(0.26, 0.78, c2) * w2 * 0.48;
+    }
+
+    float impact_silt = eval_impact_silt(world_pos.xz, u_time) * smoothstep(0.15, 1.25, under_y);
+    float agitation = 1.0 - calmness;
+
+    // Effective optical extinction distance: calm stillness, Mirror Window, Hearth, Lanterns & Deep Bell push it deeper.
+    float ext_dist = mix(3.05, 5.10, calmness)
+        + win_clear * 3.85
+        + hearth_pool * 1.15
+        + lantern_glow * 2.15
+        + sonar_etch * 2.40;
+    float raw_opt = clamp((water_ray_len - 0.32) / max(ext_dist, 1.2), 0.0, 1.45);
+    float murk = clamp(
+        1.0 - exp(-raw_opt * 1.65) + silt_veil * (0.28 + agitation * 0.22) + impact_silt * 0.26,
+        0.0,
+        1.0
+    );
+    // Clear back murk inside Face 5's Mirror Window, glowing Lantern aura, and passing Deep Bell shell.
+    murk *= (1.0 - win_clear * 0.56);
+    murk = max(murk - lantern_glow * 0.34 - sonar_etch * 0.30, 0.0);
+
+    // Subtle stepped risographic ink strata so murky volume reads like overprinted soy-ink plates!
+    float dither = (organic_noise(world_pos.xz * 2.8 + vec2(under_y * 1.4)) - 0.5) * 0.24;
+    float strata = clamp(floor(murk * 4.0 + 0.5 + dither) / 4.0, 0.0, 1.0);
+    murk = clamp(mix(murk, strata, 0.22), 0.0, 1.0);
+
+    // Sobel edge visibility: crisp charcoal in shallows, dissolving cleanly into the unseen in deep murk,
+    // and briefly re-etched when Face-6 sonar or a passing Lantern fish sweeps across hidden forms!
+    float edge_vis = clamp(
+        (1.0 - smoothstep(0.16, 0.80, murk)) + sonar_etch * 0.78 + lantern_glow * 0.48,
+        0.0,
+        1.0
+    );
+    return vec3(murk, clamp(silt_veil + impact_silt * 0.5, 0.0, 1.0), edge_vis);
 }
 
 // Flowing sunlight caustic web on the sunken pond floor & fish backs.
@@ -306,6 +492,21 @@ void main() {
             }
         }
 
+        // 3B. Soft luminous Lantern fish ember breathing gently up against the water-skin from the murky depths!
+        for (int i = 0; i < 4; i++) {
+            vec4 lt = u_lantern_lights[i];
+            if (lt.w > 0.05) {
+                float depth_l = max(-lt.y, 0.25);
+                float spread = 0.85 + depth_l * 0.42;
+                float d = length(wp - lt.xz);
+                if (d < spread * 2.4) {
+                    float halo = exp(-(d * d) / (spread * spread)) * exp(-depth_l * 0.28) * lt.w;
+                    veil_alpha = clamp(veil_alpha + halo * 0.18, 0.0, 0.72);
+                    vermilion += halo * 0.26;
+                }
+            }
+        }
+
         // 4. Die grounded contact AO, soft surface shadow, & living meniscus cradle halo!
         vec2 d_xz = wp - u_die_pos.xz;
         float dist_sq = dot(d_xz, d_xz);
@@ -478,17 +679,31 @@ void main() {
     float vermilion = 0.0;
     float black = 0.0;
     float mask = 0.0;
+    float edge_vis = 1.0;
 
     if (v_face_id > 9.5) {
-        // === SCULPTED 3D UNDERWATER POND CREATURES, HABITAT, STONE RING, PELLETS & BUBBLES ===
-        // Deep-water ink-fog submergence: spans real aqueous depth (-0.22 down to -5.8),
-        // clarifying when the player slows down or opens Face 5's Mirror Window!
+        // === SCULPTED 3D UNDERWATER CREATURES, FRESH FLORA, STONE RING, PELLETS & BUBBLES ===
         float win_d = length(v_world_pos.xz - u_portal_clarity.xy);
-        float win_clear = (1.0 - smoothstep(2.0, 3.6, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
-        float depth_span = mix(3.4, 5.2, calmness) + win_clear * 3.8;
-        float submerge = clamp((-v_world_pos.y - 0.22) / depth_span, 0.0, 1.0) * (1.0 - win_clear * 0.62);
-        float deep_fog = smoothstep(0.25, 1.0, submerge);
-        mask = mix(0.88, 0.16, submerge);
+        float win_clear = (1.0 - smoothstep(2.0, 3.8, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
+        float h_d = length(v_world_pos.xz - u_portal_hearth.xy);
+        float hearth_in = exp(-(h_d * h_d) / (3.3 * 3.3)) * clamp(u_portal_hearth.z, 0.0, 1.0);
+        float lantern_glow = eval_lantern_glow(v_world_pos);
+        float sonar_etch = eval_sonar_etch(v_world_pos);
+
+        vec3 murk_info = eval_water_murk(
+            v_world_pos,
+            calmness,
+            win_clear,
+            hearth_in,
+            lantern_glow,
+            sonar_etch
+        );
+        float murk = murk_info.x;
+        float silt_veil = murk_info.y;
+        edge_vis = murk_info.z;
+
+        bool is_luminous = v_face_id > 13.5;
+        mask = is_luminous ? mix(0.95, 0.62, murk) : mix(0.88, 0.04, murk);
 
         float ndl = dot(N, L);
         float ndl_fill = clamp(dot(N, L_fill) * 0.5 + 0.5, 0.0, 1.0);
@@ -496,7 +711,7 @@ void main() {
         float shade = 1.0 - clamp(wrap * 0.78 + ndl_fill * 0.28, 0.0, 1.0);
         float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.1);
         float lit_rim = rim * smoothstep(-0.15, 0.70, ndl);
-        // Die shadow glides across fish swimming beneath it!
+        // Die shadow glides across fish & flora beneath it!
         float cast_s = sample_shadow(v_light_space_pos, 1.8) * 0.36;
         float shade_s = clamp(shade + cast_s * 0.48, 0.0, 1.0);
 
@@ -504,45 +719,73 @@ void main() {
         float variant = u_prop_fx.y;
 
         if (v_face_id < 10.5) {
-            // MAT_STOCK: Warm ivory fish bellies, koi flanks, turtle plastron, bubbles, stone caps.
+            // MAT_STOCK: Warm ivory fish bellies, koi flanks, sunlit eelgrass tips, bubbles, stone caps.
             cobalt = smoothstep(0.18, 0.92, shade_s) * 0.62 + (1.0 - clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * 0.08;
             vermilion = lit_rim * 0.26 + pulse * 0.22;
             black = smoothstep(0.74, 1.0, shade_s) * 0.12;
         } else if (v_face_id < 11.5) {
-            // MAT_VERMILION: Vivid Koi calico patches, food pellets, lotus petals, Leviathan stripes.
+            // MAT_VERMILION: Vivid Koi calico patches, food pellets, lotus petals, cattail spikes, Leviathan stripes.
             vermilion = clamp(0.78 + (1.0 - shade_s) * 0.22 + pulse * 0.18 - variant * 0.08, 0.0, 1.0);
             cobalt = smoothstep(0.36, 0.96, shade_s) * 0.28 + variant * 0.08;
             black = smoothstep(0.72, 1.0, shade_s) * 0.14;
         } else if (v_face_id < 12.5) {
-            // MAT_COBALT: Deep cobalt minnows, lily pads, turtle shell plates, swaying kelp, monoliths.
+            // MAT_COBALT: Minnows, lily pads, duckweed, eelgrass & hornwort fronds, turtle shell plates.
             cobalt = clamp(0.52 + shade_s * 0.42, 0.0, 0.94);
             vermilion = lit_rim * 0.22 + pulse * 0.32 + variant * 0.08;
             black = smoothstep(0.58, 1.0, shade_s) * 0.22;
-        } else {
-            // MAT_CHARCOAL: Crisp eyes, barbels, river pebbles, stems, shadowed stone faces.
+        } else if (v_face_id < 13.5) {
+            // MAT_CHARCOAL: Crisp eyes, barbels, stems, cattail stalks, river cobbles.
             black = clamp(0.76 + shade_s * 0.22, 0.0, 0.96);
             cobalt = 0.26 + shade_s * 0.18;
             vermilion = lit_rim * 0.10 + pulse * 0.14;
+        } else {
+            // MAT_LUMINOUS: Self-luminous Lantern fish bio-ember core, lure orb, and glowing veil tips!
+            float ember = 0.80 + 0.20 * sin(u_time * 3.1 + variant * 6.28318);
+            cobalt = 0.03 + shade_s * 0.06;
+            vermilion = clamp(0.72 * ember + rim * 0.32 + pulse * 0.28, 0.0, 1.0);
+            black = 0.0;
+            edge_vis = max(edge_vis, 0.45);
         }
 
-        // Subtle sunlit caustic shimmer dancing over the backs of swimming fish (+ Face-4 Hearth warmth)!
-        float h_d = length(v_world_pos.xz - u_portal_hearth.xy);
-        float hearth_in = exp(-(h_d * h_d) / (3.1 * 3.1)) * clamp(u_portal_hearth.z, 0.0, 1.0);
+        // Sunlit caustic shimmer + Face-4 Sunbeam Hearth + dynamic Lantern fish ember lighting!
         float back_caustic = pond_caustics(v_world_pos.xz + vec2(v_world_pos.y * 0.35), u_time)
-            * clamp(N.y, 0.0, 1.0) * (1.0 - submerge * 0.65);
-        cobalt = max(cobalt - back_caustic * (0.22 + hearth_in * 0.24) - hearth_in * 0.10, 0.0);
-        vermilion = clamp(vermilion - back_caustic * 0.08 + hearth_in * 0.18 * clamp(N.y, 0.0, 1.0), 0.0, 1.0);
+            * clamp(N.y, 0.0, 1.0) * (1.0 - murk * 0.78);
+        cobalt = max(cobalt - back_caustic * (0.22 + hearth_in * 0.26) - hearth_in * 0.12 - lantern_glow * 0.32, 0.0);
+        vermilion = clamp(
+            vermilion - back_caustic * 0.06
+                + hearth_in * 0.20 * clamp(N.y, 0.0, 1.0)
+                + lantern_glow * (0.24 + rim * 0.22),
+            0.0,
+            1.0
+        );
+        black = max(black - lantern_glow * 0.18, 0.0);
 
-        // Velvety indigo aqueous depth veil: shapes far down in a basin emerge slowly out of cobalt fog,
-        // then snap into crisp warm risograph color as they climb toward the water-skin or Mirror Window!
-        float fog_cobalt = mix(0.54, 0.78, deep_fog);
-        cobalt = mix(cobalt, max(cobalt, fog_cobalt), submerge * 0.68);
-        vermilion *= mix(1.0, 0.34, submerge);
-        vermilion += pulse * 0.28 * (1.0 - deep_fog * 0.35);
-        black = mix(black, max(black * 0.65, 0.16 * deep_fog), submerge * 0.62);
+        // Volumetric risographic murky extinction:
+        // Objects sink through parallaxed cobalt silt curtains into velvety Prussian-indigo-plum abyss,
+        // while MAT_LUMINOUS embers resist extinction to glow mysteriously from the unseen!
+        float eff_murk = is_luminous ? murk * 0.26 : murk;
+        float deep_abyss = smoothstep(0.42, 1.0, eff_murk);
+        float target_cobalt = mix(0.64, 0.91, deep_abyss);
+        float target_black = mix(0.10, 0.44, deep_abyss);
+        float target_vermilion = mix(0.05, 0.09, deep_abyss);
+
+        cobalt = mix(cobalt, target_cobalt, eff_murk * 0.94);
+        cobalt = clamp(cobalt + silt_veil * (is_luminous ? 0.04 : 0.10), 0.0, 0.96);
+        vermilion = mix(vermilion, target_vermilion, eff_murk * (is_luminous ? 0.25 : 0.92));
+        black = mix(black, target_black, eff_murk * 0.90);
+
+        // Face-6 Deep Bell sonar ink-etch: briefly traces hidden silhouettes & pulses right through murky ink!
+        if (sonar_etch > 0.02) {
+            float sonar_rim = (0.35 + rim * 0.75) * sonar_etch;
+            cobalt = max(cobalt - sonar_rim * 0.34, 0.12);
+            vermilion = clamp(vermilion + sonar_rim * 0.68, 0.0, 1.0);
+            black = max(black - sonar_rim * 0.24, 0.04);
+        }
+        vermilion = clamp(vermilion + pulse * 0.26 * (1.0 - deep_abyss * 0.45), 0.0, 1.0);
     } else if (v_face_id > 0.5) {
         // === HERO 3D DIE SURFACE (ABOVE THE WATER-SKIN) ===
         mask = 1.0;
+        edge_vis = 1.0;
 
         float ndl = dot(N, L);
         float ndl_fill = clamp(dot(N, L_fill) * 0.5 + 0.5, 0.0, 1.0);
@@ -576,79 +819,124 @@ void main() {
             }
         }
     } else {
-        // === SCULPTED 3D AQUEOUS BATHYMETRY FLOOR (SHALLOWS -> DROP-OFF -> DEEP INDIGO BASIN) ===
+        // === SCULPTED PER-FRAGMENT LAKEBED (GRAVEL SHOALS -> TERRACED SHELVES -> MURKY ABYSS) ===
         mask = 0.0;
         vec2 wp = v_world_pos.xz;
         float depth = max(-v_world_pos.y, 0.0);
-        // 0.0 = sunlit pebble shallows (~1.9), 1.0 = deep indigo basin (~6.0).
-        float depth_t = clamp((depth - 1.85) / 4.15, 0.0, 1.0);
-        float shallow_t = 1.0 - depth_t;
-        // Agitation slightly clouds the deep water veil; stillness & Face-5 Mirror Window clarify the sunken floor!
+        // Recompute razor-sharp analytical bed normal per fragment so drop-off cliffs & terraces pop!
+        vec3 bed_n = eval_bed_normal(wp, u_basin_info);
+        N = bed_n;
+
+        // 0.0 = sunlit gravel shoals (~1.6), 1.0 = deep abyssal trough (~8.2).
+        float depth_t = clamp((depth - 1.65) / 6.45, 0.0, 1.0);
+        float shallow_t = 1.0 - smoothstep(0.0, 0.36, depth_t);
+
         float win_d = length(wp - u_portal_clarity.xy);
-        float win_clear = (1.0 - smoothstep(1.9, 3.7, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
+        float win_clear = (1.0 - smoothstep(1.9, 3.8, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
         float hearth_d = length(wp - u_portal_hearth.xy);
-        float hearth_pool = exp(-(hearth_d * hearth_d) / (3.2 * 3.2)) * clamp(u_portal_hearth.z, 0.0, 1.0);
-        float murk = (1.0 - calmness) * 0.14 * depth_t * (1.0 - win_clear * 0.85);
+        float hearth_pool = exp(-(hearth_d * hearth_d) / (3.4 * 3.4)) * clamp(u_portal_hearth.z, 0.0, 1.0);
+        float lantern_glow = eval_lantern_glow(v_world_pos);
+        float sonar_etch = eval_sonar_etch(v_world_pos);
 
-        // 1. Directional 3D slope shading so underwater drop-off cliffs read dramatically!
-        float slope_ndl = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-        float slope_shade = (1.0 - slope_ndl) * 0.34;
-        float slope_steep = 1.0 - clamp(N.y, 0.0, 1.0);
+        vec3 murk_info = eval_water_murk(
+            v_world_pos,
+            calmness,
+            win_clear,
+            hearth_pool,
+            lantern_glow,
+            sonar_etch
+        );
+        float murk = murk_info.x;
+        float silt_veil = murk_info.y;
+        edge_vis = murk_info.z;
 
-        // 2. Risograph topographic bathymetry contour lines stepping down into the deep!
-        float bed_detail = organic_noise(wp * 0.95 + vec2(14.3, 2.7));
-        float contour_line = exp(-pow(abs(fract(depth * 1.55) - 0.5) / 0.048, 2.0));
-        float contour = contour_line * (0.09 + slope_steep * 0.38) * (0.65 + calmness * 0.35 + win_clear * 0.45);
+        // 1. Directional 3D slope lighting + steep terrace bank strata!
+        float slope_ndl = clamp(dot(bed_n, L) * 0.5 + 0.5, 0.0, 1.0);
+        float slope_shade = (1.0 - slope_ndl) * 0.44;
+        float slope_steep = clamp(1.0 - clamp(bed_n.y, 0.0, 1.0), 0.0, 1.0);
 
-        // Layered cobalt wash: bright warm cotton paper in the shallows, velvety indigo in deep basins.
-        cobalt = mix(0.21, 0.78, pow(depth_t, 0.88)) * (1.0 - win_clear * 0.32 * depth_t)
-            + bed_detail * (0.055 * shallow_t)
+        // Stratified clay/limestone shelf banding & crisp topographic riso contour rings on drop-offs!
+        float bed_detail = organic_noise(wp * 0.92 + vec2(14.3, 2.7));
+        float silt_grain = organic_noise(wp * 2.65 + vec2(3.1, 19.4));
+        float contour_line = exp(-pow(abs(fract(depth * 1.45) - 0.5) / 0.052, 2.0));
+        float fine_strata = exp(-pow(abs(fract(depth * 4.2 + bed_detail * 0.35) - 0.5) / 0.085, 2.0));
+        float bank_hatch = (contour_line * (0.10 + slope_steep * 0.56) + fine_strata * slope_steep * 0.34)
+            * (0.68 + calmness * 0.32 + win_clear * 0.45);
+
+        // Flowing sand-bar ripple texture across sunlit gravel shallows.
+        float sand_ripple = sin(wp.x * 2.9 + wp.y * 1.45 + bed_detail * 3.8) * 0.5 + 0.5;
+        float sand_band = smoothstep(0.62, 0.92, sand_ripple) * shallow_t * 0.075;
+
+        // Base un-obscured lakebed inks: warm paper shoals -> terraced cobalt banks -> dark silt floor.
+        cobalt = mix(0.17, 0.68, pow(depth_t, 0.78))
+            + bed_detail * (0.065 * shallow_t + 0.03)
+            + sand_band
             + slope_shade
-            + contour
-            + murk;
-        black = smoothstep(0.42, 1.0, depth_t) * 0.22 * (1.0 - win_clear * 0.35) + slope_shade * 0.28 + contour * 0.22;
+            + bank_hatch;
+        black = smoothstep(0.32, 0.95, depth_t) * 0.24
+            + slope_shade * 0.34
+            + bank_hatch * 0.28
+            + slope_steep * silt_grain * 0.14;
 
-        // 3. Luminous drifting sunlight caustics — vivid in shallows, amplified inside Face-4 Sunbeam Hearth!
+        // 2. Luminous drifting sunlight caustics — vivid in shallows, amplified inside Face-4 Sunbeam Hearth!
         float caust = pond_caustics(wp, u_time);
-        float caust_vis = mix(0.21, 0.055, depth_t) * (0.72 + calmness * 0.28)
-            + hearth_pool * 0.28
+        float caust_vis = mix(0.24, 0.03, depth_t) * (0.72 + calmness * 0.28)
+            + hearth_pool * 0.32
             + win_clear * 0.14;
-        cobalt = max(cobalt - caust * caust_vis - hearth_pool * 0.14, 0.04);
-        vermilion += hearth_pool * (0.12 + caust * 0.34);
+        cobalt = max(cobalt - caust * caust_vis - hearth_pool * 0.16, 0.04);
+        vermilion += hearth_pool * (0.14 + caust * 0.36);
 
-        // 4. Smooth submerged river pebbles (read crisply in sunlit shallows, fade into silt in the deep).
-        if (shallow_t > 0.12) {
-            vec2 pebble_cell = floor(wp * 0.52);
-            vec2 pebble_f = fract(wp * 0.52) - 0.5;
-            vec2 jitter = vec2(hash21(pebble_cell), hash21(pebble_cell + vec2(19.1, 7.3))) - 0.5;
-            float pd = length(pebble_f - jitter * 0.52);
-            float pr = 0.12 + hash21(pebble_cell + vec2(4.7, 31.2)) * 0.12;
-            float has_pebble = step(0.75, hash21(pebble_cell + vec2(9.2, 13.4)));
-            float pebble_ring = exp(-pow((pd - pr) / 0.036, 2.0)) * has_pebble * 0.085 * shallow_t;
-            float pebble_fill = smoothstep(pr + 0.03, pr - 0.03, pd) * has_pebble * 0.055 * shallow_t;
-            cobalt += pebble_ring + pebble_fill;
-            black += pebble_ring * 0.22;
+        // 3. Multi-scale natural river cobbles & gravel bars in sunlit shallows and shelf rims.
+        if (shallow_t > 0.06) {
+            // Coarse smooth river stones
+            vec2 c1 = floor(wp * 0.56);
+            vec2 f1 = fract(wp * 0.56) - 0.5;
+            vec2 j1 = vec2(hash21(c1), hash21(c1 + vec2(19.1, 7.3))) - 0.5;
+            float d1 = length(f1 - j1 * 0.52);
+            float r1 = 0.12 + hash21(c1 + vec2(4.7, 31.2)) * 0.13;
+            float has1 = step(0.66, hash21(c1 + vec2(9.2, 13.4)));
+            float ring1 = exp(-pow((d1 - r1) / 0.036, 2.0)) * has1 * 0.11 * shallow_t;
+            float fill1 = smoothstep(r1 + 0.03, r1 - 0.03, d1) * has1 * 0.065 * shallow_t;
+
+            // Fine nested river gravel flecks clustered along shoal edges
+            vec2 c2 = floor(wp * 1.48 + vec2(7.1, 3.3));
+            vec2 f2 = fract(wp * 1.48 + vec2(7.1, 3.3)) - 0.5;
+            vec2 j2 = vec2(hash21(c2 + vec2(2.3, 9.7)), hash21(c2 + vec2(11.4, 5.1))) - 0.5;
+            float d2 = length(f2 - j2 * 0.58);
+            float r2 = 0.10 + hash21(c2 + vec2(8.1, 17.5)) * 0.09;
+            float has2 = step(0.72, hash21(c2 + vec2(5.9, 21.8)));
+            float grav = smoothstep(r2 + 0.03, r2 - 0.03, d2) * has2 * 0.06 * shallow_t;
+
+            cobalt += ring1 + fill1 + grav;
+            black += ring1 * 0.28 + grav * 0.22;
         }
 
-        // 5. Sacred Spiral Basin floor resonance halo around the Sunken Stone Ring!
+        // 4. Sacred Spiral Basin floor resonance halo around the Sunken Stone Ring!
         float bd = length(wp - u_basin_info.xy);
         float eye_r = max(u_basin_info.z, 0.5);
         if (bd < eye_r * 2.2) {
             float ring_glow = exp(-pow((bd - eye_r * 0.78) / 0.28, 2.0));
             float center_glow = exp(-(bd * bd) / (eye_r * eye_r * 0.45));
-            float resonance = 0.12 + eye_charge * 0.65 + awake_pulse * 0.95 + win_clear * 0.35;
-            cobalt = max(cobalt - ring_glow * resonance * 0.22, 0.10);
-            vermilion += (ring_glow * 0.45 + center_glow * 0.22) * resonance;
+            float resonance = 0.14 + eye_charge * 0.68 + awake_pulse * 0.95 + win_clear * 0.35;
+            cobalt = max(cobalt - ring_glow * resonance * 0.26, 0.10);
+            vermilion += (ring_glow * 0.52 + center_glow * 0.26) * resonance;
         }
 
-        // 6. Cast shadows projected onto the sculpted floor (softening gracefully at abyssal depths).
-        float floor_shadow = sample_shadow(v_light_space_pos, 2.35 + depth_t * 1.4);
-        float shadow_strength = mix(1.0, 0.48, depth_t);
+        // 5. Cast shadows projected onto the sculpted lakebed (softening through deeper water).
+        float floor_shadow = sample_shadow(v_light_space_pos, 2.25 + depth_t * 1.6);
+        float shadow_strength = mix(1.0, 0.32, depth_t);
         cobalt += floor_shadow * 0.42 * shadow_strength;
-        black += floor_shadow * 0.16 * shadow_strength;
+        black += floor_shadow * 0.18 * shadow_strength;
         vermilion += smoothstep(0.08, 0.45, floor_shadow)
             * (1.0 - smoothstep(0.45, 0.90, floor_shadow))
             * 0.075 * shadow_strength;
+
+        // 6. Luminous Lantern fish ember pools dancing across terraced shelves & silt below!
+        if (lantern_glow > 0.01) {
+            cobalt = max(cobalt - lantern_glow * 0.38, 0.08);
+            black = max(black - lantern_glow * 0.24, 0.02);
+            vermilion += lantern_glow * (0.28 + slope_steep * 0.26 + caust * 0.12);
+        }
 
         // 7. Soft underwater caustic echo of active pond ripples projected down onto the bed!
         for (int i = 0; i < 16; i++) {
@@ -659,30 +947,49 @@ void main() {
             vec4 pb = u_pond_ripples_b[i];
             float t = pa.z;
             float max_t = max(pb.x, 0.05);
-            if (t >= 0.0 && t < max_t && pb.z > 0.5) {
+            if (t >= 0.0 && t < max_t && pb.z > 0.5 && pb.z < 1.5) {
                 float dist = length(wp - pa.xy);
                 float r_wave = t * pa.w;
                 float norm_t = t / max_t;
                 float fade = (1.0 - norm_t) * (1.0 - norm_t) * pb.y * 0.35;
                 float band = exp(-pow((dist - r_wave) / (0.24 + t * 0.08), 2.0));
-                if (pb.z < 1.5) {
-                    vermilion += band * fade * 0.55;
-                } else {
-                    cobalt = max(cobalt - band * fade * 0.35, 0.05);
-                    vermilion += band * fade * 0.35;
-                }
+                vermilion += band * fade * 0.55;
             }
         }
 
-        // Subtle warm paper specks so the pond bed feels authentically risograph-printed.
+        // Subtle warm paper specks so sunlit shoals feel authentically risograph-printed.
         float dust_v = organic_noise(wp * 4.4 + vec2(27.2, 11.8))
             * organic_noise(wp * 13.8 + vec2(8.6, 21.4));
-        vermilion += smoothstep(0.66, 0.88, dust_v) * (0.07 * shallow_t + 0.025);
+        vermilion += smoothstep(0.66, 0.88, dust_v) * (0.07 * shallow_t + 0.02);
+
+        // 8. Volumetric risographic murky extinction across the lakebed!
+        // Shallow bars remain bright warm cotton; deep channels & Spiral Basins vanish into rich velvety indigo-plum!
+        float deep_abyss = smoothstep(0.38, 1.0, murk);
+        float abyss_cobalt = mix(0.64, 0.91, deep_abyss);
+        float abyss_black = mix(0.10, 0.44, deep_abyss);
+        float abyss_vermilion = mix(0.05, 0.09, deep_abyss);
+
+        cobalt = mix(cobalt, abyss_cobalt, murk * 0.94);
+        cobalt = clamp(cobalt + silt_veil * 0.11, 0.0, 0.96);
+        vermilion = mix(vermilion, abyss_vermilion, murk * 0.90);
+        black = mix(black, abyss_black, murk * 0.90);
+
+        // 9. Face-6 Deep Bell sonar bathymetry etch: briefly prints glowing contours of unseen shelves & abyss!
+        if (sonar_etch > 0.02) {
+            float ridge_reveal = (0.28 + contour_line * 0.65 + slope_steep * 0.72) * sonar_etch;
+            cobalt = max(cobalt - ridge_reveal * 0.42, 0.14);
+            vermilion = clamp(vermilion + ridge_reveal * 0.72, 0.0, 1.0);
+            black = max(black - ridge_reveal * 0.25, 0.04);
+        }
     }
 
     out_inks = vec4(clamp(cobalt, 0.0, 1.0), clamp(vermilion, 0.0, 1.0), clamp(black, 0.0, 1.0), mask);
 
-    vec3 vn = normalize(v_view_normal) * 0.5 + 0.5;
-    float norm_depth = clamp((v_view_depth - 0.2) / 18.5, 0.0, 1.0);
-    out_normal_depth = vec4(vn, norm_depth);
+    // Depth-dissolved normal/depth buffer: crisp edges in shallows & sonar/lantern light,
+    // dissolving cleanly toward neutral flat depth (1.0) so deep outlines vanish into the unseen!
+    vec3 raw_vn = normalize(v_view_normal);
+    vec3 dissolved_vn = normalize(mix(vec3(0.0, 0.0, 1.0), raw_vn, edge_vis));
+    float raw_depth = clamp((v_view_depth - 0.2) / 22.0, 0.0, 1.0);
+    float dissolved_depth = mix(1.0, raw_depth, edge_vis);
+    out_normal_depth = vec4(dissolved_vn * 0.5 + 0.5, dissolved_depth);
 }

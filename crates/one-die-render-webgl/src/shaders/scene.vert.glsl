@@ -27,32 +27,53 @@ out vec3 v_local_pos;
 out float v_face_id;
 out vec4 v_light_space_pos;
 
-// Exact match with `pond_field::bed_y_with_basin` so kelp, stone ring, and floor align seamlessly.
+// Exact match with `pond_field::bed_y_with_basin` so flora, stone ring, and floor align seamlessly.
 float eval_bed_y(vec2 wp, vec4 basin) {
-    float w1 = sin(wp.x * 0.145 + wp.y * 0.085 + 0.4)
-        * cos(wp.y * 0.135 - wp.x * 0.075 + 1.1);
-    float w2 = sin(wp.x * 0.27 - wp.y * 0.22 + 2.3) * 0.55
-        + cos(wp.x * 0.11 + wp.y * 0.29 - 0.8) * 0.45;
-    float raw = 0.5 + 0.34 * w1 + 0.18 * w2;
+    float warp_x = sin(wp.y * 0.125 + 0.6) * 1.85 + cos(wp.x * 0.082 - 1.3) * 1.15;
+    float warp_z = cos(wp.x * 0.118 - 0.9) * 1.85 + sin(wp.y * 0.091 + 0.7) * 1.15;
+    vec2 ww = wp + vec2(warp_x, warp_z);
 
-    float shelf = smoothstep(0.30, 0.72, raw);
-    float y = -1.95 - shelf * 2.55;
+    float w1 = sin(ww.x * 0.135 + ww.y * 0.075 + 0.4)
+        * cos(ww.y * 0.125 - ww.x * 0.068 + 1.1);
+    float w2 = sin(ww.x * 0.25 - ww.y * 0.21 + 2.3) * 0.55
+        + cos(ww.x * 0.105 + ww.y * 0.28 - 0.8) * 0.45;
+    float raw = 0.5 + 0.36 * w1 + 0.20 * w2;
+
+    float shelf = smoothstep(0.24, 0.78, raw);
+    float st = shelf * 3.0;
+    float si = floor(st);
+    float sf = st - si;
+    float terraced = (si + smoothstep(0.20, 0.80, sf)) / 3.0;
+    float y = -1.78 - terraced * 3.10;
+
+    float ch_phase = (wp.x * 0.102 - wp.y * 0.086 + 0.55)
+        + sin(wp.y * 0.074 + wp.x * 0.042 + 0.9) * 1.35
+        + cos(wp.x * 0.185 + wp.y * 0.155 - 1.2) * 0.38;
+    float ch_ridge = abs(sin(ch_phase));
+    float channel_cut = 1.0 - smoothstep(0.06, 0.38, ch_ridge);
+    float dc = ch_ridge - 0.44;
+    float channel_bank = exp(-(dc * dc) / (0.16 * 0.16)) * 0.24;
+    y += channel_bank;
+    y -= channel_cut * 2.25;
 
     float origin_d = length(wp);
-    float start_shoal = 1.0 - smoothstep(3.2, 7.6, origin_d);
-    y = y + (-2.05 - y) * start_shoal * 0.88;
+    float start_shoal = 1.0 - smoothstep(2.9, 6.8, origin_d);
+    y = y + (-1.92 - y) * start_shoal * 0.90;
 
     float bd = length(wp - basin.xy);
-    float outer_bowl = 1.0 - smoothstep(basin.z * 1.45, basin.z * 4.2, bd);
-    float inner_pit = 1.0 - smoothstep(basin.z * 0.45, basin.z * 1.75, bd);
-    float dr = bd - basin.z * 3.15;
-    float rim_w = basin.z * 1.15;
-    float rim_bump = exp(-(dr * dr) / max(rim_w * rim_w, 0.1)) * 0.34;
+    float outer_bowl = 1.0 - smoothstep(basin.z * 1.45, basin.z * 4.35, bd);
+    float inner_pit = 1.0 - smoothstep(basin.z * 0.42, basin.z * 1.85, bd);
+    float dr = bd - basin.z * 3.20;
+    float rim_w = basin.z * 1.05;
+    float rim_bump = exp(-(dr * dr) / max(rim_w * rim_w, 0.1)) * 0.46;
     y += rim_bump;
-    y -= outer_bowl * 1.85 + inner_pit * 1.15;
+    y -= outer_bowl * 2.55 + inner_pit * 2.15;
 
-    float micro = sin(wp.x * 0.82 + 0.7) * cos(wp.y * 0.76 - 1.2) * 0.08;
-    return clamp(y + micro, -6.15, -1.65);
+    float mound = sin(ww.x * 0.54 + 0.4) * cos(ww.y * 0.49 - 0.8) * 0.14;
+    float ripple = sin(wp.x * 1.15 + wp.y * 0.62 + 0.7)
+        * cos(wp.y * 1.02 - wp.x * 0.58 - 1.2)
+        * 0.065;
+    return clamp(y + mound + ripple, -8.60, -1.45);
 }
 
 // Exact match with `pond_field::surface_height` for living surface-tension swells.

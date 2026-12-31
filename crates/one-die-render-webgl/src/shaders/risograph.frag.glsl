@@ -114,33 +114,37 @@ void main() {
     float px_scale = clamp(min(u_resolution.x, u_resolution.y) / 720.0, 0.75, 2.2);
     float jolt_px = u_impact_jolt * 3.8;
 
-    // Independent ink-plate misregistration vectors (classic risograph drum slip).
-    vec2 cobalt_off = (vec2(-1.65, -1.15)
+    vec4 center_sample = texture(u_scene_inks, v_uv);
+    float die_mask = center_sample.a;
+    float scene_depth = texture(u_scene_normal_depth, v_uv).a;
+    // Deeper murky water gently widens risograph plate drift (thick-water refraction) and softens ink lines.
+    float deep_t = smoothstep(0.36, 0.94, scene_depth) * (1.0 - smoothstep(0.85, 0.98, die_mask));
+    float depth_drift = deep_t * 0.85;
+
+    // Independent ink-plate misregistration vectors (classic risograph drum slip + aqueous depth drift).
+    vec2 cobalt_off = (vec2(-1.65 - depth_drift, -1.15 - depth_drift * 0.45)
         + vec2(sin(slow_breath), cos(slow_breath * 0.73)) * 0.55
         + vec2(-jolt_px, -jolt_px * 0.6)) * px_scale * texel;
 
-    vec2 vermilion_off = (vec2(1.85, 1.25)
+    vec2 vermilion_off = (vec2(1.85 + depth_drift * 0.85, 1.25 + depth_drift * 0.55)
         + vec2(cos(slow_breath * 0.91), sin(slow_breath * 1.13)) * 0.60
         + vec2(jolt_px * 0.9, jolt_px * 0.7)) * px_scale * texel;
 
     vec2 black_off = (vec2(0.25, -0.35)
         + vec2(sin(slow_breath * 0.5 + 1.2), cos(slow_breath * 0.6)) * 0.20) * px_scale * texel;
 
-    vec4 center_sample = texture(u_scene_inks, v_uv);
-    float die_mask = center_sample.a;
-
     float cobalt_raw = texture(u_scene_inks, clamp(v_uv + cobalt_off, 0.0, 1.0)).r;
     float vermilion_raw = texture(u_scene_inks, clamp(v_uv + vermilion_off, 0.0, 1.0)).g;
     float black_raw = texture(u_scene_inks, clamp(v_uv + black_off, 0.0, 1.0)).b;
 
-    // Hand-inked living contour outlines.
+    // Hand-inked living contour outlines: crisp charcoal in shallows, dissolving into soft cobalt in murk.
     float edge = detect_ink_edges(v_uv, texel * px_scale, boil_step);
     float edge_grain = 0.75 + 0.35 * value_noise(frag_px * 0.14 + vec2(boil_step * 7.1, boil_step * 2.9));
     float ink_line = edge * edge_grain;
 
-    // Feed living outlines into the Soy Black plate and faintly into Cobalt for rich print depth.
-    black_raw = clamp(max(black_raw, ink_line * 0.88), 0.0, 1.0);
-    cobalt_raw = clamp(max(cobalt_raw, ink_line * 0.28), 0.0, 1.0);
+    // Feed living outlines into the Soy Black plate and Cobalt plate with depth-dissolved charcoal softening.
+    black_raw = clamp(max(black_raw, ink_line * mix(0.88, 0.30, deep_t)), 0.0, 1.0);
+    cobalt_raw = clamp(max(cobalt_raw, ink_line * mix(0.28, 0.62, deep_t)), 0.0, 1.0);
 
     // Halftone dot spacing scaled to display density.
     float dot_cell = 4.2 * px_scale;
