@@ -16,7 +16,7 @@ const DIE_FOOTPRINT_RADIUS: f32 = 0.42;
 
 const GRAVITY: f32 = -24.0;
 const INV_MASS: f32 = 1.0;
-/// Solid unit cube inertia I = (1/6) m L^2 => inv_inertia = 6.0.
+/// Solid unit cube inertia I = (1/6) m L^2 => `inv_inertia` = 6.0.
 const INV_INERTIA: f32 = 6.0;
 const FRICTION_MU: f32 = 0.54;
 const AIR_LINEAR_DAMP: f32 = 0.12;
@@ -79,11 +79,13 @@ pub struct TableWave {
 }
 
 /// Simple deterministic PRNG seeded from OS / browser crypto randomness via `getrandom`.
+#[derive(Debug)]
 pub struct Rng {
     state: u64,
 }
 
 impl Rng {
+    #[must_use]
     pub fn from_entropy() -> Self {
         let mut bytes = [0u8; 8];
         if getrandom::getrandom(&mut bytes).is_ok() {
@@ -98,7 +100,8 @@ impl Rng {
         }
     }
 
-    pub fn from_seed(seed: u64) -> Self {
+    #[must_use]
+    pub const fn from_seed(seed: u64) -> Self {
         Self {
             state: if seed == 0 {
                 0x9E37_79B9_7F4A_7C15
@@ -108,7 +111,7 @@ impl Rng {
         }
     }
 
-    pub fn next_u64(&mut self) -> u64 {
+    pub const fn next_u64(&mut self) -> u64 {
         // SplitMix64
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
@@ -128,6 +131,7 @@ impl Rng {
     }
 }
 
+#[derive(Debug)]
 pub struct DiePhysics {
     pub position: Vec3,
     pub velocity: Vec3,
@@ -154,10 +158,12 @@ pub struct DiePhysics {
 }
 
 impl DiePhysics {
+    #[must_use]
     pub fn new() -> Self {
         Self::with_rng(Rng::from_entropy())
     }
 
+    #[must_use]
     pub fn with_rng(rng: Rng) -> Self {
         // Start resting heroically with Face 1 (vermilion ace) up, rotated slightly so 1, 2, 3 all show.
         let initial_yaw = Quat::from_rotation_y(-0.22);
@@ -231,6 +237,10 @@ impl DiePhysics {
     /// - Side face tap: inward horizontal shove + rigid-body `r × J` torque (yaw spin on side edges,
     ///   topspin/backspin on upper/lower edges, upward scoop when tapped low).
     /// - Airborne tap: blends additively with existing momentum for responsive mid-air slaps.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing tap impulse handler; slated for decomposition"
+    )]
     pub fn tap_die(&mut self, world_point: Vec3, world_normal: Vec3) -> TossFeedback {
         let was_resting = self.is_resting;
         self.roll_count += 1;
@@ -465,12 +475,16 @@ impl DiePhysics {
 
     /// Advances simulation by `dt` seconds, updating the living pond ecosystem beneath the
     /// water-skin when impacts, tap-waves, and settled rolls occur.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pre-existing rigid-body and water-skin step loop; slated for decomposition"
+    )]
     pub fn step_with_world(&mut self, dt: f32, mut world: Option<&mut WorldState>) -> StepEvents {
         let dt = dt.clamp(0.0, 0.05);
         self.elapsed_sec += dt;
         let mut events = StepEvents::default();
 
-        let calmness = world.as_deref().map(|w| w.calmness).unwrap_or(0.65);
+        let calmness = world.as_deref().map_or(0.65, |w| w.calmness);
 
         // Age existing surface impact ink ripples.
         for r in &mut self.ripples {
@@ -559,6 +573,11 @@ impl DiePhysics {
         }
 
         // Keep sub_dt <= 1/360 s regardless of display refresh rate or slow software WebGL frames.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "dt is clamped to [0.0, 0.05], so (dt * 360.0).ceil() is in [0, 18]"
+        )]
         let substeps = ((dt * 360.0).ceil() as usize).clamp(SUBSTEPS, 20);
         let sub_dt = dt / substeps as f32;
         let inner = DIE_HALF_SIZE - DIE_BEVEL_RADIUS;
@@ -696,10 +715,7 @@ impl DiePhysics {
 
                         if impact_speed > 0.75 {
                             let intensity = ((impact_speed - 0.5) / 9.5).clamp(0.08, 1.0);
-                            if strongest_impact
-                                .map(|prev| intensity > prev.intensity)
-                                .unwrap_or(true)
-                            {
+                            if strongest_impact.is_none_or(|prev| intensity > prev.intensity) {
                                 strongest_impact = Some(ImpactEvent {
                                     position: contact_world,
                                     intensity,
@@ -840,6 +856,7 @@ impl DiePhysics {
     }
 
     /// Returns the face value (1..=6) currently pointing most upward.
+    #[must_use]
     pub fn top_face(&self) -> u8 {
         let mut best_val = 1;
         let mut best_dot = -2.0_f32;
@@ -854,6 +871,7 @@ impl DiePhysics {
     }
 
     /// Returns the top face's in-plane yaw angle (radians around +Y, matching `Quat::from_rotation_y`).
+    #[must_use]
     pub fn top_face_yaw(&self) -> f32 {
         let mut best_right = Vec3::X;
         let mut best_dot = -2.0_f32;

@@ -22,9 +22,14 @@ pub struct SpiralBasin {
 
 impl SpiralBasin {
     /// Unique stable identifier for tracking basin awakenings across an infinite pond.
+    #[must_use]
     pub fn id(&self) -> u64 {
-        let a = (self.cell.0 as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        let b = (self.cell.1 as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let a = i64::from(self.cell.0)
+            .cast_unsigned()
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let b = i64::from(self.cell.1)
+            .cast_unsigned()
+            .wrapping_mul(0xBF58_476D_1CE4_E5B9);
         a ^ b.rotate_left(27) ^ 0xA5A5_5A5A_1234_5678
     }
 }
@@ -67,17 +72,17 @@ fn hash21(x: f32, z: f32) -> f32 {
     }
 }
 
-fn value_noise(p: Vec2) -> f32 {
-    let i = p.floor();
-    let f = p - i;
-    let u = f * f * (Vec2::splat(3.0) - f * 2.0);
-    let a = hash21(i.x, i.y);
-    let b = hash21(i.x + 1.0, i.y);
-    let c = hash21(i.x, i.y + 1.0);
-    let d = hash21(i.x + 1.0, i.y + 1.0);
-    let ab = a + (b - a) * u.x;
-    let cd = c + (d - c) * u.x;
-    ab + (cd - ab) * u.y
+fn value_noise(pos: Vec2) -> f32 {
+    let cell = pos.floor();
+    let frac = pos - cell;
+    let smooth = frac * frac * (Vec2::splat(3.0) - frac * 2.0);
+    let c00 = hash21(cell.x, cell.y);
+    let c10 = hash21(cell.x + 1.0, cell.y);
+    let c01 = hash21(cell.x, cell.y + 1.0);
+    let c11 = hash21(cell.x + 1.0, cell.y + 1.0);
+    let bottom = c00 + (c10 - c00) * smooth.x;
+    let top = c01 + (c11 - c01) * smooth.x;
+    bottom + (top - bottom) * smooth.y
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -86,8 +91,10 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 }
 
 /// Deterministic basin inside macro-cell `(cx, cz)`.
-/// Cell `(0, 0)` always places the first Spiral Basin ~11.6 units away from the starting sunlit shallows
-/// so a wandering player discovers a drop-off and basin within ~10–15 natural rolls.
+///
+/// Cell `(0, 0)` always places the first Spiral Basin ~11.6 units away from the starting sunlit
+/// shallows so a wandering player discovers a drop-off and basin within ~10–15 natural rolls.
+#[must_use]
 pub fn basin_in_cell(cx: i32, cz: i32) -> SpiralBasin {
     if cx == 0 && cz == 0 {
         return SpiralBasin {
@@ -119,11 +126,11 @@ pub fn basin_in_cell(cx: i32, cz: i32) -> SpiralBasin {
 }
 
 /// Finds the nearest Spiral Basin to `pos_xz` across the infinite pond.
+#[must_use]
 pub fn nearest_basin(pos_xz: Vec2) -> SpiralBasin {
-    let base_cx = (pos_xz.x / BASIN_CELL_SIZE).round() as i32;
-    let base_cz = (pos_xz.y / BASIN_CELL_SIZE).round() as i32;
+    let (cell_x, cell_z) = cell_coords(pos_xz);
 
-    let mut best = basin_in_cell(base_cx, base_cz);
+    let mut best = basin_in_cell(cell_x, cell_z);
     let mut best_d2 = pos_xz.distance_squared(best.center);
 
     for dz in -1..=1 {
@@ -131,7 +138,7 @@ pub fn nearest_basin(pos_xz: Vec2) -> SpiralBasin {
             if dx == 0 && dz == 0 {
                 continue;
             }
-            let cand = basin_in_cell(base_cx + dx, base_cz + dz);
+            let cand = basin_in_cell(cell_x + dx, cell_z + dz);
             let d2 = pos_xz.distance_squared(cand.center);
             if d2 < best_d2 {
                 best = cand;
@@ -149,6 +156,7 @@ pub fn nearest_basin(pos_xz: Vec2) -> SpiralBasin {
 /// - Sunlit shallows (`-1.85` to `-2.5`): around the starting shelf and meandering shoals.
 /// - Drop-off shelves (`-2.5` to `-4.7`): distinct steeper underwater terraces.
 /// - Deep indigo basins (`-4.7` to `-6.15`): abyssal troughs and Spiral Basin bowls.
+#[must_use]
 pub fn bed_y_with_basin(pos_xz: Vec2, basin: SpiralBasin) -> f32 {
     // Low-frequency smooth organic shoals & deep channels (matching GLSL trig/harmonic field).
     let w1 = (pos_xz.x * 0.145 + pos_xz.y * 0.085 + 0.4).sin()
@@ -182,12 +190,14 @@ pub fn bed_y_with_basin(pos_xz: Vec2, basin: SpiralBasin) -> f32 {
 }
 
 /// Convenience wrapper sampling `bed_y` using the nearest Spiral Basin.
+#[must_use]
 pub fn bed_y(pos_xz: Vec2) -> f32 {
     let basin = nearest_basin(pos_xz);
     bed_y_with_basin(pos_xz, basin)
 }
 
 /// Normalized depth metric at `pos_xz`: `0.0` = sunlit shallows (`y >= -2.1`), `1.0` = deep basin (`y <= -5.6`).
+#[must_use]
 pub fn depth_norm(pos_xz: Vec2) -> f32 {
     let y = bed_y(pos_xz);
     ((-y - 2.05) / 3.65).clamp(0.0, 1.0)
@@ -195,6 +205,7 @@ pub fn depth_norm(pos_xz: Vec2) -> f32 {
 
 /// Spatial gradient `∇bed_y(x, z)` pointing toward *shallower* water.
 /// Its magnitude spikes sharply along submerged drop-offs so koi can sense and pace along shelves!
+#[must_use]
 pub fn bed_gradient(pos_xz: Vec2) -> Vec2 {
     let eps = 0.35;
     let basin = nearest_basin(pos_xz);
@@ -208,6 +219,7 @@ pub fn bed_gradient(pos_xz: Vec2) -> Vec2 {
 }
 
 /// Evaluates the weird-attractor push-and-pull flow field at `pos_xz`.
+#[must_use]
 pub fn attractor_flow(pos_xz: Vec2, time: f32) -> AttractorSample {
     let basin = nearest_basin(pos_xz);
     let to_center = basin.center - pos_xz;
@@ -254,8 +266,10 @@ pub fn attractor_flow(pos_xz: Vec2, time: f32) -> AttractorSample {
 }
 
 /// Living water-skin vertical swell height `y` around `0.0`.
-/// Gentle and organic so the resting die visibly breathes on surface tension;
-/// flattens to mirror-calm inside a Spiral Basin's Quiet Eye and grows slightly choppier when rushed.
+///
+/// Gentle and organic so the resting die visibly breathes on surface tension; flattens to
+/// mirror-calm inside a Spiral Basin's Quiet Eye and grows slightly choppier when rushed.
+#[must_use]
 pub fn surface_height(pos_xz: Vec2, time: f32, calmness: f32) -> f32 {
     let basin = nearest_basin(pos_xz);
     let bd = pos_xz.distance(basin.center);
@@ -278,6 +292,7 @@ pub fn surface_height(pos_xz: Vec2, time: f32, calmness: f32) -> f32 {
 }
 
 /// Approximate upward unit normal of the living water-skin at `(pos_xz, time)`.
+#[must_use]
 pub fn surface_normal(pos_xz: Vec2, time: f32, calmness: f32) -> Vec3 {
     let eps = 0.18;
     let hx = (surface_height(pos_xz + Vec2::new(eps, 0.0), time, calmness)
@@ -291,6 +306,7 @@ pub fn surface_normal(pos_xz: Vec2, time: f32, calmness: f32) -> Vec3 {
 }
 
 /// Subtle organic noise helper exported for world-space micro-variations.
+#[must_use]
 pub fn organic_field_noise(pos_xz: Vec2) -> f32 {
     let n1 = value_noise(pos_xz * 0.35);
     let n2 = value_noise(pos_xz * 0.85 + Vec2::new(7.3, 13.1));
@@ -298,6 +314,11 @@ pub fn organic_field_noise(pos_xz: Vec2) -> f32 {
 }
 
 /// Macro-region cell coordinates containing `pos_xz` (aligned with `BASIN_CELL_SIZE`).
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "world XZ positions stay well within i32 macro-cell bounds"
+)]
 pub fn cell_coords(pos_xz: Vec2) -> (i32, i32) {
     (
         (pos_xz.x / BASIN_CELL_SIZE).round() as i32,
@@ -306,11 +327,17 @@ pub fn cell_coords(pos_xz: Vec2) -> (i32, i32) {
 }
 
 /// Deterministic uniform `[0.0, 1.0)` value for placing native pond life in macro-cell `(cx, cz)`.
+#[must_use]
 pub fn region_hash(cx: i32, cz: i32, salt: u32) -> f32 {
-    let mut z = (cx as i64 as u64)
+    let mut z = i64::from(cx)
+        .cast_unsigned()
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        .wrapping_add((cz as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
-        .wrapping_add((salt as u64).wrapping_mul(0x94D0_49BB_1331_11EB))
+        .wrapping_add(
+            i64::from(cz)
+                .cast_unsigned()
+                .wrapping_mul(0xBF58_476D_1CE4_E5B9),
+        )
+        .wrapping_add(u64::from(salt).wrapping_mul(0x94D0_49BB_1331_11EB))
         ^ 0x51A7_C0DE_1234_5678;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -366,8 +393,7 @@ mod tests {
         let outer = attractor_flow(outer_pos, 1.0);
         assert!(
             outer.outer_pull > 0.25,
-            "outer ring should pull gently inward: {:?}",
-            outer
+            "outer ring should pull gently inward: {outer:?}"
         );
         assert!(outer.in_eye < 0.05);
 
@@ -376,8 +402,7 @@ mod tests {
         let rim = attractor_flow(rim_pos, 1.0);
         assert!(
             rim.rim_push > 0.80,
-            "inner rim should provide soft orbital push: {:?}",
-            rim
+            "inner rim should provide soft orbital push: {rim:?}"
         );
         assert!(
             rim.flow_xz.y.abs() > rim.flow_xz.x.abs(),
