@@ -297,6 +297,27 @@ pub fn organic_field_noise(pos_xz: Vec2) -> f32 {
     n1 * 0.65 + n2 * 0.35
 }
 
+/// Macro-region cell coordinates containing `pos_xz` (aligned with `BASIN_CELL_SIZE`).
+pub fn cell_coords(pos_xz: Vec2) -> (i32, i32) {
+    (
+        (pos_xz.x / BASIN_CELL_SIZE).round() as i32,
+        (pos_xz.y / BASIN_CELL_SIZE).round() as i32,
+    )
+}
+
+/// Deterministic uniform `[0.0, 1.0)` value for placing native pond life in macro-cell `(cx, cz)`.
+pub fn region_hash(cx: i32, cz: i32, salt: u32) -> f32 {
+    let mut z = (cx as i64 as u64)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add((cz as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
+        .wrapping_add((salt as u64).wrapping_mul(0x94D0_49BB_1331_11EB))
+        ^ 0x51A7_C0DE_1234_5678;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    ((z >> 40) as f32) / ((1u32 << 24) as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
