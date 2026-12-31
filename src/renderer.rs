@@ -7,15 +7,21 @@ use web_sys::{
 };
 
 use crate::camera::DieCamera;
-use crate::die_mesh::{build_die_mesh, build_table_mesh, DieMesh, VERTEX_STRIDE_FLOATS};
+use crate::die_mesh::{build_die_mesh, DieMesh, VERTEX_STRIDE_FLOATS};
 use crate::physics::{DiePhysics, MAX_RIPPLES, MAX_TABLE_WAVES};
-use crate::world::{CreatureKind, WorldState, GLASS_PANE_Y, MAX_POND_RIPPLES, POND_BED_Y};
+use crate::pond_field::bed_y;
+use crate::world::{CreatureKind, WorldState, MAX_POND_RIPPLES, MAX_SURFACE_DIMPLES};
 use crate::world_meshes::{
-    build_bubble_mesh, build_glass_mesh, build_kelp_mesh, build_koi_mesh, build_leviathan_mesh,
-    build_lily_pad_mesh, build_minnow_mesh, build_pellet_mesh, build_turtle_mesh,
+    build_bubble_mesh, build_kelp_mesh, build_koi_mesh, build_leviathan_mesh, build_lily_pad_mesh,
+    build_minnow_mesh, build_pellet_mesh, build_pond_bed_mesh, build_stone_ring_mesh,
+    build_turtle_mesh, build_water_skin_mesh,
 };
 
 const SHADOW_MAP_SIZE: i32 = 1024;
+const POND_BED_HALF_EXTENT: f32 = 22.0;
+const POND_BED_SEGMENTS: usize = 56;
+const WATER_SKIN_HALF_EXTENT: f32 = 18.0;
+const WATER_SKIN_SEGMENTS: usize = 40;
 
 const SHADOW_VERT: &str = include_str!("shaders/shadow.vert.glsl");
 const SHADOW_FRAG: &str = include_str!("shaders/shadow.frag.glsl");
@@ -43,6 +49,9 @@ struct SceneUniforms {
     model: Option<WebGlUniformLocation>,
     light_vp: Option<WebGlUniformLocation>,
     anim_params: Option<WebGlUniformLocation>,
+    basin_info: Option<WebGlUniformLocation>,
+    water_fx: Option<WebGlUniformLocation>,
+    surface_dimples: Option<WebGlUniformLocation>,
     shadow_map: Option<WebGlUniformLocation>,
     light_dir: Option<WebGlUniformLocation>,
     camera_pos: Option<WebGlUniformLocation>,
@@ -89,7 +98,8 @@ pub struct RisographRenderer {
 
     die_mesh: MeshGpu,
     pond_bed_mesh: MeshGpu,
-    glass_mesh: MeshGpu,
+    water_skin_mesh: MeshGpu,
+    stone_ring_mesh: MeshGpu,
     koi_mesh: MeshGpu,
     minnow_mesh: MeshGpu,
     turtle_mesh: MeshGpu,
@@ -121,6 +131,9 @@ impl RisographRenderer {
             model: gl.get_uniform_location(&scene_program, "u_model"),
             light_vp: gl.get_uniform_location(&scene_program, "u_light_vp"),
             anim_params: gl.get_uniform_location(&scene_program, "u_anim_params"),
+            basin_info: gl.get_uniform_location(&scene_program, "u_basin_info"),
+            water_fx: gl.get_uniform_location(&scene_program, "u_water_fx"),
+            surface_dimples: gl.get_uniform_location(&scene_program, "u_surface_dimples[0]"),
             shadow_map: gl.get_uniform_location(&scene_program, "u_shadow_map"),
             light_dir: gl.get_uniform_location(&scene_program, "u_light_dir"),
             camera_pos: gl.get_uniform_location(&scene_program, "u_camera_pos"),
@@ -197,8 +210,15 @@ impl RisographRenderer {
             .ok_or("failed to create fullscreen VAO")?;
 
         let die_mesh = upload_mesh(&gl, &build_die_mesh())?;
-        let pond_bed_mesh = upload_mesh(&gl, &build_table_mesh(36.0))?;
-        let glass_mesh = upload_mesh(&gl, &build_glass_mesh(34.0))?;
+        let pond_bed_mesh = upload_mesh(
+            &gl,
+            &build_pond_bed_mesh(POND_BED_HALF_EXTENT, POND_BED_SEGMENTS),
+        )?;
+        let water_skin_mesh = upload_mesh(
+            &gl,
+            &build_water_skin_mesh(WATER_SKIN_HALF_EXTENT, WATER_SKIN_SEGMENTS),
+        )?;
+        let stone_ring_mesh = upload_mesh(&gl, &build_stone_ring_mesh())?;
         let koi_mesh = upload_mesh(&gl, &build_koi_mesh())?;
         let minnow_mesh = upload_mesh(&gl, &build_minnow_mesh())?;
         let turtle_mesh = upload_mesh(&gl, &build_turtle_mesh())?;
@@ -230,7 +250,8 @@ impl RisographRenderer {
             fullscreen_vao,
             die_mesh,
             pond_bed_mesh,
-            glass_mesh,
+            water_skin_mesh,
+            stone_ring_mesh,
             koi_mesh,
             minnow_mesh,
             turtle_mesh,
@@ -334,22 +355,41 @@ impl RisographRenderer {
         let aspect = self.width as f32 / self.height.max(1) as f32;
         let focus_xz = Vec2::new(camera.focus.x, camera.focus.z);
 
-        // Warm high key light from upper-left-front casting crisp shadows onto BOTH the glass
-        // pane (die only) and down onto the sunken pond floor (die + every swimming creature!).
+        // Warm high key light from upper-left-front casting crisp shadows onto BOTH the living
+        // water-skin (die only) and down onto the sculpted bathymetry floor (die + creatures!).
         let light_dir = Vec3::new(-0.56, 1.0, 0.42).normalize();
-        let light_center = Vec3::new(camera.focus.x, -0.5, camera.focus.z);
-        let light_pos = light_center + light_dir * 11.0;
+        let light_center = Vec3::new(camera.focus.x, -1.6, camera.focus.z);
+        let light_pos = light_center + light_dir * 13.0;
         let light_view = Mat4::look_at_rh(light_pos, light_center, Vec3::Y);
-        let light_proj = Mat4::orthographic_rh_gl(-7.6, 7.6, -7.6, 7.6, 1.0, 24.0);
+        let light_proj = Mat4::orthographic_rh_gl(-9.5, 9.5, -9.5, 9.5, 1.0, 30.0);
         let light_vp = light_proj * light_view;
 
         let die_model = Mat4::from_rotation_translation(die.orientation, die.position);
-        let pond_bed_model =
-            Mat4::from_translation(Vec3::new(camera.focus.x, POND_BED_Y, camera.focus.z));
-        let glass_model =
-            Mat4::from_translation(Vec3::new(camera.focus.x, GLASS_PANE_Y, camera.focus.z));
 
-        // === PASS 1: SHADOW MAP (Die above glass + all underwater pond creatures & flora) ===
+        // Snap displaced grids to their exact vertex step so terrain & surface swells never swim!
+        let bed_step = (POND_BED_HALF_EXTENT * 2.0) / POND_BED_SEGMENTS as f32;
+        let bed_snap_x = (camera.focus.x / bed_step).floor() * bed_step;
+        let bed_snap_z = (camera.focus.z / bed_step).floor() * bed_step;
+        let pond_bed_model = Mat4::from_translation(Vec3::new(bed_snap_x, 0.0, bed_snap_z));
+
+        let skin_step = (WATER_SKIN_HALF_EXTENT * 2.0) / WATER_SKIN_SEGMENTS as f32;
+        let skin_snap_x = (camera.focus.x / skin_step).floor() * skin_step;
+        let skin_snap_z = (camera.focus.z / skin_step).floor() * skin_step;
+        let water_skin_model = Mat4::from_translation(Vec3::new(skin_snap_x, 0.0, skin_snap_z));
+
+        let basin = world.active_basin;
+        let basin_floor_y = bed_y(basin.center);
+        let stone_ring_scale = basin.eye_radius * 0.78;
+        let stone_ring_model = Mat4::from_scale_rotation_translation(
+            Vec3::new(stone_ring_scale, 1.05, stone_ring_scale),
+            glam::Quat::from_rotation_y(
+                (basin.cell.0 as f32 * 1.7 + basin.cell.1 as f32 * 2.9).sin(),
+            ),
+            Vec3::new(basin.center.x, basin_floor_y, basin.center.y),
+        );
+        let basin_near = basin.center.distance_squared(focus_xz) < 320.0;
+
+        // === PASS 1: SHADOW MAP (Die above surface + all underwater pond creatures & flora) ===
         gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.shadow_fbo));
         gl.viewport(0, 0, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
         gl.disable(GL::BLEND);
@@ -386,6 +426,22 @@ impl RisographRenderer {
             GL::UNSIGNED_INT,
             0,
         );
+
+        // Cast subtle monolith shadows inside the nearest Spiral Basin.
+        if basin_near {
+            gl.uniform_matrix4fv_with_f32_array(
+                self.shadow_uniforms.model.as_ref(),
+                false,
+                &stone_ring_model.to_cols_array(),
+            );
+            gl.bind_vertex_array(Some(&self.stone_ring_mesh.vao));
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                self.stone_ring_mesh.index_count,
+                GL::UNSIGNED_INT,
+                0,
+            );
+        }
 
         // Cast animated shadows for all nearby swimming pond creatures!
         for creature in &world.creatures {
@@ -494,7 +550,7 @@ impl RisographRenderer {
             );
         }
 
-        // === PASS 2: MRT SCENE (UNDERWATER POND + DIE, THEN TRANSLUCENT GLASS PANE) ===
+        // === PASS 2: MRT SCENE (SCULPTED AQUEOUS DEEP + DIE, THEN LIVING WATER-SKIN) ===
         gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.scene_fbo));
         let both_bufs = Array::of2(
             &JsValue::from(GL::COLOR_ATTACHMENT0),
@@ -549,6 +605,32 @@ impl RisographRenderer {
             self.scene_uniforms.settle_face.as_ref(),
             world.last_settled_face as f32,
         );
+        gl.uniform4f(
+            self.scene_uniforms.basin_info.as_ref(),
+            basin.center.x,
+            basin.center.y,
+            basin.eye_radius,
+            basin.spin,
+        );
+        gl.uniform4f(
+            self.scene_uniforms.water_fx.as_ref(),
+            world.calmness,
+            world.basin_eye_charge,
+            world.basin_awakening_pulse,
+            time,
+        );
+
+        let dimples = world.surface_dimples(focus_xz);
+        let mut dimples_flat = [0.0_f32; MAX_SURFACE_DIMPLES * 4];
+        for (i, d) in dimples.iter().enumerate() {
+            let base = i * 4;
+            dimples_flat[base] = d[0];
+            dimples_flat[base + 1] = d[1];
+            dimples_flat[base + 2] = d[2];
+            dimples_flat[base + 3] = d[3];
+        }
+        gl.uniform4fv_with_f32_array(self.scene_uniforms.surface_dimples.as_ref(), &dimples_flat);
+
         gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), 0.0, 0.0);
         gl.uniform4f(self.scene_uniforms.anim_params.as_ref(), 0.0, 0.0, 0.0, 0.0);
 
@@ -609,7 +691,8 @@ impl RisographRenderer {
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow_depth_tex));
         gl.uniform1i(self.scene_uniforms.shadow_map.as_ref(), 0);
 
-        // 2A. Draw sunken mystery pond bed (y = POND_BED_Y) with caustics & deep cast shadows.
+        // 2A. Draw sculpted 3D bathymetry pond floor (mode 4: shallows -> drop-off -> deep basin).
+        gl.uniform4f(self.scene_uniforms.anim_params.as_ref(), 0.0, 0.0, 0.0, 4.0);
         gl.uniform_matrix4fv_with_f32_array(
             self.scene_uniforms.model.as_ref(),
             false,
@@ -622,6 +705,25 @@ impl RisographRenderer {
             GL::UNSIGNED_INT,
             0,
         );
+        gl.uniform4f(self.scene_uniforms.anim_params.as_ref(), 0.0, 0.0, 0.0, 0.0);
+
+        // 2A-2. Draw weathered Sunken Stone Ring resting deep inside the nearest Spiral Basin!
+        if basin_near {
+            let ring_pulse = (world.basin_eye_charge * 0.65 + world.basin_awakening_pulse).min(1.0);
+            gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), ring_pulse, 0.25);
+            gl.uniform_matrix4fv_with_f32_array(
+                self.scene_uniforms.model.as_ref(),
+                false,
+                &stone_ring_model.to_cols_array(),
+            );
+            gl.bind_vertex_array(Some(&self.stone_ring_mesh.vao));
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                self.stone_ring_mesh.index_count,
+                GL::UNSIGNED_INT,
+                0,
+            );
+        }
 
         // 2B. Draw underwater habitats (swaying kelp groves & floating lotus lily pads).
         for hab in &world.habitats {
@@ -750,7 +852,7 @@ impl RisographRenderer {
             );
         }
 
-        // 2E. Draw sculpted hero 3D die ABOVE the glass pane (writes depth so glass never covers it).
+        // 2E. Draw sculpted hero 3D die ABOVE the water-skin (writes depth so surface never covers it).
         gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), 0.0, 0.0);
         gl.uniform_matrix4fv_with_f32_array(
             self.scene_uniforms.model.as_ref(),
@@ -765,7 +867,7 @@ impl RisographRenderer {
             0,
         );
 
-        // 2F. Draw translucent glass pane at y = GLASS_PANE_Y!
+        // 2F. Draw magical undulating water-skin (mode 5)!
         // Writes ONLY to COLOR_ATTACHMENT0 (ink plates) using premultiplied-alpha RGB blend,
         // leaving COLOR_ATTACHMENT1 (normal + depth) untouched so every underwater creature keeps
         // crisp living hand-inked Sobel contours!
@@ -778,15 +880,16 @@ impl RisographRenderer {
         gl.blend_func_separate(GL::ONE, GL::ONE_MINUS_SRC_ALPHA, GL::ZERO, GL::ONE);
         gl.depth_mask(false);
 
+        gl.uniform4f(self.scene_uniforms.anim_params.as_ref(), 0.0, 0.0, 0.0, 5.0);
         gl.uniform_matrix4fv_with_f32_array(
             self.scene_uniforms.model.as_ref(),
             false,
-            &glass_model.to_cols_array(),
+            &water_skin_model.to_cols_array(),
         );
-        gl.bind_vertex_array(Some(&self.glass_mesh.vao));
+        gl.bind_vertex_array(Some(&self.water_skin_mesh.vao));
         gl.draw_elements_with_i32(
             GL::TRIANGLES,
-            self.glass_mesh.index_count,
+            self.water_skin_mesh.index_count,
             GL::UNSIGNED_INT,
             0,
         );
