@@ -24,7 +24,7 @@ uniform vec4 u_basin_info;
 uniform vec4 u_water_fx;
 // Portal Face 5 Mirror Window + opposite-face resonance: xy = center xz, z = clarity (0..1), w = resonance (0..1).
 uniform vec4 u_portal_clarity;
-// Portal Face 4 Sunbeam Hearth + Face 3 Ink Rain: xy = hearth center xz, z = hearth_glow (0..1), w = rain_norm (0..1).
+// Portal Face 4 Warm Lantern Hearth + Face 3 Ink Rain: xy = hearth center xz, z = hearth_glow (0..1), w = rain_norm (0..1).
 uniform vec4 u_portal_hearth;
 // Portal Face 2 Twin Current: xy = center xz, zw = dir_xz * strength.
 uniform vec4 u_portal_current;
@@ -438,7 +438,7 @@ void main() {
             vermilion += (eye_charge * 0.32 + awake_pulse * 0.65) * eye_ring;
         }
 
-        // 2B. Portal Face Visuals on the Water-Skin (2 Current, 3 Ink Rain, 4 Sunbeam Hearth, 5 Mirror Window)!
+        // 2B. Portal Face Visuals on the Water-Skin (2 Current, 3 Ink Rain, 4 Warm Lantern Hearth, 5 Mirror Window)!
         float clarity_amt = clamp(u_portal_clarity.z, 0.0, 1.0);
         float res_pulse = clamp(u_portal_clarity.w, 0.0, 1.0);
         float hearth_amt = clamp(u_portal_hearth.z, 0.0, 1.0);
@@ -564,7 +564,7 @@ void main() {
                 // Face 1: Vermilion Offering
                 vermilion += ring * 0.66;
             } else if (u_settle_face > 3.5 && u_settle_face < 4.5) {
-                // Face 4: Sunbeam Hearth (warm vermilion + luminous paper veil)
+                // Face 4: Warm Lantern Hearth (warm vermilion + luminous paper veil)
                 vermilion += ring * 0.52;
                 veil_alpha = clamp(veil_alpha + ring * 0.28, 0.0, 0.78);
             } else if (u_settle_face > 4.5 && u_settle_face < 5.5) {

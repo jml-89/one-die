@@ -98,7 +98,7 @@ pub enum CreatureMood {
     Sheltering,
     /// Sprightly Minnow darting beneath Face-3 Ink Rain droplets to chase refracted light glints.
     Playful,
-    /// Creature drifting peacefully into Face-4's warm Sunbeam Hearth pool beneath the portal.
+    /// Creature drifting peacefully into Face-4's Warm Lantern Hearth cone & thermal updraft beneath the portal.
     Basking,
     /// Deep inhabitant (especially a solitary Leviathan) rising from the indigo floor in answer to Face-6's Deep Bell.
     Summoned,
@@ -264,7 +264,7 @@ pub struct PondHabitat {
     pub bob: f32,
     pub bob_vel: f32,
     pub pulse: f32,
-    /// 0..1 lotus fullness & flora vibrancy awakened by Face 4's Sunbeam Hearth.
+    /// 0..1 lotus fullness & flora vibrancy warmed by Face 4's Warm Lantern Hearth.
     pub bloom: f32,
     pub flora: FloraKind,
     pub has_lily_pad: bool,
