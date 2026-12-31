@@ -27,18 +27,29 @@ struct AppState {
     elapsed_sec: f32,
 }
 
+fn canvas_pixel_size(canvas: &HtmlCanvasElement, window: &Window) -> (u32, u32) {
+    let dpr = window.device_pixel_ratio().clamp(1.0, 2.0);
+    let css_w = f64::from(canvas.client_width().max(1));
+    let css_h = f64::from(canvas.client_height().max(1));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "css_w/css_h >= 1.0 and dpr is clamped to [1.0, 2.0], yielding bounded positive pixel dimensions"
+    )]
+    ((css_w * dpr).round() as u32, (css_h * dpr).round() as u32)
+}
+
 impl AppState {
     fn sync_canvas_size(&mut self) {
-        let dpr = self.window.device_pixel_ratio().clamp(1.0, 2.0);
-        let css_w = self.canvas.client_width().max(1) as f64;
-        let css_h = self.canvas.client_height().max(1) as f64;
-        let target_w = (css_w * dpr).round() as u32;
-        let target_h = (css_h * dpr).round() as u32;
+        let (target_w, target_h) = canvas_pixel_size(&self.canvas, &self.window);
 
         if self.canvas.width() != target_w || self.canvas.height() != target_h {
             self.canvas.set_width(target_w);
             self.canvas.set_height(target_h);
-            if let Err(err) = self.renderer.resize(target_w as i32, target_h as i32) {
+            if let Err(err) = self
+                .renderer
+                .resize(target_w.cast_signed(), target_h.cast_signed())
+            {
                 console::error_1(&JsValue::from_str(&format!("resize error: {err}")));
             }
         }
@@ -72,10 +83,13 @@ impl AppState {
     fn frame(&mut self, now_ms: f64) {
         self.sync_canvas_size();
 
-        let dt = match self.last_time_ms {
-            Some(prev) => ((now_ms - prev) * 0.001).clamp(0.0, 0.05) as f32,
-            None => 1.0 / 60.0,
-        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "frame delta is clamped to [0.0, 0.05] seconds before narrowing to f32"
+        )]
+        let dt = self.last_time_ms.map_or(1.0 / 60.0, |prev| {
+            ((now_ms - prev) * 0.001).clamp(0.0, 0.05) as f32
+        });
         self.last_time_ms = Some(now_ms);
         self.elapsed_sec += dt;
 
@@ -122,7 +136,9 @@ impl AppState {
     }
 }
 
-pub fn run() -> Result<(), JsValue> {
+type RafClosure = Closure<dyn FnMut(f64)>;
+
+pub(crate) fn run() -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
 
     let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
@@ -134,9 +150,7 @@ pub fn run() -> Result<(), JsValue> {
         .ok_or_else(|| JsValue::from_str("missing #canvas element"))?
         .dyn_into::<HtmlCanvasElement>()?;
 
-    let dpr = window.device_pixel_ratio().clamp(1.0, 2.0);
-    let init_w = ((canvas.client_width().max(1) as f64) * dpr).round() as u32;
-    let init_h = ((canvas.client_height().max(1) as f64) * dpr).round() as u32;
+    let (init_w, init_h) = canvas_pixel_size(&canvas, &window);
     canvas.set_width(init_w);
     canvas.set_height(init_h);
 
@@ -157,7 +171,7 @@ pub fn run() -> Result<(), JsValue> {
     let die = DiePhysics::new();
     let world = WorldState::new();
     let camera = DieCamera::new(die.position);
-    let renderer = RisographRenderer::new(gl, init_w as i32, init_h as i32)
+    let renderer = RisographRenderer::new(gl, init_w.cast_signed(), init_h.cast_signed())
         .map_err(|e| JsValue::from_str(&e))?;
     let audio = DieAudio::new();
 
@@ -182,8 +196,12 @@ pub fn run() -> Result<(), JsValue> {
             let rect = canvas_for_cb.get_bounding_client_rect();
             let w = rect.width().max(1.0);
             let h = rect.height().max(1.0);
-            let x = ((ev.client_x() as f64 - rect.left()) / w) * 2.0 - 1.0;
-            let y = 1.0 - ((ev.client_y() as f64 - rect.top()) / h) * 2.0;
+            let x = ((f64::from(ev.client_x()) - rect.left()) / w) * 2.0 - 1.0;
+            let y = 1.0 - ((f64::from(ev.client_y()) - rect.top()) / h) * 2.0;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "normalized device coordinates in [-1, 1] fit cleanly in f32"
+            )]
             state.borrow_mut().handle_tap(Vec2::new(x as f32, y as f32));
         });
         canvas.add_event_listener_with_callback(
@@ -211,7 +229,6 @@ pub fn run() -> Result<(), JsValue> {
     }
 
     // Main requestAnimationFrame loop.
-    type RafClosure = Closure<dyn FnMut(f64)>;
     let raf_cell: Rc<RefCell<Option<RafClosure>>> = Rc::new(RefCell::new(None));
     let raf_cell_inner = Rc::clone(&raf_cell);
     let state_for_raf = Rc::clone(&state);
