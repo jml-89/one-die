@@ -1,57 +1,31 @@
-[package]
-name = "one-die"
+[workspace]
+members = [
+    "crates/one-die-sim",
+    "crates/one-die-presentation",
+    "crates/one-die-render-webgl",
+    "crates/one-die-audio-webaudio",
+    "crates/one-die-web",
+]
+default-members = [
+    "crates/one-die-sim",
+    "crates/one-die-presentation",
+]
+resolver = "2"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
-publish = false
-description = "One die. Living risograph ink on paper. Tap to roll. No UI."
 repository = "https://github.com/jml-89/one-die"
 
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[dependencies]
+[workspace.dependencies]
 glam = "0.29"
 getrandom = "0.2"
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.2", features = ["js"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
+web-sys = "0.3"
 console_error_panic_hook = "0.1"
-web-sys = { version = "0.3", features = [
-    "Window",
-    "Document",
-    "Element",
-    "DomRect",
-    "HtmlCanvasElement",
-    "WebGl2RenderingContext",
-    "WebGlProgram",
-    "WebGlShader",
-    "WebGlBuffer",
-    "WebGlVertexArrayObject",
-    "WebGlTexture",
-    "WebGlFramebuffer",
-    "WebGlRenderbuffer",
-    "WebGlUniformLocation",
-    "EventTarget",
-    "PointerEvent",
-    "KeyboardEvent",
-    "Performance",
-    "AudioContext",
-    "AudioDestinationNode",
-    "AudioNode",
-    "AudioParam",
-    "AudioBuffer",
-    "AudioBufferSourceNode",
-    "OscillatorNode",
-    "OscillatorType",
-    "GainNode",
-    "BiquadFilterNode",
-    "BiquadFilterType",
-    "console",
-] }
 
-[lints.rust]
+[workspace.lints.rust]
 # Strict compiler and module-hygiene baseline (CI runs with -D warnings).
 rust_2018_idioms = { level = "warn", priority = -1 }
 unsafe_code = "warn"
@@ -69,13 +43,13 @@ explicit_outlives_requirements = "warn"
 macro_use_extern_crate = "warn"
 meta_variable_misuse = "warn"
 
-[lints.rustdoc]
+[workspace.lints.rustdoc]
 broken_intra_doc_links = "warn"
 private_intra_doc_links = "warn"
 invalid_html_tags = "warn"
 bare_urls = "warn"
 
-[lints.clippy]
+[workspace.lints.clippy]
 # Full strict Clippy groups; intentional project-wide overrides are listed explicitly below.
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }

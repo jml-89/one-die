@@ -1,8 +1,70 @@
+//! Pure die geometry specification, deterministic PRNG, and fixed-step rigid-body physics.
+
 use glam::{Quat, Vec2, Vec3};
 
-use crate::die_mesh::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
 use crate::pond_field::{attractor_flow, depth_norm, surface_height, surface_normal};
-use crate::world::{WorldEvent, WorldState};
+use crate::time::PHYSICS_SUBSTEPS;
+
+/// Half-extent of the unit die (full side length = 1.0).
+pub const DIE_HALF_SIZE: f32 = 0.5;
+/// Corner/edge rounding radius of the die.
+pub const DIE_BEVEL_RADIUS: f32 = 0.115;
+
+/// Standard right-handed die face descriptors.
+/// Opposite faces sum to 7; 1-2-3 runs counter-clockwise around the `(+X, +Y, +Z)` vertex.
+#[derive(Clone, Copy, Debug)]
+pub struct FaceSpec {
+    pub value: u8,
+    pub normal: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+}
+
+/// Canonical 6-face orientation table shared by rigid-body face detection and mesh builders.
+pub const FACES: [FaceSpec; 6] = [
+    // +Y = 1 (vermilion ace)
+    FaceSpec {
+        value: 1,
+        normal: Vec3::Y,
+        right: Vec3::X,
+        up: Vec3::NEG_Z,
+    },
+    // +Z = 2
+    FaceSpec {
+        value: 2,
+        normal: Vec3::Z,
+        right: Vec3::X,
+        up: Vec3::Y,
+    },
+    // +X = 3
+    FaceSpec {
+        value: 3,
+        normal: Vec3::X,
+        right: Vec3::NEG_Z,
+        up: Vec3::Y,
+    },
+    // -X = 4
+    FaceSpec {
+        value: 4,
+        normal: Vec3::NEG_X,
+        right: Vec3::Z,
+        up: Vec3::Y,
+    },
+    // -Z = 5
+    FaceSpec {
+        value: 5,
+        normal: Vec3::NEG_Z,
+        right: Vec3::NEG_X,
+        up: Vec3::Y,
+    },
+    // -Y = 6
+    FaceSpec {
+        value: 6,
+        normal: Vec3::NEG_Y,
+        right: Vec3::X,
+        up: Vec3::Z,
+    },
+];
 
 pub const MAX_RIPPLES: usize = 8;
 pub const MAX_TABLE_WAVES: usize = 4;
@@ -21,9 +83,8 @@ const INV_INERTIA: f32 = 6.0;
 const FRICTION_MU: f32 = 0.54;
 const AIR_LINEAR_DAMP: f32 = 0.12;
 const AIR_ANGULAR_DAMP: f32 = 0.18;
-const SUBSTEPS: usize = 6;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImpactEvent {
     pub position: Vec3,
     pub intensity: f32,
@@ -32,7 +93,7 @@ pub struct ImpactEvent {
 }
 
 /// Emitted the instant the die comes cleanly to rest on a face.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SettleEvent {
     pub face: u8,
     pub position: Vec3,
@@ -41,7 +102,7 @@ pub struct SettleEvent {
 }
 
 /// Tactile feedback metrics emitted when the die is launched by a direct tap or arriving table wave.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TossFeedback {
     /// Launch energy normalized to ~0.25..1.0.
     pub intensity: f32,
@@ -49,13 +110,40 @@ pub struct TossFeedback {
     pub spininess: f32,
 }
 
-/// Events produced during a single physics frame.
+/// Environment couplings sampled from the pond below for a single physics step.
+#[derive(Clone, Copy, Debug)]
+pub struct WaterSkinEnv {
+    /// Canonical simulation clock in seconds (`f32` narrowed from `SimTick`).
+    pub sim_time_sec: f32,
+    /// Water stillness (`0.0` agitated .. `1.0` crystal calm).
+    pub calmness: f32,
+    /// Additional horizontal resting drift imparted by active portal currents (e.g. Face 2).
+    pub portal_drift_xz: Vec2,
+    /// Vertical meniscus lift imparted by creatures brushing underneath the resting die.
+    pub under_nudge_lift: f32,
+    /// Gentle surface-normal tilt `(nx, nz)` imparted by creatures brushing underneath the resting die.
+    pub under_nudge_tilt: Vec2,
+}
+
+impl Default for WaterSkinEnv {
+    fn default() -> Self {
+        Self {
+            sim_time_sec: 0.0,
+            calmness: 0.65,
+            portal_drift_xz: Vec2::ZERO,
+            under_nudge_lift: 0.0,
+            under_nudge_tilt: Vec2::ZERO,
+        }
+    }
+}
+
+/// Events and active wave snapshot produced by one fixed rigid-body physics step.
 #[derive(Clone, Debug, Default)]
-pub struct StepEvents {
+pub struct DieStepOutcome {
     pub impacts: Vec<ImpactEvent>,
     pub wave_tosses: Vec<TossFeedback>,
     pub settled: Option<SettleEvent>,
-    pub world_events: Vec<WorldEvent>,
+    pub active_waves: [(Vec2, f32, bool); MAX_TABLE_WAVES],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -67,7 +155,7 @@ pub struct InkRipple {
     pub active: bool,
 }
 
-/// An expanding risograph ripple launched by tapping the paper tabletop.
+/// An expanding risograph ripple launched by tapping the water-skin.
 /// Travels outward at `TABLE_WAVE_SPEED` and rolls the die when the crest reaches it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TableWave {
@@ -78,28 +166,14 @@ pub struct TableWave {
     pub active: bool,
 }
 
-/// Simple deterministic PRNG seeded from OS / browser crypto randomness via `getrandom`.
-#[derive(Debug)]
+/// Deterministic `SplitMix64` PRNG seeded explicitly by the caller (never pulls host entropy).
+#[derive(Clone, Copy, Debug)]
 pub struct Rng {
     state: u64,
 }
 
 impl Rng {
-    #[must_use]
-    pub fn from_entropy() -> Self {
-        let mut bytes = [0u8; 8];
-        if getrandom::getrandom(&mut bytes).is_ok() {
-            let s = u64::from_le_bytes(bytes);
-            Self {
-                state: if s == 0 { 0x9E37_79B9_7F4A_7C15 } else { s },
-            }
-        } else {
-            Self {
-                state: 0xD1B5_4A32_D192_ED03,
-            }
-        }
-    }
-
+    /// Creates a deterministic PRNG from a caller-provided 64-bit seed.
     #[must_use]
     pub const fn from_seed(seed: u64) -> Self {
         Self {
@@ -112,7 +186,6 @@ impl Rng {
     }
 
     pub const fn next_u64(&mut self) -> u64 {
-        // SplitMix64
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -120,18 +193,19 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// Uniform float in [0.0, 1.0).
+    /// Uniform float in `[0.0, 1.0)`.
     pub fn next_f32(&mut self) -> f32 {
         ((self.next_u64() >> 40) as f32) / ((1u32 << 24) as f32)
     }
 
-    /// Uniform float in [min, max).
+    /// Uniform float in `[min, max)`.
     pub fn range(&mut self, min: f32, max: f32) -> f32 {
         min + (max - min) * self.next_f32()
     }
 }
 
-#[derive(Debug)]
+/// Rigid-body 3D die resting on and tumbling over the living water-skin.
+#[derive(Clone, Debug)]
 pub struct DiePhysics {
     pub position: Vec3,
     pub velocity: Vec3,
@@ -142,13 +216,11 @@ pub struct DiePhysics {
     pub is_resting: bool,
     pub rest_timer: f32,
     pub roll_count: u64,
-    /// Cumulative simulation clock used to synchronize living water-skin swells.
-    pub elapsed_sec: f32,
-    /// Decaying 0..1 energy used by the renderer for momentary ink-plate misregistration & camera shake.
+    /// Decaying 0..1 impact energy consumed by presentation (ink misregistration & camera tremor).
     pub impact_jolt: f32,
     /// Decaying 0..1 settle glow right after a roll finishes.
     pub settle_pulse: f32,
-    /// Last significant horizontal heading of the die, used to orient directional pond spawns.
+    /// Last significant horizontal heading of the die, used to orient directional pond effects.
     pub last_travel_dir: Vec2,
     pub ripples: [InkRipple; MAX_RIPPLES],
     ripple_cursor: usize,
@@ -158,11 +230,13 @@ pub struct DiePhysics {
 }
 
 impl DiePhysics {
+    /// Creates a new die seeded deterministically from `seed`.
     #[must_use]
-    pub fn new() -> Self {
-        Self::with_rng(Rng::from_entropy())
+    pub fn with_seed(seed: u64) -> Self {
+        Self::with_rng(Rng::from_seed(seed))
     }
 
+    /// Creates a new die using an explicit deterministic [`Rng`].
     #[must_use]
     pub fn with_rng(rng: Rng) -> Self {
         // Start resting heroically with Face 1 (vermilion ace) up, rotated slightly so 1, 2, 3 all show.
@@ -176,7 +250,6 @@ impl DiePhysics {
             is_resting: true,
             rest_timer: 1.0,
             roll_count: 0,
-            elapsed_sec: 0.0,
             impact_jolt: 0.0,
             settle_pulse: 0.0,
             last_travel_dir: Vec2::new(1.0, 0.0),
@@ -196,14 +269,10 @@ impl DiePhysics {
         self.rest_timer = 0.0;
         self.settle_pulse = 0.0;
 
-        // Slight launch ink stamp under the die.
         self.spawn_ripple(Vec2::new(self.position.x, self.position.z), 0.45);
         self.impact_jolt = (self.impact_jolt + 0.35).min(1.0);
 
-        // Upward pop velocity.
         let vy = self.rng.range(7.4, 9.6);
-
-        // Horizontal throw velocity: gently influenced by tap direction if provided, plus natural variance.
         let rand_dir = self.random_unit_xz();
         let dir = match tap_world_dir {
             Some(d) if d.length_squared() > 0.02 => {
@@ -215,12 +284,10 @@ impl DiePhysics {
 
         self.velocity = Vec3::new(dir.x * horiz_speed, vy, dir.y * horiz_speed);
 
-        // Ensure die clears the ground cleanly even if tapped mid-bounce.
         if self.position.y < DIE_HALF_SIZE + 0.02 {
             self.position.y = DIE_HALF_SIZE + 0.02;
         }
 
-        // Vigorous 3D tumble around a well-mixed axis so all 6 faces get fair probability.
         let spin_axis = self.random_spin_axis();
         let spin_speed = self.rng.range(12.5, 20.5);
         self.angular_velocity = spin_axis * spin_speed;
@@ -231,15 +298,10 @@ impl DiePhysics {
         }
     }
 
-    /// Applies a physical, hit-point-sensitive impulse directly to the 3D die:
-    /// - Top center tap: crisp high vertical hop with balanced tumble.
-    /// - Top edge/corner tap: lever-arm torque flick away from the tapped corner with high spin.
-    /// - Side face tap: inward horizontal shove + rigid-body `r × J` torque (yaw spin on side edges,
-    ///   topspin/backspin on upper/lower edges, upward scoop when tapped low).
-    /// - Airborne tap: blends additively with existing momentum for responsive mid-air slaps.
+    /// Applies a physical, hit-point-sensitive impulse directly to the 3D die.
     #[expect(
         clippy::too_many_lines,
-        reason = "pre-existing tap impulse handler; slated for decomposition"
+        reason = "hit-zone impulse decomposition across top-face and side-face branches"
     )]
     pub fn tap_die(&mut self, world_point: Vec3, world_normal: Vec3) -> TossFeedback {
         let was_resting = self.is_resting;
@@ -250,7 +312,6 @@ impl DiePhysics {
 
         let n = world_normal.normalize_or(Vec3::Y);
         let r = world_point - self.position;
-        // Offset along the tapped face plane: 0 at face center, ~1 at cube corners.
         let r_tan = r - n * r.dot(n);
         let eccentricity =
             (r_tan.length() / (DIE_HALF_SIZE * std::f32::consts::SQRT_2)).clamp(0.0, 1.0);
@@ -264,8 +325,6 @@ impl DiePhysics {
         .normalize_or(Vec3::new(0.6, 0.3, 0.7).normalize());
 
         let (new_vel, new_ang, intensity, spininess) = if n.y > 0.55 {
-            // === TOP FACE HIT ===
-            // Center tap => tall vertical pop; corner/edge tap => directional snap-flip with high spin.
             let r_xz = Vec2::new(r.x, r.z);
             let away_xz = if r_xz.length_squared() > 0.0025 {
                 (-r_xz).normalize()
@@ -279,11 +338,9 @@ impl DiePhysics {
             let horiz_speed = (1.1 + 3.6 * eccentricity) * self.rng.range(0.90, 1.12);
             let vy = (9.4 - 2.1 * eccentricity) * self.rng.range(0.94, 1.07);
 
-            // Forward rolling axis away from the tapped edge/corner.
             let roll_axis = Vec3::Y
                 .cross(Vec3::new(horiz_dir.x, 0.0, horiz_dir.y))
                 .normalize_or(Vec3::X);
-            // Slight corner yaw twist from off-center contact.
             let corner_twist = r.cross(Vec3::Y);
             let spin_dir = (roll_axis * (0.45 + 1.15 * eccentricity)
                 + corner_twist * (0.55 * eccentricity)
@@ -297,8 +354,6 @@ impl DiePhysics {
             let spininess = (0.18 + 0.80 * eccentricity).clamp(0.0, 1.0);
             (vel, ang, intensity, spininess)
         } else {
-            // === SIDE FACE HIT ===
-            // Flicks the die inward opposite the face normal, with authentic `r × J` torque.
             let inward_xz = Vec2::new(-n.x, -n.z);
             let push_xz = if inward_xz.length_squared() > 1e-4 {
                 inward_xz.normalize()
@@ -308,12 +363,9 @@ impl DiePhysics {
             let horiz_dir = (push_xz * 0.86 + rand_xz * 0.14).normalize_or(push_xz);
             let horiz_speed = (4.1 + 1.8 * eccentricity) * self.rng.range(0.92, 1.10);
 
-            // Hitting lower on a side face scoops the die higher; hitting upper skims flatter.
             let low_scoop = (-r.y / DIE_HALF_SIZE).clamp(-1.0, 1.0) * 0.5 + 0.5;
             let vy = (5.8 + 2.7 * low_scoop) * self.rng.range(0.93, 1.07);
 
-            // True lever-arm torque: side-left/right edges impart real helicopter yaw spin;
-            // top/bottom edges impart forward topspin or snappy backspin.
             let impulse_dir = Vec3::new(horiz_dir.x, 0.30, horiz_dir.y).normalize();
             let lever_torque = r.cross(impulse_dir);
             let roll_axis = Vec3::Y
@@ -335,7 +387,6 @@ impl DiePhysics {
             self.velocity = new_vel;
             self.angular_velocity = new_ang;
         } else {
-            // Mid-air slap / juggle: blend with existing momentum while staying controllable.
             let combined_vel = Vec3::new(
                 self.velocity.x * 0.32 + new_vel.x,
                 self.velocity.y.max(0.0) * 0.28 + new_vel.y * 0.88,
@@ -361,7 +412,6 @@ impl DiePhysics {
             self.position.y = DIE_HALF_SIZE + 0.02;
         }
 
-        // Ink stamp biased subtly toward the tapped side.
         let stamp_xz = Vec2::new(self.position.x + r.x * 0.35, self.position.z + r.z * 0.35);
         self.spawn_ripple(stamp_xz, 0.38 + intensity * 0.35);
         self.impact_jolt = (self.impact_jolt + 0.28 + intensity * 0.24).min(1.0);
@@ -372,7 +422,7 @@ impl DiePhysics {
         }
     }
 
-    /// Spawns an expanding ink wave on the paper tabletop at `world_xz`.
+    /// Spawns an expanding ink wave on the water-skin at `world_xz`.
     /// The wave propagates outward at `TABLE_WAVE_SPEED` and rolls the die upon arrival.
     pub fn tap_table(&mut self, world_xz: Vec2) {
         self.table_waves[self.table_wave_cursor] = TableWave {
@@ -383,8 +433,12 @@ impl DiePhysics {
             active: true,
         };
         self.table_wave_cursor = (self.table_wave_cursor + 1) % MAX_TABLE_WAVES;
-        // Subtle tactile micro-jolt on table press; full jolt lands when the wave reaches the die.
         self.impact_jolt = (self.impact_jolt + 0.06).min(1.0);
+    }
+
+    /// Adds a momentary impact jolt (for example when a settled portal face resonates).
+    pub fn add_impact_jolt(&mut self, amount: f32) {
+        self.impact_jolt = (self.impact_jolt + amount).min(1.0);
     }
 
     /// Applies the physical crest of an arriving tabletop wave to the die.
@@ -401,10 +455,7 @@ impl DiePhysics {
         let rand_xz = self.random_unit_xz();
         let away = if dist > 1e-3 { to_die / dist } else { rand_xz };
 
-        // Closer taps carry a sharper punch; distant taps arrive as a broader, gentler swell
-        // while keeping enough energy to always turn the die over cleanly.
         let dist_factor = (1.16 / (1.0 + (dist - 0.5).max(0.0) * 0.24)).clamp(0.64, 1.15);
-        // A resting or low-bouncing die catches the full surface wave; a high airborne die feels a lighter gust.
         let height_above = (self.position.y - DIE_HALF_SIZE).max(0.0);
         let height_factor = (-height_above * 0.55).exp().clamp(0.28, 1.0);
         let power = (dist_factor * height_factor * strength).clamp(0.32, 1.18);
@@ -413,7 +464,6 @@ impl DiePhysics {
         let horiz_speed = (2.5 + 2.5 * power) * self.rng.range(0.92, 1.08);
         let vy = (5.4 + 3.6 * power) * self.rng.range(0.93, 1.07);
 
-        // The approaching wave lifts the near edge first, rolling the die forward away from the tap.
         let roll_axis = Vec3::Y
             .cross(Vec3::new(dir.x, 0.0, dir.y))
             .normalize_or(Vec3::X);
@@ -457,7 +507,6 @@ impl DiePhysics {
             self.position.y = DIE_HALF_SIZE + 0.02;
         }
 
-        // Ink splash right on the near edge where the wave caught the die.
         let strike_xz = die_xz - away * 0.30;
         self.spawn_ripple(strike_xz, (0.35 + power * 0.45).clamp(0.25, 0.95));
         self.impact_jolt = (self.impact_jolt + 0.22 + power * 0.30).min(1.0);
@@ -468,23 +517,14 @@ impl DiePhysics {
         }
     }
 
-    /// Advances simulation by `dt` seconds without external world obstacles (convenience wrapper).
-    pub fn step(&mut self, dt: f32) -> StepEvents {
-        self.step_with_world(dt, None)
-    }
-
-    /// Advances simulation by `dt` seconds, updating the living pond ecosystem beneath the
-    /// water-skin when impacts, tap-waves, and settled rolls occur.
+    /// Advances rigid-body physics by one deterministic fixed timestep `dt` (typically [`crate::time::PHYSICS_DT`])
+    /// using fixed [`PHYSICS_SUBSTEPS`] (`360 Hz` internal solver) against `env`.
     #[expect(
         clippy::too_many_lines,
-        reason = "pre-existing rigid-body and water-skin step loop; slated for decomposition"
+        reason = "fixed-substep Minkowski rounded-cube contact solver and settling step"
     )]
-    pub fn step_with_world(&mut self, dt: f32, mut world: Option<&mut WorldState>) -> StepEvents {
-        let dt = dt.clamp(0.0, 0.05);
-        self.elapsed_sec += dt;
-        let mut events = StepEvents::default();
-
-        let calmness = world.as_deref().map_or(0.65, |w| w.calmness);
+    pub fn step_fixed(&mut self, dt: f32, env: WaterSkinEnv) -> DieStepOutcome {
+        let mut outcome = DieStepOutcome::default();
 
         // Age existing surface impact ink ripples.
         for r in &mut self.ripples {
@@ -523,10 +563,11 @@ impl DiePhysics {
                 w.active = false;
             }
         }
+        outcome.active_waves = wave_snapshot;
 
         for &(origin_xz, strength) in &arrived_waves[..arrived_count] {
             let feedback = self.apply_table_wave(origin_xz, strength);
-            events.wave_tosses.push(feedback);
+            outcome.wave_tosses.push(feedback);
         }
 
         // Decay visual jolt & settle pulse.
@@ -540,78 +581,59 @@ impl DiePhysics {
         }
 
         if self.is_resting {
-            // Cradle the resting die gently on living surface tension swells, subtle basin drift,
-            // Face-2 Twin Current streams, and two-way under-surface nudges from creatures below!
             let cur_xz = Vec2::new(self.position.x, self.position.z);
-            let attr = attractor_flow(cur_xz, self.elapsed_sec);
-            let (nudge_lift, nudge_tilt) = if let Some(w) = world.as_deref() {
-                let drift =
-                    attr.flow_xz * (0.048 * (0.45 + calmness * 0.55)) + w.portal_die_drift(cur_xz);
-                self.position.x += drift.x * dt;
-                self.position.z += drift.y * dt;
-                (w.under_nudge_lift(), w.under_nudge_tilt())
-            } else {
-                (0.0, Vec2::ZERO)
-            };
+            let attr = attractor_flow(cur_xz, env.sim_time_sec);
+            let drift = attr.flow_xz * (0.048 * (0.45 + env.calmness * 0.55)) + env.portal_drift_xz;
+            self.position.x += drift.x * dt;
+            self.position.z += drift.y * dt;
+
             let new_xz = Vec2::new(self.position.x, self.position.z);
-            let swell_y = surface_height(new_xz, self.elapsed_sec, calmness) + nudge_lift;
-            let base_n = surface_normal(new_xz, self.elapsed_sec, calmness);
-            let swell_n =
-                Vec3::new(base_n.x + nudge_tilt.x, base_n.y, base_n.z + nudge_tilt.y).normalize();
-            // Smoothly blend vertical breathing and gentle swell tilt without ever tipping the face.
+            let swell_y =
+                surface_height(new_xz, env.sim_time_sec, env.calmness) + env.under_nudge_lift;
+            let base_n = surface_normal(new_xz, env.sim_time_sec, env.calmness);
+            let swell_n = Vec3::new(
+                base_n.x + env.under_nudge_tilt.x,
+                base_n.y,
+                base_n.z + env.under_nudge_tilt.y,
+            )
+            .normalize();
+
             let target_y = DIE_HALF_SIZE + swell_y;
-            self.position.y += (target_y - self.position.y) * (8.5 * dt).min(1.0);
+            let pos_blend = 1.0 - (-8.5 * dt).exp();
+            self.position.y += (target_y - self.position.y) * pos_blend;
+
             let tilt_q = Quat::from_rotation_arc(Vec3::Y, swell_n);
             let target_orient = (tilt_q * self.rest_base_orientation).normalize();
-            self.orientation = self.orientation.slerp(target_orient, (7.0 * dt).min(1.0));
-
-            if let Some(w) = world {
-                let w_evs = w.update(dt, self.position, true, 0.0, &wave_snapshot);
-                events.world_events.extend(w_evs);
-            }
-            return events;
+            let rot_blend = 1.0 - (-7.0 * dt).exp();
+            self.orientation = self.orientation.slerp(target_orient, rot_blend);
+            return outcome;
         }
 
-        // Keep sub_dt <= 1/360 s regardless of display refresh rate or slow software WebGL frames.
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "dt is clamped to [0.0, 0.05], so (dt * 360.0).ceil() is in [0, 18]"
-        )]
-        let substeps = ((dt * 360.0).ceil() as usize).clamp(SUBSTEPS, 20);
-        let sub_dt = dt / substeps as f32;
+        // Fixed deterministic substeps: 3 substeps per 120 Hz tick = exact 360 Hz contact solver.
+        let sub_dt = dt / (PHYSICS_SUBSTEPS as f32);
         let inner = DIE_HALF_SIZE - DIE_BEVEL_RADIUS;
         let mut strongest_impact: Option<ImpactEvent> = None;
 
-        // Sample aqueous bathymetry & weird-attractor flow once per frame for clean, smooth motion.
         let frame_xz = Vec2::new(self.position.x, self.position.z);
         let local_depth = depth_norm(frame_xz);
-        let attr = attractor_flow(frame_xz, self.elapsed_sec);
-        let local_surface_y = surface_height(frame_xz, self.elapsed_sec, calmness);
-        // Shallows feel crisp & lively; deep indigo basins feel silkier & more cushioned.
+        let attr = attractor_flow(frame_xz, env.sim_time_sec);
+        let local_surface_y = surface_height(frame_xz, env.sim_time_sec, env.calmness);
         let base_restitution = 0.45 - local_depth * 0.10;
 
-        for _ in 0..substeps {
-            // 1. Integrate gravity, air drag, and subtle weird-attractor push/pull drift.
+        for _ in 0..PHYSICS_SUBSTEPS {
             self.velocity.y += GRAVITY * sub_dt;
 
-            // Gentle horizontal current bias (influence without railroading):
-            // - Outer ring softly curls rolls along the Spiral Basin approach.
-            // - Inner rim softly pushes back against hurried fast rolls so they orbit;
-            //   calm gentle rolls soften the rim and glide into the Quiet Eye.
             let h_vel = Vec2::new(self.velocity.x, self.velocity.z);
             let h_speed = h_vel.length();
-            let mut flow_accel = attr.flow_xz * (0.95 + calmness * 0.65);
+            let mut flow_accel = attr.flow_xz * (0.95 + env.calmness * 0.65);
             if attr.rim_push > 0.05 {
                 let to_center = (attr.basin.center - Vec2::new(self.position.x, self.position.z))
                     .normalize_or_zero();
                 let inward_speed = h_vel.dot(to_center).max(0.0);
-                // Rushed / fast inward velocity feels a soft orbital deflection along the rim.
-                let impatience = (1.0 - calmness * 0.65) * (inward_speed / 3.2).clamp(0.0, 1.3);
+                let impatience = (1.0 - env.calmness * 0.65) * (inward_speed / 3.2).clamp(0.0, 1.3);
                 let tangent = Vec2::new(-to_center.y, to_center.x) * attr.basin.spin;
                 flow_accel += (-to_center * 1.45 + tangent * 1.15) * (attr.rim_push * impatience);
             }
-            // Quiet Eye gently cushions horizontal drift so the die likes to come to rest there.
             if attr.in_eye > 0.25 && h_speed < 2.2 {
                 let eye_damp = (-attr.in_eye * 0.75 * sub_dt).exp();
                 self.velocity.x *= eye_damp;
@@ -633,13 +655,11 @@ impl DiePhysics {
                 self.orientation = (dq * self.orientation).normalize();
             }
 
-            // Track meaningful horizontal heading for orienting directional pond spawns.
             let horiz_v = Vec2::new(self.velocity.x, self.velocity.z);
             if horiz_v.length_squared() > 0.25 {
                 self.last_travel_dir = horiz_v.normalize();
             }
 
-            // 2. Exact Minkowski-sum rounded-cube collision against the living water-skin plane.
             let mut max_penetration = 0.0_f32;
             let mut contact_count = 0usize;
             let mut contact_points = [Vec3::ZERO; 8];
@@ -661,11 +681,8 @@ impl DiePhysics {
             }
 
             if contact_count > 0 {
-                // Push cleanly back onto the water-skin.
                 self.position.y += max_penetration;
 
-                // Resolve impulse across all penetrating contacts (split equally so flat landings
-                // don't over-bounce compared to single-corner strikes).
                 let inv_count = 1.0 / contact_count as f32;
                 let normal = Vec3::Y;
                 let mut max_substep_impact = 0.0_f32;
@@ -695,7 +712,6 @@ impl DiePhysics {
                         self.velocity += impulse_n * INV_MASS;
                         self.angular_velocity += r.cross(impulse_n) * INV_INERTIA;
 
-                        // Coulomb tangential friction (slightly silkier over deep water).
                         let mu = FRICTION_MU - local_depth * 0.06;
                         let v_point_after = self.velocity + self.angular_velocity.cross(r);
                         let v_t = v_point_after - normal * v_point_after.dot(normal);
@@ -726,13 +742,10 @@ impl DiePhysics {
                     }
                 }
 
-                // When 3+ corners rest flat on the surface during micro-contact, prevent residual
-                // downward drift caused by per-corner inertia splitting so settling is frame-rate independent.
                 if contact_count >= 3 && max_substep_impact <= 0.45 && self.velocity.y < 0.0 {
                     self.velocity.y = 0.0;
                 }
 
-                // Smooth rolling resistance on the water-skin (deep water glides a hair longer).
                 let ground_damp = (-(2.45 - local_depth * 0.35) * sub_dt).exp();
                 self.velocity.x *= ground_damp;
                 self.velocity.z *= ground_damp;
@@ -743,23 +756,15 @@ impl DiePhysics {
         if let Some(ev) = strongest_impact {
             self.impact_jolt = (self.impact_jolt + ev.intensity * 0.85).min(1.0);
             self.spawn_ripple(Vec2::new(ev.position.x, ev.position.z), ev.intensity);
-            events.impacts.push(ev);
-
-            if let Some(w) = world.as_deref_mut() {
-                let impact_evs = w.on_die_impact(ev.position, ev.intensity);
-                events.world_events.extend(impact_evs);
-            }
+            outcome.impacts.push(ev);
         }
 
-        // Check settling condition: close to resting height and low kinetic energy.
         let horiz_speed = Vec2::new(self.velocity.x, self.velocity.z).length();
         let lin_speed = self.velocity.length();
         let ang_speed = self.angular_velocity.length();
         let top_alignment = self.top_face_alignment();
         let rest_y = DIE_HALF_SIZE + local_surface_y;
 
-        // If balanced precariously on a corner/edge with nearly zero velocity, give a tiny physical nudge
-        // so the die never impossibly balances on an edge forever.
         if self.position.y > rest_y + 0.03 && lin_speed < 0.08 && ang_speed < 0.15 {
             self.angular_velocity +=
                 Vec3::new(self.rng.range(-0.9, 0.9), 0.0, self.rng.range(-0.9, 0.9));
@@ -772,7 +777,6 @@ impl DiePhysics {
             && top_alignment > 0.982
         {
             self.rest_timer += dt;
-            // Gently align pitch/roll to exact flat face while preserving yaw.
             let target = self.nearest_flat_orientation();
             self.orientation = self.orientation.slerp(target, (12.0 * dt).min(1.0));
             self.position.y = self.position.y + (rest_y - self.position.y) * (14.0 * dt).min(1.0);
@@ -788,40 +792,18 @@ impl DiePhysics {
 
                 let face = self.top_face();
                 let yaw = self.top_face_yaw();
-                let settle_ev = SettleEvent {
+                outcome.settled = Some(SettleEvent {
                     face,
                     position: self.position,
                     yaw,
                     travel_dir: self.last_travel_dir,
-                };
-                events.settled = Some(settle_ev);
-
-                if let Some(w) = world.as_deref_mut() {
-                    let w_evs = w.on_die_settled(face, self.position, yaw, self.last_travel_dir);
-                    if face == 6 {
-                        self.impact_jolt = (self.impact_jolt + 0.55).min(1.0);
-                    } else {
-                        self.impact_jolt = (self.impact_jolt + 0.22).min(1.0);
-                    }
-                    events.world_events.extend(w_evs);
-                }
+                });
             }
         } else {
             self.rest_timer = 0.0;
         }
 
-        if let Some(w) = world {
-            let w_evs = w.update(
-                dt,
-                self.position,
-                self.is_resting,
-                self.velocity.length(),
-                &wave_snapshot,
-            );
-            events.world_events.extend(w_evs);
-        }
-
-        events
+        outcome
     }
 
     fn random_unit_xz(&mut self) -> Vec2 {
@@ -855,7 +837,7 @@ impl DiePhysics {
         self.ripple_cursor = (self.ripple_cursor + 1) % MAX_RIPPLES;
     }
 
-    /// Returns the face value (1..=6) currently pointing most upward.
+    /// Returns the face value (`1..=6`) currently pointing most upward.
     #[must_use]
     pub fn top_face(&self) -> u8 {
         let mut best_val = 1;
@@ -908,19 +890,14 @@ impl DiePhysics {
     }
 }
 
-impl Default for DiePhysics {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::PHYSICS_DT;
 
     #[test]
     fn initial_state_rests_with_ace_up() {
-        let die = DiePhysics::with_rng(Rng::from_seed(42));
+        let die = DiePhysics::with_seed(42);
         assert!(die.is_resting);
         assert_eq!(die.top_face(), 1);
         assert!((die.position.y - DIE_HALF_SIZE).abs() < 1e-5);
@@ -928,8 +905,9 @@ mod tests {
 
     #[test]
     fn roll_settles_cleanly_on_valid_face_and_never_tunnels() {
-        let mut die = DiePhysics::with_rng(Rng::from_seed(1337));
+        let mut die = DiePhysics::with_seed(1337);
         let mut seen_faces = [false; 6];
+        let mut tick = 0u64;
 
         for i in 0..18 {
             let nudge = if i % 2 == 0 {
@@ -941,12 +919,17 @@ mod tests {
             assert!(!die.is_resting);
 
             let mut total_impacts = 0;
-            for _ in 0..600 {
-                let events = die.step(1.0 / 60.0);
-                total_impacts += events.impacts.len();
+            for _ in 0..1200 {
+                tick += 1;
+                let env = WaterSkinEnv {
+                    sim_time_sec: (tick as f32) * PHYSICS_DT,
+                    ..WaterSkinEnv::default()
+                };
+                let outcome = die.step_fixed(PHYSICS_DT, env);
+                total_impacts += outcome.impacts.len();
                 assert!(
                     die.position.y >= DIE_HALF_SIZE - 0.05,
-                    "die tunneled below table: y={}",
+                    "die tunneled below water-skin: y={}",
                     die.position.y
                 );
                 if die.is_resting {
@@ -964,7 +947,6 @@ mod tests {
             seen_faces[(face - 1) as usize] = true;
         }
 
-        // Across 18 rolls, a fair 3D tumble should produce multiple distinct faces.
         let unique_count = seen_faces.iter().filter(|&&b| b).count();
         assert!(
             unique_count >= 4,
@@ -974,76 +956,66 @@ mod tests {
 
     #[test]
     fn direct_die_taps_vary_by_hit_zone() {
-        // Center top tap vs corner top tap vs side face tap.
-        let mut center_die = DiePhysics::with_rng(Rng::from_seed(101));
+        let mut center_die = DiePhysics::with_seed(101);
         let center_fb = center_die.tap_die(
             center_die.position + Vec3::new(0.0, DIE_HALF_SIZE, 0.0),
             Vec3::Y,
         );
 
-        let mut corner_die = DiePhysics::with_rng(Rng::from_seed(101));
+        let mut corner_die = DiePhysics::with_seed(101);
         let corner_fb = corner_die.tap_die(
             corner_die.position + Vec3::new(0.45, DIE_HALF_SIZE, 0.45),
             Vec3::Y,
         );
 
-        let mut side_die = DiePhysics::with_rng(Rng::from_seed(101));
+        let mut side_die = DiePhysics::with_seed(101);
         let side_fb = side_die.tap_die(
             side_die.position + Vec3::new(DIE_HALF_SIZE, 0.0, 0.38),
             Vec3::X,
         );
 
-        // Center top tap pops higher and travels less horizontally than a corner tap.
         let center_horiz = Vec2::new(center_die.velocity.x, center_die.velocity.z).length();
         let corner_horiz = Vec2::new(corner_die.velocity.x, corner_die.velocity.z).length();
-        assert!(
-            center_die.velocity.y > corner_die.velocity.y,
-            "center tap should pop higher ({} vs {})",
-            center_die.velocity.y,
-            corner_die.velocity.y
-        );
-        assert!(
-            corner_horiz > center_horiz * 1.8,
-            "corner tap should kick further horizontally ({corner_horiz} vs {center_horiz})"
-        );
-        assert!(
-            corner_die.angular_velocity.length() > center_die.angular_velocity.length(),
-            "corner tap should impart stronger spin"
-        );
+        assert!(center_die.velocity.y > corner_die.velocity.y);
+        assert!(corner_horiz > center_horiz * 1.8);
+        assert!(corner_die.angular_velocity.length() > center_die.angular_velocity.length());
         assert!(corner_fb.spininess > center_fb.spininess);
-
-        // Corner tap on (+x, +z) should kick toward (-x, -z).
         assert!(corner_die.velocity.x < 0.0 && corner_die.velocity.z < 0.0);
-
-        // Side tap on +X face should shove strongly toward -X and impart noticeable spin.
-        assert!(
-            side_die.velocity.x < -3.0,
-            "side tap on +X should push toward -X, got vx={}",
-            side_die.velocity.x
-        );
+        assert!(side_die.velocity.x < -3.0);
         assert!(side_fb.spininess > 0.5);
     }
 
     #[test]
     fn table_tap_wave_travels_then_rolls_die_away() {
-        let mut die = DiePhysics::with_rng(Rng::from_seed(2026));
+        let mut die = DiePhysics::with_seed(2026);
         let tap_origin = Vec2::new(-2.0, 0.0);
         die.tap_table(tap_origin);
-
-        // Immediately after tapping 2 units away, the die is still resting waiting for the wave.
         assert!(die.is_resting);
 
-        // Step just a couple frames: wave hasn't arrived yet (~0.30s expected).
-        for _ in 0..5 {
-            let ev = die.step(1.0 / 60.0);
-            assert!(ev.wave_tosses.is_empty());
+        let mut tick = 0u64;
+        for _ in 0..10 {
+            tick += 1;
+            let ev = die.step_fixed(
+                PHYSICS_DT,
+                WaterSkinEnv {
+                    sim_time_sec: (tick as f32) * PHYSICS_DT,
+                    ..WaterSkinEnv::default()
+                },
+            );
+            assert_eq!(ev.wave_tosses, []);
             assert!(die.is_resting);
         }
 
-        // Advance until the wave hits the die.
         let mut wave_hit = false;
-        for _ in 0..40 {
-            let ev = die.step(1.0 / 60.0);
+        for _ in 0..80 {
+            tick += 1;
+            let ev = die.step_fixed(
+                PHYSICS_DT,
+                WaterSkinEnv {
+                    sim_time_sec: (tick as f32) * PHYSICS_DT,
+                    ..WaterSkinEnv::default()
+                },
+            );
             if !ev.wave_tosses.is_empty() {
                 wave_hit = true;
                 break;
@@ -1051,78 +1023,22 @@ mod tests {
         }
         assert!(wave_hit, "table wave should arrive and launch the die");
         assert!(!die.is_resting);
-        assert!(
-            die.velocity.x > 1.5,
-            "wave from -X should push die toward +X, got vx={}",
-            die.velocity.x
-        );
+        assert!(die.velocity.x > 1.5);
 
-        // And the wave-launched roll should settle cleanly on a valid face.
-        for _ in 0..600 {
-            die.step(1.0 / 60.0);
+        for _ in 0..1200 {
+            tick += 1;
+            die.step_fixed(
+                PHYSICS_DT,
+                WaterSkinEnv {
+                    sim_time_sec: (tick as f32) * PHYSICS_DT,
+                    ..WaterSkinEnv::default()
+                },
+            );
             if die.is_resting {
                 break;
             }
         }
         assert!(die.is_resting, "wave-launched die should settle cleanly");
         assert!((1..=6).contains(&die.top_face()));
-    }
-
-    #[test]
-    fn rolls_enrich_world_and_always_settle_cleanly() {
-        let mut die = DiePhysics::with_rng(Rng::from_seed(9001));
-        let mut world = WorldState::new();
-
-        for i in 0..20 {
-            let dir = Vec2::new(((i as f32) * 1.1).cos(), ((i as f32) * 1.1).sin());
-            die.roll(Some(dir));
-            let mut settled_this_roll = false;
-            for _ in 0..720 {
-                let ev = die.step_with_world(1.0 / 60.0, Some(&mut world));
-                assert!(
-                    die.position.y >= DIE_HALF_SIZE - 0.06,
-                    "die tunneled on roll {i}: y={}",
-                    die.position.y
-                );
-                assert!(die.position.is_finite(), "non-finite position on roll {i}");
-                if ev.settled.is_some() {
-                    settled_this_roll = true;
-                    break;
-                }
-            }
-            assert!(
-                settled_this_roll && die.is_resting,
-                "roll {i} failed to settle amidst enriched world"
-            );
-        }
-
-        assert_eq!(world.total_creations, 20);
-        assert!(
-            world.creatures.len() > 3,
-            "pond should accumulate living creatures across rolls"
-        );
-    }
-
-    #[test]
-    fn roll_settles_cleanly_at_low_framerate_20fps() {
-        let mut die = DiePhysics::with_rng(Rng::from_seed(4242));
-        let mut world = WorldState::new();
-
-        for i in 0..6 {
-            die.roll(None);
-            let mut settled = false;
-            for _ in 0..200 {
-                let ev = die.step_with_world(0.05, Some(&mut world));
-                if ev.settled.is_some() {
-                    settled = true;
-                    break;
-                }
-            }
-            assert!(
-                settled && die.is_resting,
-                "roll {i} failed to settle at 20fps"
-            );
-        }
-        assert_eq!(world.total_creations, 6);
     }
 }

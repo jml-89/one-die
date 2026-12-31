@@ -1,6 +1,6 @@
 use glam::Vec3;
 
-use crate::die_mesh::{DieMesh, VERTEX_STRIDE_FLOATS};
+use super::die_mesh::{DieMesh, VERTEX_STRIDE_FLOATS};
 
 /// Material IDs stored in `a_face_id` for 3D underwater pond meshes (distinct from pond bed 0.0,
 /// die 1..6, and glass pane 20.0).

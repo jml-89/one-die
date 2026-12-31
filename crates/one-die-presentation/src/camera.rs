@@ -1,9 +1,10 @@
-use glam::{Mat4, Quat, Vec2, Vec3};
+//! Intimate spring-damped cinema camera and screen-to-world tap raycasting ACL.
+//!
+//! Lives in `one-die-presentation` so the simulation crate stays completely oblivious to
+//! viewports, aspect ratios, NDC coordinates, and projection matrices.
 
-use crate::die_mesh::DIE_HALF_SIZE;
-use crate::physics::DiePhysics;
-use crate::pond_field::depth_norm;
-use crate::world::WorldState;
+use glam::{Mat4, Quat, Vec2, Vec3};
+use one_die_sim::{depth_norm, DieSnapshot, SimCommand, WorldSnapshot, DIE_HALF_SIZE};
 
 /// Exact surface hit on the 3D die from a user tap/click.
 #[derive(Clone, Copy, Debug)]
@@ -21,18 +22,19 @@ pub struct DieTapHit {
 pub enum TapTarget {
     /// User tapped directly on the 3D die.
     Die(DieTapHit),
-    /// User tapped the paper tabletop at world XZ coordinates.
+    /// User tapped the water-skin plane at world XZ coordinates.
     Table(Vec2),
 }
 
 /// Intimate, spring-damped cinema camera permanently focused on the single die.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DieCamera {
     pub focus: Vec3,
     pub focus_vel: Vec3,
     pub zoom_distance: f32,
     pub zoom_vel: f32,
-    pub time: f32,
+    /// Monotonic presentation clock in `f64` seconds (prevents `f32` drift over long sessions).
+    pub time_sec: f64,
     /// Current screen-space shake offset driven by die impacts.
     pub shake: Vec3,
     /// Base elevation/azimuth viewing angle around the die.
@@ -40,31 +42,47 @@ pub struct DieCamera {
 }
 
 impl DieCamera {
+    /// Creates a new cinema camera framed around `initial_target`.
     #[must_use]
     pub fn new(initial_target: Vec3) -> Self {
-        // Elevated 3/4 isometric-cinema framing: shows top face clearly + two side faces for rich 3D volume.
         let base_dir = Vec3::new(0.42, 0.86, 0.56).normalize();
         Self {
             focus: initial_target,
             focus_vel: Vec3::ZERO,
             zoom_distance: 4.45,
             zoom_vel: 0.0,
-            time: 0.0,
+            time_sec: 0.0,
             shake: Vec3::ZERO,
             base_dir,
         }
     }
 
-    pub fn update(&mut self, die: &DiePhysics, dt: f32) {
-        self.update_with_world(die, None, dt);
-    }
+    /// Advances the camera spring using bounded micro-substeps (`<= 1/120 s`) so camera damping
+    /// feels identical across 30 Hz, 60 Hz, 120 Hz, and 240 Hz displays.
+    pub fn update(&mut self, die: &DieSnapshot, world: Option<&WorldSnapshot>, dt_sec: f64) {
+        let dt_total = if dt_sec.is_finite() && dt_sec > 0.0 {
+            dt_sec.min(0.1)
+        } else {
+            0.0
+        };
+        if dt_total <= 0.0 {
+            return;
+        }
 
-    pub fn update_with_world(&mut self, die: &DiePhysics, world: Option<&WorldState>, dt: f32) {
-        let dt = dt.clamp(0.0, 0.05);
-        self.time += dt;
+        // Substep at <= 1/120 s for refresh-rate-independent critically-damped spring stability.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "dt_total is clamped to (0.0, 0.1], so (dt_total * 120.0).ceil() is in [1, 12]"
+        )]
+        let substeps = ((dt_total * 120.0).ceil() as usize).clamp(1, 16);
+        let sub_dt_f64 = dt_total / (substeps as f64);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "sub_dt_f64 is <= 1/120 s and fits cleanly in f32"
+        )]
+        let sub_dt = sub_dt_f64 as f32;
 
-        // Slight lead along the die's horizontal travel so the die feels dynamic inside the frame,
-        // while still remaining the unmistakable hero at center.
         let lead = Vec3::new(
             die.velocity.x * 0.055,
             (die.position.y - 0.5) * 0.35,
@@ -76,24 +94,15 @@ impl DieCamera {
             die.position.z,
         ) + lead;
 
-        // Critically-damped spring follow for focus point.
-        let stiffness = 46.0;
-        let damping = 12.2;
-        let acc = (desired_focus - self.focus) * stiffness - self.focus_vel * damping;
-        self.focus_vel += acc * dt;
-        self.focus += self.focus_vel * dt;
-
-        // Pull back gently when the die arcs high, travels fast, or as the pond swarms beneath the glass.
         let airborne_boost = (die.position.y - 0.5).max(0.0) * 0.72;
         let speed_boost = (die.velocity.length() * 0.075).min(0.65);
         let rest_lean_in = if die.is_resting { -0.18 } else { 0.0 };
         let world_breath = world.map_or(0.0, |w| {
             let die_xz = Vec2::new(die.position.x, die.position.z);
-            let richness = w.local_richness(die_xz);
             let deep_open = depth_norm(die_xz) * 0.85;
             let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
             let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.22;
-            richness * 0.72
+            w.local_richness_at_die * 0.72
                 + w.feeding_excitement * 0.32
                 + w.camera_awe * 0.65
                 + deep_open
@@ -103,30 +112,57 @@ impl DieCamera {
         let desired_zoom =
             (4.45 + airborne_boost + speed_boost + rest_lean_in + world_breath).clamp(3.95, 7.75);
 
-        let zoom_acc = (desired_zoom - self.zoom_distance) * 26.0 - self.zoom_vel * 9.5;
-        self.zoom_vel += zoom_acc * dt;
-        self.zoom_distance += self.zoom_vel * dt;
+        for _ in 0..substeps {
+            self.time_sec += sub_dt_f64;
 
-        // Subtle organic handheld/print-table tremor on heavy impacts.
-        let j = die.impact_jolt;
-        if j > 0.01 {
-            let t = self.time * 47.0;
-            self.shake = Vec3::new(
-                t.sin() * 0.045,
-                (t * 1.37).cos() * 0.055,
-                (t * 0.83).sin() * 0.04,
-            ) * j;
-        } else {
-            self.shake *= (-18.0 * dt).exp();
+            let acc = (desired_focus - self.focus) * 46.0 - self.focus_vel * 12.2;
+            self.focus_vel += acc * sub_dt;
+            self.focus += self.focus_vel * sub_dt;
+
+            let zoom_acc = (desired_zoom - self.zoom_distance) * 26.0 - self.zoom_vel * 9.5;
+            self.zoom_vel += zoom_acc * sub_dt;
+            self.zoom_distance += self.zoom_vel * sub_dt;
+
+            let j = die.impact_jolt;
+            if j > 0.01 {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "camera tremor oscillator wraps modulo 2pi before narrowing to f32"
+                )]
+                let t = ((self.time_sec * 47.0) % std::f64::consts::TAU) as f32;
+                self.shake = Vec3::new(
+                    t.sin() * 0.045,
+                    (t * 1.37).cos() * 0.055,
+                    (t * 0.83).sin() * 0.04,
+                ) * j;
+            } else {
+                self.shake *= (-18.0 * sub_dt).exp();
+            }
         }
     }
 
     /// World-space camera eye position with subtle living breathing drift.
     #[must_use]
     pub fn eye_position(&self) -> Vec3 {
-        let breath_x = (self.time * 0.42).sin() * 0.055;
-        let breath_y = (self.time * 0.31 + 1.1).cos() * 0.035;
-        let breath_z = (self.time * 0.37 + 2.3).sin() * 0.045;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "breathing phases are wrapped modulo TAU in f64 before narrowing to f32"
+        )]
+        let bx = ((self.time_sec * 0.42) % std::f64::consts::TAU) as f32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "breathing phases are wrapped modulo TAU in f64 before narrowing to f32"
+        )]
+        let by = ((self.time_sec * 0.31 + 1.1) % std::f64::consts::TAU) as f32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "breathing phases are wrapped modulo TAU in f64 before narrowing to f32"
+        )]
+        let bz = ((self.time_sec * 0.37 + 2.3) % std::f64::consts::TAU) as f32;
+
+        let breath_x = bx.sin() * 0.055;
+        let breath_y = by.cos() * 0.035;
+        let breath_z = bz.sin() * 0.045;
         let dir = (self.base_dir + Vec3::new(breath_x, breath_y, breath_z) * 0.25).normalize();
         self.focus + dir * self.zoom_distance + self.shake
     }
@@ -138,9 +174,6 @@ impl DieCamera {
 
     #[must_use]
     pub fn projection_matrix(&self, aspect: f32) -> Mat4 {
-        // Slightly narrow cinema lens (34 deg vertical FOV) reduces perspective distortion and gives
-        // a tactile editorial tabletop feel. On portrait viewports, widen vertical FOV gently so the
-        // die never clips horizontally.
         let base_fov = 34.0_f32.to_radians();
         let fov = if aspect < 0.85 {
             (base_fov / aspect.max(0.45)).min(58.0_f32.to_radians())
@@ -160,23 +193,23 @@ impl DieCamera {
         (near_p, dir)
     }
 
-    /// Classifies a screen tap in normalized device coordinates `[-1, 1]^2`:
-    /// first tests exact intersection against the oriented 3D die, and otherwise projects onto
-    /// the tabletop plane `y = 0`.
+    /// Classifies a screen tap in normalized device coordinates `[-1, 1]^2` against the die's pose.
     #[must_use]
-    pub fn classify_tap(&self, ndc: Vec2, aspect: f32, die: &DiePhysics) -> Option<TapTarget> {
+    pub fn classify_tap(
+        &self,
+        ndc: Vec2,
+        aspect: f32,
+        die_pos: Vec3,
+        die_orientation: Quat,
+    ) -> Option<TapTarget> {
         let (ray_origin, ray_dir) = self.screen_ray(ndc, aspect);
         if ray_dir.length_squared() < 1e-6 {
             return None;
         }
 
-        if let Some(hit) = ray_intersect_die(
-            ray_origin,
-            ray_dir,
-            die.position,
-            die.orientation,
-            DIE_HALF_SIZE,
-        ) {
+        if let Some(hit) =
+            ray_intersect_die(ray_origin, ray_dir, die_pos, die_orientation, DIE_HALF_SIZE)
+        {
             return Some(TapTarget::Die(hit));
         }
 
@@ -190,9 +223,30 @@ impl DieCamera {
         let table_hit = ray_origin + ray_dir * t;
         Some(TapTarget::Table(Vec2::new(table_hit.x, table_hit.z)))
     }
+
+    /// Translates a screen-space tap in NDC into a world-space [`SimCommand`] (Presentation -> Sim ACL).
+    #[must_use]
+    pub fn tap_to_command(
+        &self,
+        ndc: Vec2,
+        aspect: f32,
+        die_pos: Vec3,
+        die_orientation: Quat,
+    ) -> SimCommand {
+        match self.classify_tap(ndc, aspect, die_pos, die_orientation) {
+            Some(TapTarget::Die(hit)) => SimCommand::TapDie {
+                world_point: hit.world_point,
+                world_normal: hit.world_normal,
+            },
+            Some(TapTarget::Table(world_xz)) => SimCommand::TapTable { world_xz },
+            None => SimCommand::Roll {
+                tap_world_dir: None,
+            },
+        }
+    }
 }
 
-/// Exact slab ray–OBB intersection against the die in local coordinates.
+/// Exact slab ray-OBB intersection against the die in local coordinates.
 #[must_use]
 pub fn ray_intersect_die(
     ray_origin: Vec3,
@@ -259,20 +313,26 @@ pub fn ray_intersect_die(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physics::Rng;
+    use one_die_sim::Simulation;
 
     #[test]
     fn camera_smoothly_tracks_moving_die() {
-        let mut die = DiePhysics::with_rng(Rng::from_seed(7));
-        let mut cam = DieCamera::new(die.position);
-        die.roll(Some(Vec2::new(1.0, 0.0)));
+        let mut sim = Simulation::with_seed(7);
+        let mut cam = DieCamera::new(sim.curr_snapshot().die.position);
+        sim.enqueue(SimCommand::Roll {
+            tap_world_dir: Some(Vec2::new(1.0, 0.0)),
+        });
 
         for _ in 0..180 {
-            die.step(1.0 / 60.0);
-            cam.update(&die, 1.0 / 60.0);
+            let _ = sim.advance_ticks(2);
+            cam.update(
+                &sim.curr_snapshot().die,
+                Some(&sim.curr_snapshot().world),
+                1.0 / 60.0,
+            );
         }
 
-        let dist = cam.focus.distance(die.position);
+        let dist = cam.focus.distance(sim.curr_snapshot().die.position);
         assert!(
             dist < 0.6,
             "camera should closely track die, got dist={dist}"
@@ -281,24 +341,33 @@ mod tests {
 
     #[test]
     fn center_screen_tap_hits_die_and_outer_tap_hits_table() {
-        let die = DiePhysics::with_rng(Rng::from_seed(9));
+        let sim = Simulation::with_seed(9);
+        let die = &sim.curr_snapshot().die;
         let cam = DieCamera::new(die.position);
 
-        let center_hit = cam.classify_tap(Vec2::ZERO, 16.0 / 9.0, &die);
-        match center_hit {
-            Some(TapTarget::Die(hit)) => {
-                assert!(hit.world_point.distance(die.position) <= DIE_HALF_SIZE * 1.8);
-                assert!(hit.world_normal.length() > 0.99);
+        let center_cmd = cam.tap_to_command(Vec2::ZERO, 16.0 / 9.0, die.position, die.orientation);
+        match center_cmd {
+            SimCommand::TapDie {
+                world_point,
+                world_normal,
+            } => {
+                assert!(world_point.distance(die.position) <= DIE_HALF_SIZE * 1.8);
+                assert!(world_normal.length() > 0.99);
             }
-            other => panic!("expected center tap to hit die, got {other:?}"),
+            other => panic!("expected center tap to produce TapDie, got {other:?}"),
         }
 
-        let table_hit = cam.classify_tap(Vec2::new(0.75, -0.45), 16.0 / 9.0, &die);
-        match table_hit {
-            Some(TapTarget::Table(xz)) => {
-                assert!(xz.length() > DIE_HALF_SIZE);
+        let table_cmd = cam.tap_to_command(
+            Vec2::new(0.75, -0.45),
+            16.0 / 9.0,
+            die.position,
+            die.orientation,
+        );
+        match table_cmd {
+            SimCommand::TapTable { world_xz } => {
+                assert!(world_xz.length() > DIE_HALF_SIZE);
             }
-            other => panic!("expected outer tap to hit table, got {other:?}"),
+            other => panic!("expected outer tap to produce TapTable, got {other:?}"),
         }
     }
 }

@@ -1,3 +1,9 @@
+//! Continuous analytical bathymetry, Spiral Basin weird attractors, and living water-skin swells.
+//!
+//! **Published Language note:** `bed_y_with_basin` and `surface_height` are mirrored in
+//! `one-die-render-webgl`'s `scene.vert.glsl` so GPU terrain/surface displacement stays
+//! geometrically locked to the simulation's contact and ecology fields.
+
 use glam::{Vec2, Vec3};
 
 /// Nominal shallow floor depth near the starting sunlit shelf.
@@ -93,7 +99,7 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 /// Deterministic basin inside macro-cell `(cx, cz)`.
 ///
 /// Cell `(0, 0)` always places the first Spiral Basin ~11.6 units away from the starting sunlit
-/// shallows so a wandering player discovers a drop-off and basin within ~10–15 natural rolls.
+/// shallows so a wandering player discovers a drop-off and basin within ~10-15 natural rolls.
 #[must_use]
 pub fn basin_in_cell(cx: i32, cz: i32) -> SpiralBasin {
     if cx == 0 && cz == 0 {
@@ -388,7 +394,6 @@ mod tests {
     fn basin_weird_attractor_pulls_outer_orbits_rim_and_calms_eye() {
         let b0 = basin_in_cell(0, 0);
 
-        // Outer ring: inward pull is active.
         let outer_pos = b0.center + Vec2::new(b0.eye_radius * 3.1, 0.0);
         let outer = attractor_flow(outer_pos, 1.0);
         assert!(
@@ -397,7 +402,6 @@ mod tests {
         );
         assert!(outer.in_eye < 0.05);
 
-        // Inner rim: rim_push and tangential swirl peak.
         let rim_pos = b0.center + Vec2::new(b0.eye_radius * 1.42, 0.0);
         let rim = attractor_flow(rim_pos, 1.0);
         assert!(
@@ -410,7 +414,6 @@ mod tests {
             rim.flow_xz
         );
 
-        // Quiet eye: near mirror calm.
         let eye = attractor_flow(b0.center, 1.0);
         assert!(eye.in_eye > 0.95);
         assert!(

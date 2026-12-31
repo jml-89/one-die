@@ -4,7 +4,13 @@ Instructions for coding agents working in `one-die`.
 
 ## Overview
 
-`one-die` is a pure Rust/WebAssembly 3D WebGL2 application bundled with [Trunk](https://trunkrs.dev/). There is no TypeScript or hand-written JavaScript. Native builds run unit tests and native lints; `wasm32-unknown-unknown` builds power the WebGL2/WebAudio app.
+`one-die` is a pure Rust/WebAssembly 3D WebGL2 application bundled with [Trunk](https://trunkrs.dev/). There is no TypeScript or hand-written JavaScript. The repository is organized as a 5-crate Cargo workspace with compiler-enforced DDD Anti-Corruption Layers (ACLs):
+
+- `crates/one-die-sim`: Pure deterministic simulation domain and multi-rate time kernel (`120 Hz` physics / `60 Hz` kinematics / `15 Hz` behavior). Depends only on `glam` (never `web-sys`, `wasm-bindgen`, or `getrandom`).
+- `crates/one-die-presentation`: Pure-Rust Sim ↔ Render & Audio ACL (camera + raycast, procedural meshes, snapshot interpolation → `RenderFrame`, event planning → `AudioCommand`). Depends only on `one-die-sim` and `glam`.
+- `crates/one-die-render-webgl`: 3-pass WebGL2 Risograph renderer + GLSL shaders. Depends strictly on `one-die-presentation` (never `one-die-sim`).
+- `crates/one-die-audio-webaudio`: Thin `AudioContext` executor. Depends strictly on `one-die-presentation` (never `one-die-sim`).
+- `crates/one-die-web`: `cdylib` Trunk browser entrypoint & Wasm-World ACL (DOM/Canvas, `rAF` clock, input queue, `getrandom/js` seeding, composition root).
 
 ## Git & Pull Request Workflow
 
@@ -63,11 +69,11 @@ Installs the `rustfmt` and `clippy` components, the `wasm32-unknown-unknown` tar
 | `make check` | `./scripts/ci.sh check` | Everything in CI except the release Trunk build |
 | `make fmt` | `./scripts/ci.sh fmt` | `cargo fmt --all` |
 | `make fmt-check` | `./scripts/ci.sh fmt-check` | `cargo fmt --all -- --check` |
-| `make test` | `./scripts/ci.sh test` | `cargo test --locked` |
-| `make clippy` | `./scripts/ci.sh clippy` | Native and `wasm32-unknown-unknown` Clippy (`-D warnings`) |
-| `make clippy-native` | `./scripts/ci.sh clippy-native` | `cargo clippy --locked --all-targets --all-features -- -D warnings` |
-| `make clippy-wasm` | `./scripts/ci.sh clippy-wasm` | `cargo clippy --locked --target wasm32-unknown-unknown --all-features -- -D warnings` |
-| `make doc` | `./scripts/ci.sh doc` | Rustdoc warnings check (`-D warnings`, private items included) on native & wasm32 |
+| `make test` | `./scripts/ci.sh test` | `cargo test --locked -p one-die-sim -p one-die-presentation` |
+| `make clippy` | `./scripts/ci.sh clippy` | Native pure-crate and full-workspace `wasm32-unknown-unknown` Clippy (`-D warnings`) |
+| `make clippy-native` | `./scripts/ci.sh clippy-native` | `cargo clippy --locked -p one-die-sim -p one-die-presentation --all-targets --all-features -- -D warnings` |
+| `make clippy-wasm` | `./scripts/ci.sh clippy-wasm` | `cargo clippy --locked --workspace --target wasm32-unknown-unknown --all-features -- -D warnings` |
+| `make doc` | `./scripts/ci.sh doc` | Rustdoc warnings check (`-D warnings`, private items included) on native pure crates & wasm32 workspace |
 | `make build` | `./scripts/ci.sh build` | `trunk build --release` |
 | `make serve` | `trunk serve` | Local dev server on `http://127.0.0.1:8080` |
 
@@ -75,7 +81,8 @@ Multiple operations can also be chained with `./scripts/ci.sh`, e.g. `./scripts/
 
 ## Code Quality Notes
 
-- Strict `rustc`, `rustdoc`, and `clippy` lints (`all`, `pedantic`, `nursery`, `cargo`, plus targeted restriction and module-hygiene lints) are configured as the baseline in `Cargo.toml` (`[lints.*]`), `clippy.toml`, and `rustfmt.toml`.
-- Both native (`--all-targets --all-features`) and `wasm32-unknown-unknown` targets must pass Clippy and rustdoc with zero warnings (`-D warnings`), since browser bindings are gated behind `#[cfg(target_arch = "wasm32")]`.
+- Strict `rustc`, `rustdoc`, and `clippy` lints (`all`, `pedantic`, `nursery`, `cargo`, plus targeted restriction and module-hygiene lints) are configured as the shared workspace baseline in root `Cargo.toml` (`[workspace.lints.*]`), `clippy.toml`, and `rustfmt.toml`.
+- Preserve crate ACL invariants: `one-die-sim` must never depend on browser, audio, mesh, camera, or `getrandom` crates; `one-die-render-webgl` and `one-die-audio-webaudio` must depend only on `one-die-presentation` (never `one-die-sim`).
+- Both native pure crates (`one-die-sim`, `one-die-presentation`) and the full `wasm32-unknown-unknown` workspace must pass Clippy and rustdoc with zero warnings (`-D warnings`).
 - Never use bare `#[allow(...)]`; when a local override is genuinely required, use `#[expect(..., reason = "...")]` so stale suppressions fail CI automatically.
 - Always run `make fmt` before committing Rust edits so `fmt-check` passes cleanly.

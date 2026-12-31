@@ -1,9 +1,11 @@
-use glam::{Vec2, Vec3};
+//! Procedural rounded-cube die mesh with sculpted hemispherical pips.
+//!
+//! Imports canonical die dimensions and face orientations from `one-die-sim` so physics and
+//! rendered geometry stay locked to a single source of truth.
 
-/// Half-extent of the unit die (full side length = 1.0).
-pub const DIE_HALF_SIZE: f32 = 0.5;
-/// Corner/edge rounding radius of the die.
-pub const DIE_BEVEL_RADIUS: f32 = 0.115;
+use glam::{Vec2, Vec3};
+use one_die_sim::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
+
 /// Offset of outer pips from face center in local coordinates.
 pub const PIP_OFFSET: f32 = 0.215;
 /// Radius of standard pips (faces 2..=6).
@@ -22,68 +24,14 @@ const FACE_SUBDIVS: u32 = 32;
 /// Total = 10 floats per vertex.
 pub const VERTEX_STRIDE_FLOATS: usize = 10;
 
+/// Backend-agnostic indexed triangle mesh buffer ready for GPU upload.
 #[derive(Debug)]
 pub struct DieMesh {
     pub vertices: Vec<f32>,
     pub indices: Vec<u32>,
 }
 
-/// Standard right-handed die face descriptors.
-/// Opposite faces sum to 7; 1-2-3 runs counter-clockwise around the (+X, +Y, +Z) vertex.
-#[derive(Clone, Copy, Debug)]
-pub struct FaceSpec {
-    pub value: u8,
-    pub normal: Vec3,
-    pub right: Vec3,
-    pub up: Vec3,
-}
-
-pub const FACES: [FaceSpec; 6] = [
-    // +Y = 1 (vermilion ace)
-    FaceSpec {
-        value: 1,
-        normal: Vec3::Y,
-        right: Vec3::X,
-        up: Vec3::NEG_Z,
-    },
-    // +Z = 2
-    FaceSpec {
-        value: 2,
-        normal: Vec3::Z,
-        right: Vec3::X,
-        up: Vec3::Y,
-    },
-    // +X = 3
-    FaceSpec {
-        value: 3,
-        normal: Vec3::X,
-        right: Vec3::NEG_Z,
-        up: Vec3::Y,
-    },
-    // -X = 4
-    FaceSpec {
-        value: 4,
-        normal: Vec3::NEG_X,
-        right: Vec3::Z,
-        up: Vec3::Y,
-    },
-    // -Z = 5
-    FaceSpec {
-        value: 5,
-        normal: Vec3::NEG_Z,
-        right: Vec3::NEG_X,
-        up: Vec3::Y,
-    },
-    // -Y = 6
-    FaceSpec {
-        value: 6,
-        normal: Vec3::NEG_Y,
-        right: Vec3::X,
-        up: Vec3::Z,
-    },
-];
-
-/// Returns local 2D pip coordinates (u, v) for face value 1..=6.
+/// Returns local 2D pip coordinates `(u, v)` for face value `1..=6`.
 #[must_use]
 pub const fn face_pips(value: u8) -> &'static [(f32, f32)] {
     const S: f32 = PIP_OFFSET;
@@ -116,7 +64,6 @@ fn pip_recess_depth(face_value: u8, uv: Vec2) -> f32 {
         let d = uv.distance(Vec2::new(px, py));
         if d < radius {
             let t = d / radius;
-            // Smooth spherical-like bowl with zero slope at the rim to avoid faceted artifacts.
             let bowl = (1.0 - t * t).powf(1.35);
             depth = depth.max(max_depth * bowl);
         }
@@ -164,7 +111,6 @@ pub fn build_die_mesh() -> DieMesh {
 
                 let mut pos = clamped + base_normal * DIE_BEVEL_RADIUS;
 
-                // Carve recessed hemispherical pips on the flat face interior.
                 let recess = pip_recess_depth(face.value, Vec2::new(u, v));
                 if recess > 0.0 {
                     pos -= face.normal * recess;
@@ -177,7 +123,6 @@ pub fn build_die_mesh() -> DieMesh {
             }
         }
 
-        // Emit counter-clockwise triangles for outward-facing winding.
         for iy in 0..FACE_SUBDIVS {
             for ix in 0..FACE_SUBDIVS {
                 let i0 = base_vertex + iy * ring + ix;
@@ -185,7 +130,6 @@ pub fn build_die_mesh() -> DieMesh {
                 let i2 = i0 + ring;
                 let i3 = i2 + 1;
 
-                // Check face orientation: right x up should align with normal.
                 let flip = face.right.cross(face.up).dot(face.normal) < 0.0;
                 if flip {
                     indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
@@ -196,8 +140,6 @@ pub fn build_die_mesh() -> DieMesh {
         }
     }
 
-    // Recompute smooth vertex normals for vertices inside sculpted pip bowls while preserving
-    // analytic rounded-box normals on the bevels and flat exterior.
     let mut accum_normals = vec![Vec3::ZERO; total_verts];
     for tri in indices.as_chunks::<3>().0 {
         let a = tri[0] as usize;
@@ -213,7 +155,6 @@ pub fn build_die_mesh() -> DieMesh {
 
     for i in 0..total_verts {
         let p = positions[i];
-        // Blend into mesh-computed normal whenever vertex is recessed inside a pip dimple.
         let max_axis = p.abs().max_element();
         if max_axis < DIE_HALF_SIZE - 1e-4 && p.abs().min_element() < inner {
             let n = accum_normals[i];
@@ -234,8 +175,8 @@ pub fn build_die_mesh() -> DieMesh {
     DieMesh { vertices, indices }
 }
 
-/// Builds a large paper tabletop quad centered at the origin on y = 0.
-/// Layout matches `VERTEX_STRIDE_FLOATS` (pos, normal, `local_pos`, `face_id` = 0.0 for paper).
+/// Builds a large paper tabletop quad centered at the origin on `y = 0`.
+/// Layout matches `VERTEX_STRIDE_FLOATS` (pos, normal, `local_pos`, `face_id` = `0.0` for paper).
 #[must_use]
 pub fn build_table_mesh(half_extent: f32) -> DieMesh {
     let e = half_extent;
@@ -272,10 +213,7 @@ mod tests {
     #[test]
     fn die_mesh_has_valid_bounds_and_normals() {
         let mesh = build_die_mesh();
-        assert!(
-            !mesh.vertices.is_empty(),
-            "die mesh should contain vertices"
-        );
+        assert_ne!(mesh.vertices.len(), 0);
         assert_eq!(mesh.vertices.len() % VERTEX_STRIDE_FLOATS, 0);
         assert_eq!(mesh.indices.len() % 3, 0);
 

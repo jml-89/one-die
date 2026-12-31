@@ -1,0 +1,37 @@
+[package]
+name = "one-die-web"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Wasm-world ACL shell and Trunk browser entrypoint for one-die."
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glam = { workspace = true }
+getrandom = { workspace = true, features = ["js"] }
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+console_error_panic_hook = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Window",
+    "Document",
+    "Element",
+    "DomRect",
+    "HtmlCanvasElement",
+    "WebGl2RenderingContext",
+    "EventTarget",
+    "PointerEvent",
+    "KeyboardEvent",
+    "console",
+] }
+
+one-die-sim = { path = "../one-die-sim" }
+one-die-presentation = { path = "../one-die-presentation" }
+one-die-render-webgl = { path = "../one-die-render-webgl" }
+one-die-audio-webaudio = { path = "../one-die-audio-webaudio" }
+
+[lints]
+workspace = true
