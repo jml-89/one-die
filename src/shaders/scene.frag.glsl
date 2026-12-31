@@ -179,9 +179,9 @@ void main() {
         float diag = refl_uv.x * 0.74 + refl_uv.y * 0.67;
         float glint_noise = organic_noise(wp * 1.4 + vec2(u_time * 0.04, -u_time * 0.03));
         float band1 = exp(-pow(fract(diag * 0.28 + 0.15) - 0.5, 2.0) / 0.0085);
-        float band2 = exp(-pow(fract(diag * 0.28 + 0.27) - 0.5, 2.0) / 0.0022) * 0.65;
-        float sheen = clamp((band1 * 0.24 + band2 * 0.18) * (0.72 + 0.42 * glint_noise), 0.0, 0.44);
-        veil_alpha = clamp(veil_alpha + sheen, 0.0, 0.52);
+        float band2 = exp(-pow(fract(diag * 0.28 + 0.27) - 0.5, 2.0) / 0.0022) * 0.72;
+        float sheen = clamp((band1 * 0.30 + band2 * 0.22) * (0.76 + 0.38 * glint_noise), 0.0, 0.50);
+        veil_alpha = clamp(veil_alpha + sheen, 0.0, 0.58);
 
         // 2. Delicate architectural glass-pane seam grid & printmaker '+' registration ticks (every 6.5 units).
         // Seeing fish swim cleanly *underneath* these faint glass hairlines gives instant depth parallax!
@@ -458,17 +458,18 @@ void main() {
         float caust = pond_caustics(wp, u_time);
         cobalt = max(cobalt - caust * 0.19, 0.06);
 
-        // 3. Subtle submerged smooth river-pebble & silt print rings (gives clear floor parallax!).
-        vec2 pebble_cell = floor(wp * 0.85);
-        vec2 pebble_f = fract(wp * 0.85) - 0.5;
+        // 3. Subtle submerged smooth river-pebble & silt print rings (gives clear floor parallax
+        // without competing visually with swimming fish and food pellets).
+        vec2 pebble_cell = floor(wp * 0.52);
+        vec2 pebble_f = fract(wp * 0.52) - 0.5;
         vec2 jitter = vec2(hash21(pebble_cell), hash21(pebble_cell + vec2(19.1, 7.3))) - 0.5;
-        float pd = length(pebble_f - jitter * 0.55);
-        float pr = 0.11 + hash21(pebble_cell + vec2(4.7, 31.2)) * 0.13;
-        float has_pebble = step(0.58, hash21(pebble_cell + vec2(9.2, 13.4)));
-        float pebble_ring = exp(-pow((pd - pr) / 0.032, 2.0)) * has_pebble * 0.14;
-        float pebble_fill = smoothstep(pr + 0.03, pr - 0.03, pd) * has_pebble * 0.08;
+        float pd = length(pebble_f - jitter * 0.52);
+        float pr = 0.12 + hash21(pebble_cell + vec2(4.7, 31.2)) * 0.12;
+        float has_pebble = step(0.76, hash21(pebble_cell + vec2(9.2, 13.4)));
+        float pebble_ring = exp(-pow((pd - pr) / 0.036, 2.0)) * has_pebble * 0.085;
+        float pebble_fill = smoothstep(pr + 0.03, pr - 0.03, pd) * has_pebble * 0.055;
         cobalt += pebble_ring + pebble_fill;
-        black += pebble_ring * 0.35;
+        black += pebble_ring * 0.22;
 
         // 4. Deep cast shadows projected onto the pond bed from BOTH the die high above on the glass
         // AND every swimming fish, turtle, giant leviathan, lily pad, and swaying kelp stalk!

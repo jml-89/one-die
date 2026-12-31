@@ -374,14 +374,14 @@ impl WorldState {
             CreatureKind::Minnow,
             Vec3::new(1.15, -0.76, -0.82),
             2.45,
-            0.95,
+            1.12,
             1.0,
         );
         self.spawn_creature_at(
             CreatureKind::Minnow,
             Vec3::new(1.48, -0.84, -0.52),
             2.65,
-            0.88,
+            1.04,
             1.0,
         );
         // 1 quiet starter lily pad & sunken kelp grove off to the side for immediate parallax.
@@ -595,7 +595,7 @@ impl WorldState {
                         self.rand_range(-0.55, -0.85),
                         pos_xz.y + dir.y * (0.28 + i as f32 * 0.14),
                     );
-                    let scale = self.rand_range(0.86, 1.06);
+                    let scale = self.rand_range(1.06, 1.26);
                     self.spawn_creature_at(CreatureKind::Minnow, spawn_pos, a, scale, 0.0);
                 }
                 self.spawn_pond_ripple(pos_xz, 0, 3.0, 1.35, 0.85);
