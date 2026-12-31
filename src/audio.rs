@@ -371,15 +371,15 @@ impl DieAudio {
         }
     }
 
-    /// Distinct aquatic signature when the die settles on face 1..=6 and drops life into the pond.
-    pub fn play_face_settle(&mut self, face: u8, _spawned_count: u8) {
+    /// Distinct aquatic signature when the die settles on face 1..=6 and opens a portal transmission.
+    pub fn play_face_settle(&mut self, face: u8, _effect_count: u8) {
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
         };
         let now = ctx.current_time();
 
         match face {
-            // Face 1: Playful plip-plop cascade of food pellets hitting the pond!
+            // Face 1 (Vermilion Offering): Playful plip-plop cascade of crumbs crossing the meniscus!
             1 => {
                 let drops = [
                     (0.00, 380.0, 740.0),
@@ -392,92 +392,166 @@ impl DieAudio {
                     Self::schedule_bloop(&ctx, now + dt, f0, f1, 0.042, 0.085);
                 }
             }
-            // Face 2: Twin liquid koi splash bloops + warm marimba fifth.
+            // Face 2 (Twin Current): Flowing aquatic swish + twin opposing swirl bloops + breezy fifth.
             2 => {
-                Self::schedule_bloop(&ctx, now, 260.0, 490.0, 0.050, 0.11);
-                Self::schedule_bloop(&ctx, now + 0.065, 330.0, 620.0, 0.046, 0.11);
+                self.schedule_water_swish(&ctx, now, 0.34, 0.028);
+                Self::schedule_bloop(&ctx, now + 0.01, 250.0, 500.0, 0.046, 0.12);
+                Self::schedule_bloop(&ctx, now + 0.08, 340.0, 660.0, 0.042, 0.12);
                 Self::schedule_tone(
                     &ctx,
-                    now + 0.02,
+                    now + 0.03,
                     329.63,
-                    0.036,
-                    0.34,
+                    0.034,
+                    0.42,
                     OscillatorType::Sine,
                     1500.0,
                 );
                 Self::schedule_tone(
                     &ctx,
-                    now + 0.08,
+                    now + 0.10,
                     493.88,
-                    0.032,
-                    0.38,
+                    0.030,
+                    0.46,
                     OscillatorType::Sine,
-                    1700.0,
+                    1750.0,
                 );
             }
-            // Face 3: Three zippy, sprightly minnow water-drops!
+            // Face 3 (Ink Rain): Three sprightly glassy opening raindrops pattering onto the surface!
             3 => {
                 let notes = [587.33, 659.25, 880.00];
                 for (i, &f) in notes.iter().enumerate() {
-                    let t = now + (i as f64) * 0.042;
-                    Self::schedule_bloop(&ctx, t, f * 0.72, f * 1.18, 0.034, 0.075);
+                    let t = now + (i as f64) * 0.046;
+                    Self::schedule_bloop(&ctx, t, f * 0.76, f * 1.22, 0.034, 0.072);
                 }
             }
-            // Face 4: Warm hollow bamboo & water-lily harmonic chord.
+            // Face 4 (Sunbeam Hearth): Warm hollow bamboo & blooming water-lily harmonic chord.
             4 => {
                 let notes = [293.66, 369.99, 440.00, 587.33];
                 for (i, &f) in notes.iter().enumerate() {
                     Self::schedule_tone(
                         &ctx,
-                        now + (i as f64) * 0.042,
+                        now + (i as f64) * 0.045,
                         f,
                         0.038,
-                        0.40,
+                        0.52,
                         OscillatorType::Triangle,
-                        1350.0,
+                        1400.0,
                     );
                 }
             }
-            // Face 5: Jovial round wooden pond-turtle plunk + rising bubble bloop!
+            // Face 5 (Mirror Window): Glass-still crystalline harmonic breath clearing the deep!
             5 => {
+                Self::schedule_tone(&ctx, now, 196.00, 0.052, 0.85, OscillatorType::Sine, 720.0);
                 Self::schedule_tone(
                     &ctx,
-                    now,
-                    196.00,
-                    0.062,
-                    0.24,
-                    OscillatorType::Triangle,
-                    780.0,
+                    now + 0.05,
+                    587.33,
+                    0.026,
+                    0.95,
+                    OscillatorType::Sine,
+                    2200.0,
                 );
-                Self::schedule_bloop(&ctx, now + 0.045, 220.0, 440.0, 0.048, 0.12);
-                Self::schedule_bloop(&ctx, now + 0.12, 360.0, 660.0, 0.032, 0.09);
-            }
-            // Face 6: Deep mysterious underwater temple-bell swell + royal food plops!
-            6 => {
-                self.schedule_water_swish(&ctx, now, 0.36, 0.032);
-                Self::schedule_tone(&ctx, now, 146.83, 0.082, 1.15, OscillatorType::Sine, 620.0);
                 Self::schedule_tone(
                     &ctx,
-                    now + 0.02,
+                    now + 0.11,
+                    880.00,
+                    0.018,
+                    1.05,
+                    OscillatorType::Sine,
+                    2800.0,
+                );
+            }
+            // Face 6 (The Deep Bell): Deep solemn underwater temple-bell voice ringing into the abyss!
+            6 => {
+                self.schedule_water_swish(&ctx, now, 0.38, 0.030);
+                Self::schedule_tone(&ctx, now, 146.83, 0.086, 1.45, OscillatorType::Sine, 580.0);
+                Self::schedule_tone(
+                    &ctx,
+                    now + 0.025,
                     220.00,
                     0.052,
-                    1.00,
+                    1.25,
                     OscillatorType::Triangle,
-                    820.0,
+                    800.0,
                 );
                 Self::schedule_tone(
                     &ctx,
-                    now + 0.06,
+                    now + 0.07,
                     293.66,
-                    0.042,
-                    0.90,
+                    0.040,
+                    1.15,
                     OscillatorType::Sine,
-                    1300.0,
+                    1250.0,
                 );
-                Self::schedule_bloop(&ctx, now + 0.10, 420.0, 820.0, 0.034, 0.09);
-                Self::schedule_bloop(&ctx, now + 0.16, 480.0, 920.0, 0.032, 0.09);
             }
             _ => {}
+        }
+    }
+
+    /// Delicate glassy water-droplet plink during Face-3 Ink Rain.
+    pub fn play_rain_drop(&mut self, pitch_norm: f32) {
+        let Some(ctx) = self.ensure_context().cloned() else {
+            return;
+        };
+        let now = ctx.current_time();
+        const SCALE: [f32; 5] = [587.33, 659.25, 739.99, 880.00, 987.77];
+        let idx =
+            ((pitch_norm.clamp(0.0, 0.999) * SCALE.len() as f32) as usize).min(SCALE.len() - 1);
+        let base = SCALE[idx];
+        Self::schedule_bloop(&ctx, now, base * 0.82, base * 1.18, 0.017, 0.062);
+    }
+
+    /// Subtle cross-portal harmonic shimmer when rolling opposite faces (`1↔6`, `2↔5`, `3↔4`) in sequence.
+    pub fn play_portal_resonance(&mut self, axis: u8) {
+        let Some(ctx) = self.ensure_context().cloned() else {
+            return;
+        };
+        let now = ctx.current_time();
+        let (f1, f2) = match axis {
+            1 => (440.00, 659.25), // Offering ↔ Deep Bell: warm open fifth
+            2 => (493.88, 739.99), // Twin Current ↔ Mirror Window: crystalline fifth
+            _ => (587.33, 880.00), // Ink Rain ↔ Sunbeam Hearth: sunlit octave-fifth
+        };
+        Self::schedule_tone(
+            &ctx,
+            now + 0.14,
+            f1,
+            0.022,
+            0.85,
+            OscillatorType::Sine,
+            2100.0,
+        );
+        Self::schedule_tone(
+            &ctx,
+            now + 0.22,
+            f2,
+            0.018,
+            0.95,
+            OscillatorType::Sine,
+            2500.0,
+        );
+    }
+
+    /// Soft liquid swell when a curious creature or rising Leviathan brushes beneath the resting die.
+    pub fn play_under_surface_nudge(&mut self, is_leviathan: bool) {
+        let jitter = 0.94 + self.next_rand() * 0.12;
+        let Some(ctx) = self.ensure_context().cloned() else {
+            return;
+        };
+        let now = ctx.current_time();
+        if is_leviathan {
+            Self::schedule_bloop(&ctx, now, 88.0 * jitter, 142.0 * jitter, 0.042, 0.22);
+            Self::schedule_tone(
+                &ctx,
+                now,
+                110.0 * jitter,
+                0.026,
+                0.45,
+                OscillatorType::Sine,
+                420.0,
+            );
+        } else {
+            Self::schedule_bloop(&ctx, now, 230.0 * jitter, 345.0 * jitter, 0.022, 0.095);
         }
     }
 
@@ -515,7 +589,7 @@ impl DieAudio {
         self.schedule_water_swish(&ctx, now, 0.18, vol);
     }
 
-    /// Gentle shimmering aquatic chime as a Face-6 Grand Call Wave reaches pond inhabitants.
+    /// Gentle shimmering aquatic chime as a Face-6 Deep Bell wave echoes back from pond inhabitants.
     pub fn play_pond_call_echo(&mut self, step: u8) {
         let Some(ctx) = self.ensure_context().cloned() else {
             return;
