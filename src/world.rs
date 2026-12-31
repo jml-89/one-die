@@ -1358,7 +1358,7 @@ impl WorldState {
                     if c.kind == CreatureKind::Minnow
                         && (3.2..=18.0).contains(&dist_die_to_basin)
                         && dist_to_die < 4.5
-                        && c.id % 2 == 0
+                        && c.id.is_multiple_of(2)
                         && (elapsed * 0.42 + c.wander_seed * 19.0).sin() > 0.86
                     {
                         c.mood = CreatureMood::Scouting;
