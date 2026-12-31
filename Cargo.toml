@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/one-die-sim",
+    "crates/one-die-presentation",
 ]
 resolver = "2"
 

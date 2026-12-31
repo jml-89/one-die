@@ -1,0 +1,15 @@
+//! Procedural CPU mesh builders for the hero die and underwater pond ecology.
+
+pub mod die_mesh;
+pub mod world_meshes;
+
+pub use die_mesh::{
+    build_die_mesh, build_table_mesh, face_pips, DieMesh, ACE_PIP_DEPTH, ACE_PIP_RADIUS, PIP_DEPTH,
+    PIP_OFFSET, PIP_RADIUS, VERTEX_STRIDE_FLOATS,
+};
+pub use world_meshes::{
+    build_bubble_mesh, build_glass_mesh, build_kelp_mesh, build_koi_mesh, build_leviathan_mesh,
+    build_lily_pad_mesh, build_minnow_mesh, build_pellet_mesh, build_pond_bed_mesh,
+    build_stone_ring_mesh, build_turtle_mesh, build_water_skin_mesh, MAT_CHARCOAL, MAT_COBALT,
+    MAT_GLASS, MAT_STOCK, MAT_VERMILION,
+};
