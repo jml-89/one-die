@@ -1,0 +1,12 @@
+# Stable rustfmt configuration enforced in CI (`make fmt-check`).
+edition = "2021"
+max_width = 100
+newline_style = "Unix"
+reorder_imports = true
+reorder_modules = true
+remove_nested_parens = true
+merge_derives = true
+use_field_init_shorthand = true
+use_try_shorthand = true
+match_arm_leading_pipes = "Never"
+force_explicit_abi = true
