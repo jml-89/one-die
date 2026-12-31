@@ -454,13 +454,13 @@ impl DiePhysics {
         self.step_with_world(dt, None)
     }
 
-    /// Advances simulation by `dt` seconds, resolving physical interactions with the enriched world
-    /// (Cairn/Obelisk ricochets, Wind Stream currents, Sun-Bloom spring bounces, and face settle creations).
+    /// Advances simulation by `dt` seconds, updating the living pond ecosystem beneath the glass
+    /// pane when impacts, tap-waves, and settled rolls occur.
     pub fn step_with_world(&mut self, dt: f32, mut world: Option<&mut WorldState>) -> StepEvents {
         let dt = dt.clamp(0.0, 0.05);
         let mut events = StepEvents::default();
 
-        // Age existing tabletop ink ripples.
+        // Age existing glass impact ink ripples.
         for r in &mut self.ripples {
             if r.active {
                 r.age += dt;
@@ -470,7 +470,7 @@ impl DiePhysics {
             }
         }
 
-        // Advance traveling tabletop waves and trigger wave-roll the instant a crest reaches the die.
+        // Advance traveling glass tap-waves and trigger wave-roll the instant a crest reaches the die.
         let mut arrived_waves: [(Vec2, f32); MAX_TABLE_WAVES] =
             [(Vec2::ZERO, 0.0); MAX_TABLE_WAVES];
         let mut arrived_count = 0usize;
@@ -526,20 +526,10 @@ impl DiePhysics {
         let sub_dt = dt / substeps as f32;
         let inner = DIE_HALF_SIZE - DIE_BEVEL_RADIUS;
         let mut strongest_impact: Option<ImpactEvent> = None;
-        let mut substep_world_events = Vec::new();
 
         for _ in 0..substeps {
-            // 1. Integrate gravity, world wind currents, & air drag.
+            // 1. Integrate gravity & air drag.
             self.velocity.y += GRAVITY * sub_dt;
-            if let Some(w) = world.as_deref_mut() {
-                w.apply_wind_forces(
-                    sub_dt,
-                    self.position,
-                    &mut self.velocity,
-                    &mut self.angular_velocity,
-                    &mut substep_world_events,
-                );
-            }
             let lin_damp = (-AIR_LINEAR_DAMP * sub_dt).exp();
             let ang_damp = (-AIR_ANGULAR_DAMP * sub_dt).exp();
             self.velocity *= lin_damp;
@@ -553,13 +543,13 @@ impl DiePhysics {
                 self.orientation = (dq * self.orientation).normalize();
             }
 
-            // Track meaningful horizontal heading for orienting directional face effects.
+            // Track meaningful horizontal heading for orienting directional pond spawns.
             let horiz_v = Vec2::new(self.velocity.x, self.velocity.z);
             if horiz_v.length_squared() > 0.25 {
                 self.last_travel_dir = horiz_v.normalize();
             }
 
-            // 2. Exact Minkowski-sum rounded-cube collision against plane y = 0.
+            // 2. Exact Minkowski-sum rounded-cube collision against the glass pane y = 0.
             // Every corner of the inner box [-inner, inner]^3 shifted straight down by DIE_BEVEL_RADIUS
             // defines the exact contact geometry of the beveled die.
             let mut max_penetration = 0.0_f32;
@@ -582,7 +572,7 @@ impl DiePhysics {
             }
 
             if contact_count > 0 {
-                // Push out of ground cleanly.
+                // Push out of glass plane cleanly.
                 self.position.y += max_penetration;
 
                 // Resolve impulse across all penetrating contacts (split equally so flat landings
@@ -592,14 +582,12 @@ impl DiePhysics {
                 let mut max_substep_impact = 0.0_f32;
 
                 for &cp in &contact_points[..contact_count] {
-                    // Use corrected contact height at y = 0.
                     let contact_world = Vec3::new(cp.x, 0.0, cp.z);
                     let r = contact_world - self.position;
                     let v_point = self.velocity + self.angular_velocity.cross(r);
                     let v_n = v_point.dot(normal);
 
                     if v_n < 0.0 {
-                        // Velocity-dependent restitution so hard hits bounce crisply and tiny tremors settle.
                         let impact_speed = -v_n;
                         max_substep_impact = max_substep_impact.max(impact_speed);
                         let restitution = if impact_speed > 1.15 {
@@ -635,7 +623,6 @@ impl DiePhysics {
                             self.angular_velocity += r.cross(impulse_t) * INV_INERTIA;
                         }
 
-                        // Record strongest impact of this frame for audio & ink ripple.
                         if impact_speed > 0.75 {
                             let intensity = ((impact_speed - 0.5) / 9.5).clamp(0.08, 1.0);
                             if strongest_impact
@@ -651,42 +638,18 @@ impl DiePhysics {
                     }
                 }
 
-                // When 3+ corners rest flat on the table during micro-contact, prevent residual
+                // When 3+ corners rest flat on the glass during micro-contact, prevent residual
                 // downward drift caused by per-corner inertia splitting so settling is frame-rate independent.
                 if contact_count >= 3 && max_substep_impact <= 0.45 && self.velocity.y < 0.0 {
                     self.velocity.y = 0.0;
                 }
 
-                // Rolling resistance on heavy cotton paper when in contact.
+                // Smooth rolling resistance on the glass pane.
                 let ground_damp = (-2.4 * sub_dt).exp();
                 self.velocity.x *= ground_damp;
                 self.velocity.z *= ground_damp;
                 self.angular_velocity *= (-1.8 * sub_dt).exp();
             }
-
-            // 3. Physical collisions against 3D world monoliths (Face-2 Cairns & Face-6 Obelisks).
-            if let Some(w) = world.as_deref_mut() {
-                w.resolve_prop_collisions(
-                    &mut self.position,
-                    &mut self.velocity,
-                    &mut self.angular_velocity,
-                    &mut substep_world_events,
-                );
-            }
-        }
-
-        // Convert any substep cairn ricochets into tactile plate jolts & ink stamps.
-        for ev in substep_world_events {
-            if let WorldEvent::CairnRicochet {
-                position,
-                intensity,
-                ..
-            } = ev
-            {
-                self.impact_jolt = (self.impact_jolt + intensity * 0.70).min(1.0);
-                self.spawn_ripple(Vec2::new(position.x, position.z), intensity);
-            }
-            events.world_events.push(ev);
         }
 
         if let Some(ev) = strongest_impact {
@@ -694,19 +657,9 @@ impl DiePhysics {
             self.spawn_ripple(Vec2::new(ev.position.x, ev.position.z), ev.intensity);
             events.impacts.push(ev);
 
-            // Check if the die bounced onto a mature Face-1 Vermilion Sun-Bloom pad!
             if let Some(w) = world.as_deref_mut() {
-                if let Some(sun_ev) = w.try_sun_bounce(
-                    ev.position,
-                    ev.intensity,
-                    &mut self.velocity,
-                    &mut self.angular_velocity,
-                ) {
-                    self.rest_timer = 0.0;
-                    self.impact_jolt = (self.impact_jolt + 0.48).min(1.0);
-                    self.spawn_ripple(Vec2::new(ev.position.x, ev.position.z), 0.92);
-                    events.world_events.push(sun_ev);
-                }
+                let impact_evs = w.on_die_impact(ev.position, ev.intensity);
+                events.world_events.extend(impact_evs);
             }
         }
 
@@ -1054,8 +1007,8 @@ mod tests {
 
         assert_eq!(world.total_creations, 20);
         assert!(
-            !world.props.is_empty(),
-            "world should accumulate sculpted 3D props across rolls"
+            world.creatures.len() > 3,
+            "pond should accumulate living creatures across rolls"
         );
     }
 

@@ -44,7 +44,7 @@ impl DieCamera {
         Self {
             focus: initial_target,
             focus_vel: Vec3::ZERO,
-            zoom_distance: 4.15,
+            zoom_distance: 4.45,
             zoom_vel: 0.0,
             time: 0.0,
             shake: Vec3::ZERO,
@@ -80,19 +80,19 @@ impl DieCamera {
         self.focus_vel += acc * dt;
         self.focus += self.focus_vel * dt;
 
-        // Pull back gently when the die arcs high, travels fast, or as the printed world blooms around it.
+        // Pull back gently when the die arcs high, travels fast, or as the pond swarms beneath the glass.
         let airborne_boost = (die.position.y - 0.5).max(0.0) * 0.72;
         let speed_boost = (die.velocity.length() * 0.075).min(0.65);
-        let rest_lean_in = if die.is_resting { -0.22 } else { 0.0 };
+        let rest_lean_in = if die.is_resting { -0.18 } else { 0.0 };
         let world_breath = match world {
             Some(w) => {
                 let richness = w.local_richness(Vec2::new(die.position.x, die.position.z));
-                richness * 0.52 + w.camera_awe * 0.58
+                richness * 0.72 + w.feeding_excitement * 0.32 + w.camera_awe * 0.65
             }
             None => 0.0,
         };
         let desired_zoom =
-            (4.15 + airborne_boost + speed_boost + rest_lean_in + world_breath).clamp(3.65, 6.75);
+            (4.45 + airborne_boost + speed_boost + rest_lean_in + world_breath).clamp(3.95, 7.15);
 
         let zoom_acc = (desired_zoom - self.zoom_distance) * 26.0 - self.zoom_vel * 9.5;
         self.zoom_vel += zoom_acc * dt;
