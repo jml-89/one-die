@@ -23,6 +23,8 @@ pub const MAX_PELLETS: usize = 24;
 pub const MAX_HABITATS: usize = 56;
 pub const MAX_BUBBLES: usize = 56;
 pub const MAX_POND_RIPPLES: usize = 16;
+/// Maximum number of creatures simultaneously in [`CreatureMood::Curious`] around the die.
+const MAX_CURIOUS_VISITORS: usize = 3;
 
 /// Expansion speed of a Face-6 Deep Bell Call Wave in world units per second.
 pub const POND_CALL_SPEED: f32 = 4.2;
@@ -161,7 +163,7 @@ pub struct PondCreature {
     pub mood_timer: f32,
     pub wander_seed: f32,
     pub preferred_depth: f32,
-    /// 0..1 trust/attachment to the die (grows when fed, called, or met calmly, drawing friends to follow!).
+    /// 0..1 trust/attachment to the die (grows when fed, called, or met calmly, then decays gently).
     pub die_affinity: f32,
     /// 0..1 subtle per-creature color variation seed.
     pub color_variant: f32,
@@ -169,6 +171,11 @@ pub struct PondCreature {
     pub startle_cooldown: f32,
     /// Cooldown preventing repeated under-surface nudges against the resting die.
     pub nudge_cooldown: f32,
+    /// Cooldown (seconds) after an inspection, nudge, or startle before becoming curious again.
+    pub curiosity_cooldown: f32,
+    /// Elapsed seconds inside the current [`CreatureMood::Curious`] visit so cautious species
+    /// gradually spiral closer to a motionless die while fast feeders peel away quickly.
+    pub curiosity_elapsed: f32,
     /// Most recent 15 Hz behavioral steering target followed by 60 Hz locomotion.
     pub steering: SteeringIntent,
 }
@@ -218,6 +225,64 @@ impl PondCreature {
             CreatureKind::Turtle => 0.68,
             CreatureKind::Leviathan => 1.15,
             CreatureKind::Lantern => 0.50,
+        }
+    }
+
+    /// Seconds the die must rest motionless before this species grows curious enough to approach.
+    /// Fast feeders investigate almost immediately; slow cautious species wait for stillness.
+    const fn min_stillness_for_curiosity(&self) -> f32 {
+        match self.kind {
+            CreatureKind::Minnow => 0.45,
+            CreatureKind::Koi => 2.8,
+            CreatureKind::Lantern => 4.2,
+            CreatureKind::Turtle => 5.2,
+            CreatureKind::Leviathan => 8.5,
+        }
+    }
+
+    /// Duration of a single [`CreatureMood::Curious`] visit before boredom sets in.
+    /// Fast feeders lose interest quickly; slow cautious species linger and creep closer.
+    fn curious_visit_duration(&self) -> f32 {
+        match self.kind {
+            CreatureKind::Minnow => 1.5 + self.wander_seed * 0.9,
+            CreatureKind::Koi => 4.2 + self.wander_seed * 1.6 + self.die_affinity * 0.9,
+            CreatureKind::Lantern => 4.6 + self.wander_seed * 1.6 + self.die_affinity * 0.9,
+            CreatureKind::Turtle => 6.8 + self.wander_seed * 2.0 + self.die_affinity * 1.2,
+            CreatureKind::Leviathan => 8.5 + self.wander_seed * 2.4 + self.die_affinity * 1.5,
+        }
+    }
+
+    /// Cooldown duration (seconds) after boredom or a satisfying nudge before revisiting the die.
+    fn curiosity_cooldown_duration(&self) -> f32 {
+        match self.kind {
+            CreatureKind::Minnow => 11.0 + self.wander_seed * 6.0,
+            CreatureKind::Koi => 15.0 + self.wander_seed * 7.0,
+            CreatureKind::Lantern => 16.0 + self.wander_seed * 7.0,
+            CreatureKind::Turtle => 19.0 + self.wander_seed * 8.0,
+            CreatureKind::Leviathan => 26.0 + self.wander_seed * 10.0,
+        }
+    }
+
+    /// Max fraction that `die_affinity` can shift a creature's home territory toward the die,
+    /// keeping native species rooted in their shoals, drop-offs, and Spiral Basins.
+    const fn home_leash_weight(&self) -> f32 {
+        match self.kind {
+            CreatureKind::Minnow => 0.20,
+            CreatureKind::Koi => 0.32,
+            CreatureKind::Lantern => 0.26,
+            CreatureKind::Turtle => 0.24,
+            CreatureKind::Leviathan => 0.16,
+        }
+    }
+
+    /// Baseline breathing room (world units) a cruising creature keeps around the die.
+    const fn cruise_comfort_radius(&self) -> f32 {
+        match self.kind {
+            CreatureKind::Minnow => 3.5,
+            CreatureKind::Koi => 3.8,
+            CreatureKind::Lantern => 4.5,
+            CreatureKind::Turtle => 4.2,
+            CreatureKind::Leviathan => 5.4,
         }
     }
 }
@@ -319,6 +384,9 @@ pub struct WorldState {
     pub feeding_excitement: f32,
     /// Invisible water calmness (`0.0` agitated by frantic tapping .. `1.0` crystal-clear stillness).
     pub calmness: f32,
+    /// Continuous seconds the die has rested calmly without taps or bounces, coaxing slow
+    /// cautious species (`Turtle`, `Koi`, `Lantern`, `Leviathan`) to gradually approach and nudge it.
+    pub die_still_time: f32,
     /// Nearest Spiral Basin weird attractor to the die.
     pub active_basin: SpiralBasin,
     /// Smooth `0..1` stillness accumulation while the die rests inside `active_basin`'s Quiet Eye.
@@ -387,6 +455,7 @@ impl WorldState {
             camera_awe: 0.0,
             feeding_excitement: 0.0,
             calmness: 0.68,
+            die_still_time: 0.0,
             active_basin: nearest_basin(Vec2::ZERO),
             basin_eye_charge: 0.0,
             basin_awakening_pulse: 0.0,
@@ -493,6 +562,7 @@ impl WorldState {
     pub fn on_user_tap(&mut self, sim_time_sec: f64) {
         let since_last = (sim_time_sec - self.last_tap_time_sec).max(0.0);
         self.last_tap_time_sec = sim_time_sec;
+        self.die_still_time = 0.0;
         let agitation = if since_last < 0.55 {
             0.24
         } else if since_last < 1.35 {
@@ -561,6 +631,10 @@ impl WorldState {
         let mut events = Vec::new();
         let hit_xz = Vec2::new(impact_pos.x, impact_pos.z);
 
+        if intensity > 0.20 {
+            self.die_still_time = 0.0;
+        }
+
         if intensity > 0.24 {
             self.spawn_pond_ripple(hit_xz, 0, 2.3 + intensity * 1.1, 1.1, intensity * 0.72);
             if intensity > 0.45 {
@@ -581,10 +655,7 @@ impl WorldState {
         let mut startled = 0u8;
         if intensity > 0.30 {
             for c in &mut self.creatures {
-                if c.mood == CreatureMood::Feeding
-                    || c.mood == CreatureMood::Summoned
-                    || c.startle_cooldown > 0.0
-                {
+                if c.mood == CreatureMood::Feeding || c.mood == CreatureMood::Summoned {
                     continue;
                 }
                 let c_xz = Vec2::new(c.pos.x, c.pos.z);
@@ -595,7 +666,7 @@ impl WorldState {
                 } else {
                     1.65
                 };
-                if dist < startle_r {
+                if c.startle_cooldown <= 0.0 && dist < startle_r {
                     let away = if dist > 1e-3 { delta / dist } else { Vec2::X };
                     let burst = match c.kind {
                         CreatureKind::Minnow => 2.5,
@@ -610,7 +681,20 @@ impl WorldState {
                     c.mood = CreatureMood::Startled;
                     c.mood_timer = 0.36;
                     c.startle_cooldown = 0.85;
+                    c.die_affinity = (c.die_affinity - 0.08 * intensity).max(0.15);
+                    c.curiosity_cooldown = c.curiosity_cooldown.max(4.5 + c.wander_seed * 3.0);
+                    c.curiosity_elapsed = 0.0;
                     startled = startled.saturating_add(1);
+                } else if c.mood == CreatureMood::Curious
+                    && c.kind != CreatureKind::Minnow
+                    && dist < 3.6
+                {
+                    // Cautious slower species pull back when the die bounces nearby.
+                    c.mood = CreatureMood::Cruise;
+                    c.mood_timer = 0.0;
+                    c.curiosity_elapsed = 0.0;
+                    c.curiosity_cooldown = c.curiosity_cooldown.max(3.5 + c.wander_seed * 2.5);
+                    self.behavior_dirty = true;
                 }
             }
         }
@@ -678,7 +762,7 @@ impl WorldState {
                 for c in &mut self.creatures {
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if d < wake_r {
-                        c.die_affinity = (c.die_affinity + 0.16).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.10).min(1.0);
                         c.pulse = c.pulse.max(0.65);
                         if c.mood == CreatureMood::Startled || c.mood == CreatureMood::Sheltering {
                             c.mood = CreatureMood::Cruise;
@@ -734,7 +818,7 @@ impl WorldState {
                         c.vel.z += stream_dir.y * boost;
                         c.pulse = c.pulse.max(0.45);
                         if d > 3.2 && c.mood == CreatureMood::Cruise {
-                            c.die_affinity = (c.die_affinity + 0.08).min(1.0);
+                            c.die_affinity = (c.die_affinity + 0.04).min(1.0);
                         }
                         stirred = stirred.saturating_add(1);
                     }
@@ -843,16 +927,16 @@ impl WorldState {
                     if c.kind == CreatureKind::Lantern && d < lantern_reach {
                         c.mood = CreatureMood::Basking;
                         c.mood_timer = if opposite_axis == Some(3) { 8.4 } else { 6.6 };
-                        c.die_affinity = (c.die_affinity + 0.18).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.12).min(1.0);
                         c.pulse = 1.0;
                         warmed = warmed.saturating_add(1);
                     } else if c.kind == CreatureKind::Leviathan && d < 10.5 {
-                        c.die_affinity = (c.die_affinity + 0.08).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.05).min(1.0);
                         c.pulse = c.pulse.max(0.60);
                     } else if d < 8.5 {
                         c.mood = CreatureMood::Basking;
                         c.mood_timer = if opposite_axis == Some(3) { 7.5 } else { 5.8 };
-                        c.die_affinity = (c.die_affinity + 0.12).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.07).min(1.0);
                         c.pulse = c.pulse.max(0.72);
                         warmed = warmed.saturating_add(1);
                     }
@@ -885,17 +969,32 @@ impl WorldState {
                 }
 
                 let mut revealed = 0u8;
-                for c in &mut self.creatures {
+                let mut candidates: Vec<(usize, f32)> = Vec::new();
+                let mut existing_curious = 0usize;
+                for (idx, c) in self.creatures.iter_mut().enumerate() {
+                    if c.mood == CreatureMood::Curious {
+                        existing_curious += 1;
+                    }
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if d < 10.5 && c.mood != CreatureMood::Feeding {
-                        c.die_affinity = (c.die_affinity + 0.10).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.06).min(1.0);
                         c.pulse = c.pulse.max(0.55);
+                        c.curiosity_cooldown *= 0.45;
                         if c.mood == CreatureMood::Cruise || c.mood == CreatureMood::Startled {
-                            c.mood = CreatureMood::Curious;
-                            c.mood_timer = 4.6;
+                            candidates.push((idx, d));
                         }
                         revealed = revealed.saturating_add(1);
                     }
+                }
+                // Invite only the closest few observers into Curious so Mirror Window opens a
+                // calm window onto the pond instead of pulling a crowd under the die.
+                candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+                let slots = MAX_CURIOUS_VISITORS.saturating_sub(existing_curious);
+                for (idx, _) in candidates.into_iter().take(slots) {
+                    let c = &mut self.creatures[idx];
+                    c.mood = CreatureMood::Curious;
+                    c.mood_timer = c.curious_visit_duration();
+                    c.curiosity_elapsed = 0.0;
                 }
                 revealed.max(1)
             }
@@ -920,7 +1019,7 @@ impl WorldState {
                     if c.kind == CreatureKind::Leviathan && d < summon_r {
                         c.mood = CreatureMood::Summoned;
                         c.mood_timer = 12.0;
-                        c.die_affinity = (c.die_affinity + 0.28).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.18).min(1.0);
                         c.pulse = 1.0;
                         summoned = summoned.saturating_add(1);
                     } else if (c.kind == CreatureKind::Turtle || c.kind == CreatureKind::Lantern)
@@ -929,7 +1028,7 @@ impl WorldState {
                     {
                         c.mood = CreatureMood::Summoned;
                         c.mood_timer = 7.5;
-                        c.die_affinity = (c.die_affinity + 0.18).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.11).min(1.0);
                         c.pulse = 1.0;
                         summoned = summoned.saturating_add(1);
                     }
@@ -985,6 +1084,7 @@ impl WorldState {
         let elapsed = sim_time_sec;
         let excitement = self.feeding_excitement;
         let calmness = self.calmness;
+        let die_still = self.die_still_time;
         let clarity = self.clarity_window;
         let hearth_glow = self.hearth_glow;
         let hearth_center = self.hearth_center_xz;
@@ -996,6 +1096,17 @@ impl WorldState {
         let basin = self.active_basin;
         let dist_die_to_basin = die_xz.distance(basin.center);
         let calm_depth_shift = (calmness - 0.55) * 0.58 + clarity * 0.24;
+        let max_curious = if clarity > 0.25 {
+            MAX_CURIOUS_VISITORS + 1
+        } else {
+            MAX_CURIOUS_VISITORS
+        };
+        let mut curious_count = self
+            .creatures
+            .iter()
+            .take(n)
+            .filter(|c| c.mood == CreatureMood::Curious)
+            .count();
 
         for i in 0..n {
             let c = &mut self.creatures[i];
@@ -1023,14 +1134,40 @@ impl WorldState {
                     CreatureMood::Startled
                     | CreatureMood::Scouting
                     | CreatureMood::Sheltering
-                    | CreatureMood::Playful
-                    | CreatureMood::Basking
-                    | CreatureMood::Summoned => {
+                    | CreatureMood::Playful => {
                         c.mood = CreatureMood::Cruise;
                     }
+                    CreatureMood::Basking | CreatureMood::Summoned => {
+                        c.mood = CreatureMood::Cruise;
+                        c.curiosity_cooldown = c.curiosity_cooldown.max(6.0 + c.wander_seed * 4.5);
+                    }
+                    CreatureMood::Curious => {
+                        c.mood = CreatureMood::Cruise;
+                        c.curiosity_elapsed = 0.0;
+                        c.curiosity_cooldown = c.curiosity_cooldown_duration();
+                        curious_count = curious_count.saturating_sub(1);
+                    }
                     CreatureMood::HappyWiggle => {
-                        c.mood = CreatureMood::Curious;
-                        c.mood_timer = 3.2;
+                        // Fast feeders zip away quickly after a bite; slower fish may briefly
+                        // linger in Curious only if there is room and the die is resting.
+                        if c.kind != CreatureKind::Minnow
+                            && die_is_resting
+                            && curious_count < max_curious
+                            && c.curiosity_cooldown <= 0.0
+                        {
+                            c.mood = CreatureMood::Curious;
+                            c.mood_timer = c.curious_visit_duration() * 0.65;
+                            c.curiosity_elapsed = 0.0;
+                            curious_count += 1;
+                        } else {
+                            c.mood = CreatureMood::Cruise;
+                            c.curiosity_cooldown =
+                                c.curiosity_cooldown.max(if c.kind == CreatureKind::Minnow {
+                                    7.0 + c.wander_seed * 5.0
+                                } else {
+                                    4.5 + c.wander_seed * 3.0
+                                });
+                        }
                     }
                     _ => {}
                 }
@@ -1040,10 +1177,17 @@ impl WorldState {
                 && c.mood != CreatureMood::Startled
                 && c.mood != CreatureMood::HappyWiggle
             {
+                if c.mood == CreatureMood::Curious {
+                    curious_count = curious_count.saturating_sub(1);
+                    c.curiosity_elapsed = 0.0;
+                }
                 c.mood = CreatureMood::Feeding;
             } else if best_pellet.is_none() && c.mood == CreatureMood::Feeding {
-                c.mood = CreatureMood::Curious;
-                c.mood_timer = 3.8;
+                c.mood = CreatureMood::Cruise;
+                if c.kind == CreatureKind::Minnow {
+                    // Fast feeders get bored quickly once pellets are gone.
+                    c.curiosity_cooldown = c.curiosity_cooldown.max(6.5 + c.wander_seed * 4.0);
+                }
             }
 
             let mut steer_xz = Vec2::ZERO;
@@ -1071,6 +1215,10 @@ impl WorldState {
                     || c.kind == CreatureKind::Lantern
                     || (c.kind == CreatureKind::Koi && calmness > 0.58))
             {
+                if c.mood == CreatureMood::Curious {
+                    curious_count = curious_count.saturating_sub(1);
+                    c.curiosity_elapsed = 0.0;
+                }
                 c.mood = CreatureMood::Reverence;
                 c.mood_timer = 1.4;
             } else if c.mood == CreatureMood::Reverence && (!near_eye || c.mood_timer <= 0.0) {
@@ -1162,18 +1310,19 @@ impl WorldState {
                 CreatureMood::Basking => {
                     let to_hearth = hearth_center - c_xz;
                     let dh = to_hearth.length();
-                    let orbit_r = match c.kind {
-                        CreatureKind::Leviathan => 1.85,
-                        CreatureKind::Lantern => 1.32,
-                        CreatureKind::Koi => 1.20,
-                        CreatureKind::Turtle => 1.05,
-                        CreatureKind::Minnow => 0.92,
+                    let base_orbit = match c.kind {
+                        CreatureKind::Leviathan => 2.15,
+                        CreatureKind::Lantern => 1.55,
+                        CreatureKind::Koi => 1.48,
+                        CreatureKind::Turtle => 1.35,
+                        CreatureKind::Minnow => 1.25,
                     };
+                    let orbit_r = base_orbit + c.wander_seed * 0.55;
                     let sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
                     if dh > 0.05 {
                         let rad = to_hearth / dh;
                         let tang = Vec2::new(-rad.y, rad.x) * sign;
-                        let pull = ((dh - orbit_r) * 0.85).clamp(-1.0, 1.8);
+                        let pull = ((dh - orbit_r) * 0.85).clamp(-1.2, 1.8);
                         steer_xz += tang * 1.05 + rad * pull;
                     }
                     let thermal_lift = hearth_glow * 0.09;
@@ -1195,16 +1344,17 @@ impl WorldState {
                     }
                 }
                 CreatureMood::Summoned => {
-                    let orbit_r = match c.kind {
-                        CreatureKind::Leviathan => 1.45,
-                        CreatureKind::Lantern => 1.30,
-                        _ => 1.05,
+                    let base_orbit = match c.kind {
+                        CreatureKind::Leviathan => 1.75,
+                        CreatureKind::Lantern => 1.55,
+                        _ => 1.38,
                     };
+                    let orbit_r = base_orbit + c.wander_seed * 0.45;
                     let sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
                     if dist_to_die > 0.08 {
                         let rad = to_die_xz / dist_to_die;
                         let tang = Vec2::new(-rad.y, rad.x) * sign;
-                        let approach = ((dist_to_die - orbit_r) * 0.82).clamp(-0.6, 2.2);
+                        let approach = ((dist_to_die - orbit_r) * 0.82).clamp(-0.9, 2.2);
                         steer_xz += rad * approach + tang * 1.15;
                     }
                     target_y = match c.kind {
@@ -1255,11 +1405,11 @@ impl WorldState {
                     let radial = to_a / da;
                     let tangent = Vec2::new(-radial.y, radial.x) * basin.spin;
                     let ring_r = match c.kind {
-                        CreatureKind::Turtle => 0.92,
-                        CreatureKind::Koi => 1.35,
-                        CreatureKind::Lantern => 1.55,
-                        _ => 1.15,
-                    };
+                        CreatureKind::Turtle => 1.05,
+                        CreatureKind::Koi => 1.45,
+                        CreatureKind::Lantern => 1.65,
+                        _ => 1.25,
+                    } + c.wander_seed * 0.35;
                     let pull = ((da - ring_r) * 1.1).clamp(-1.0, 1.5);
                     steer_xz += tangent * 1.25 + radial * pull;
                     target_y = match c.kind {
@@ -1270,86 +1420,172 @@ impl WorldState {
                     desired_speed *= 0.58;
                 }
                 CreatureMood::Curious => {
-                    let orbit_r = match c.kind {
-                        CreatureKind::Leviathan => 1.35,
-                        CreatureKind::Lantern => 1.22,
-                        CreatureKind::Turtle => 0.88,
-                        CreatureKind::Koi => 0.95,
-                        CreatureKind::Minnow => 0.82,
-                    };
-                    let orbit_sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
-                    if dist_to_die > 0.05 {
-                        let radial = to_die_xz / dist_to_die;
-                        let tangent = Vec2::new(-radial.y, radial.x) * orbit_sign;
-                        let pull = ((dist_to_die - orbit_r) * 0.95).clamp(-1.2, 2.0);
-                        steer_xz += tangent * 1.15 + radial * pull;
-                    }
-                    let rise_bonus = (calmness - 0.45).max(0.0) * 0.14 + clarity * 0.12;
-                    target_y = match c.kind {
-                        CreatureKind::Leviathan => -0.82 + rise_bonus,
-                        CreatureKind::Lantern => -0.86 + rise_bonus * 0.7,
-                        CreatureKind::Turtle => -0.32 + rise_bonus * 0.6,
-                        CreatureKind::Koi => -0.34 + rise_bonus * 0.6,
-                        CreatureKind::Minnow => -0.28 + rise_bonus * 0.5,
-                    };
-                    desired_speed *= 0.92;
-
-                    if c.mood_timer <= 0.0 {
+                    if !die_is_resting && c.kind != CreatureKind::Minnow {
+                        // Slower cautious fish break off their inspection if the die starts rolling.
                         c.mood = CreatureMood::Cruise;
+                        c.mood_timer = 0.0;
+                        c.curiosity_elapsed = 0.0;
+                        c.curiosity_cooldown = c.curiosity_cooldown.max(3.5 + c.wander_seed * 2.5);
+                        curious_count = curious_count.saturating_sub(1);
+                        let away = if dist_to_die > 0.05 {
+                            -to_die_xz / dist_to_die
+                        } else {
+                            c.forward_xz()
+                        };
+                        steer_xz += away * 1.4;
+                    } else {
+                        let visit_dur = c.curious_visit_duration().max(1.0);
+                        let visit_t = (c.curiosity_elapsed / visit_dur).clamp(0.0, 1.0);
+                        let still_trust = ((die_still - c.min_stillness_for_curiosity()).max(0.0)
+                            / 5.5
+                            + clarity * 0.35
+                            + c.die_affinity * 0.30)
+                            .clamp(0.0, 1.0);
+                        let close_in = (visit_t * 0.78 + still_trust * 0.42).clamp(0.0, 1.0);
+
+                        let (orbit_r, tang_w, curious_y, speed_mul) = match c.kind {
+                            // Fast feeders dart in for a brief glance, then peel wider as boredom sets in.
+                            CreatureKind::Minnow => {
+                                let peel = ((visit_t - 0.55) / 0.45).clamp(0.0, 1.0);
+                                let r = 1.30 + c.wander_seed * 0.35 + peel * 1.35;
+                                (r, 1.15, -0.34 + clarity * 0.06, 1.10)
+                            }
+                            // Moderate explorers start cautiously and spiral in to inspect & gently boop.
+                            CreatureKind::Koi => {
+                                let r = (2.05 + c.wander_seed * 0.38) * (1.0 - close_in)
+                                    + 0.62 * close_in;
+                                let y = -0.58 + close_in * 0.25 + clarity * 0.04;
+                                (r, 1.10 - close_in * 0.40, y, 0.86 - close_in * 0.18)
+                            }
+                            CreatureKind::Lantern => {
+                                let r = (2.25 + c.wander_seed * 0.42) * (1.0 - close_in)
+                                    + 0.72 * close_in;
+                                let y = -1.16 + close_in * 0.62 + clarity * 0.08;
+                                (r, 1.10 - close_in * 0.38, y, 0.82 - close_in * 0.16)
+                            }
+                            // Slow cautious Turtles wait for stillness, then creep right up to nudge the die.
+                            CreatureKind::Turtle => {
+                                let r = (2.40 + c.wander_seed * 0.38) * (1.0 - close_in)
+                                    + 0.40 * close_in;
+                                let y = -0.64 + close_in * 0.33 + clarity * 0.04;
+                                (r, 1.05 - close_in * 0.52, y, 0.78 - close_in * 0.16)
+                            }
+                            // Solitary Leviathans rise slowly toward a long-motionless die for a solemn nudge.
+                            CreatureKind::Leviathan => {
+                                let r = (2.95 + c.wander_seed * 0.45) * (1.0 - close_in)
+                                    + 0.85 * close_in;
+                                let y = -1.65 + close_in * 0.83 + clarity * 0.12;
+                                (r, 1.00 - close_in * 0.45, y, 0.74 - close_in * 0.14)
+                            }
+                        };
+
+                        let orbit_sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                        if dist_to_die > 0.05 {
+                            let radial = to_die_xz / dist_to_die;
+                            let tangent = Vec2::new(-radial.y, radial.x) * orbit_sign;
+                            let pull = ((dist_to_die - orbit_r) * 0.95).clamp(-1.35, 1.85);
+                            steer_xz += tangent * tang_w + radial * pull;
+                        }
+                        target_y = curious_y;
+                        desired_speed *= speed_mul;
                     }
                 }
                 CreatureMood::Cruise => {
                     let t = elapsed * 0.42 + c.wander_seed * 17.3;
                     let wander_angle =
                         c.wander_seed * std::f32::consts::TAU + (t * 0.7).sin() * 1.6 + t * 0.28;
-                    steer_xz += Vec2::new(wander_angle.cos(), wander_angle.sin()) * 0.85;
+                    steer_xz += Vec2::new(wander_angle.cos(), wander_angle.sin()) * 0.95;
 
                     let local_flow = attractor_flow(c_xz, elapsed);
                     steer_xz += local_flow.flow_xz * 0.55;
 
-                    let bond = ((c.die_affinity - 0.44) / 0.56).clamp(0.0, 1.0);
-                    let home_anchor = if c.kind == CreatureKind::Leviathan && bond < 0.45 {
-                        c.home_xz
-                    } else {
-                        c.home_xz.lerp(die_xz, bond * 0.92)
-                    };
+                    // Keep native creatures territorially rooted in their own shoals, shelves, and
+                    // Spiral Basins—trust nudges their home range gently without pulling an entourage across cells.
+                    let bond = ((c.die_affinity - 0.48) / 0.52).clamp(0.0, 1.0);
+                    let shift = ((die_xz - c.home_xz) * (bond * c.home_leash_weight()))
+                        .clamp_length_max(5.5);
+                    let home_anchor = c.home_xz + shift;
                     let to_anchor = home_anchor - c_xz;
                     let dist_anchor = to_anchor.length();
                     let home_radius = match c.kind {
-                        CreatureKind::Leviathan => 4.2,
+                        CreatureKind::Leviathan => 4.4,
                         CreatureKind::Lantern => 5.6,
-                        CreatureKind::Turtle => 4.8,
-                        CreatureKind::Koi => 5.2,
-                        CreatureKind::Minnow => 4.6,
+                        CreatureKind::Turtle => 5.0,
+                        CreatureKind::Koi => 5.4,
+                        CreatureKind::Minnow => 4.8,
                     };
                     if dist_anchor > home_radius {
                         let pull = ((dist_anchor - home_radius) * 0.34).clamp(0.0, 1.8);
                         steer_xz += (to_anchor / dist_anchor) * pull;
                     }
 
-                    let comfort_r = (3.6 - c.die_affinity * 1.4 - excitement * 0.8).clamp(1.2, 3.8);
+                    let comfort_r = (c.cruise_comfort_radius() - bond * 0.85 - excitement * 0.55)
+                        .clamp(2.2, 5.6);
                     let notice_r = if c.kind == CreatureKind::Leviathan {
-                        5.2 + bond * 8.0
+                        6.5 + bond * 3.5
                     } else {
-                        6.8 + bond * 12.0
+                        5.8 + bond * 3.8
                     };
-                    if dist_to_die < notice_r && dist_to_die > comfort_r {
+                    if c.curiosity_cooldown <= 0.0
+                        && dist_to_die < notice_r
+                        && dist_to_die > comfort_r
+                    {
                         let pull_strength =
-                            ((dist_to_die - comfort_r) * 0.36 * (0.45 + c.die_affinity))
-                                .clamp(0.0, 2.0);
+                            ((dist_to_die - comfort_r) * 0.16 * (0.35 + c.die_affinity))
+                                .clamp(0.0, 0.58);
                         steer_xz += (to_die_xz / dist_to_die) * pull_strength;
-                        if bond > 0.5 && dist_to_die > 6.5 {
-                            desired_speed *= 1.42;
-                        }
-                    } else if dist_to_die < 2.3
+                    }
+
+                    // Soft breathing-room deflection so cruising or bored fish glide smoothly past
+                    // the die instead of hovering underneath it.
+                    let keepout_r = if !die_is_resting {
+                        2.75
+                    } else if c.curiosity_cooldown > 0.0 {
+                        2.55
+                    } else {
+                        1.85
+                    };
+                    if dist_to_die < keepout_r && dist_to_die > 0.01 {
+                        let away = -to_die_xz / dist_to_die;
+                        let orbit_sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                        let tang = Vec2::new(-away.y, away.x) * orbit_sign;
+                        let deflect = (keepout_r - dist_to_die) / keepout_r;
+                        steer_xz += away * (deflect * 1.35) + tang * (deflect * 0.85);
+                    }
+
+                    // Species-paced curiosity entry: fast feeders peek quickly and tire quickly,
+                    // while slower fish wait cautiously for a motionless die before creeping close.
+                    let req_still =
+                        c.min_stillness_for_curiosity() * if clarity > 0.35 { 0.50 } else { 1.0 };
+                    let curious_r = match c.kind {
+                        CreatureKind::Minnow => 4.6,
+                        CreatureKind::Koi => 5.2,
+                        CreatureKind::Turtle => 6.2,
+                        CreatureKind::Lantern => 6.4,
+                        CreatureKind::Leviathan => 7.6,
+                    };
+                    let calm_ready = match c.kind {
+                        CreatureKind::Minnow => true,
+                        CreatureKind::Koi => calmness > 0.52,
+                        CreatureKind::Lantern => calmness > 0.58 || clarity > 0.25,
+                        CreatureKind::Turtle => calmness > 0.65,
+                        CreatureKind::Leviathan => calmness > 0.76 || clarity > 0.35,
+                    };
+                    let turn_cadence = (elapsed * 0.48 + c.wander_seed * 13.0).sin() > 0.55
+                        || clarity > 0.35
+                        || die_still > req_still + 4.0;
+                    if curious_count < max_curious
+                        && c.curiosity_cooldown <= 0.0
                         && die_is_resting
-                        && ((elapsed * 0.5 + c.wander_seed * 13.0).sin() > 0.76
-                            || excitement > 0.35
-                            || calmness > 0.82
-                            || clarity > 0.35)
+                        && dist_to_die < curious_r
+                        && die_still >= req_still
+                        && calm_ready
+                        && turn_cadence
                     {
                         c.mood = CreatureMood::Curious;
-                        c.mood_timer = 2.8 + c.die_affinity * 2.2;
+                        c.mood_timer = c.curious_visit_duration();
+                        c.curiosity_elapsed = 0.0;
+                        curious_count += 1;
                     }
 
                     if (c.kind == CreatureKind::Minnow || c.kind == CreatureKind::Lantern)
@@ -1455,10 +1691,10 @@ impl WorldState {
                 }
                 let diff = c_xz - Vec2::new(snap_pos[j].x, snap_pos[j].z);
                 let dist_sq = diff.length_squared();
-                let min_sep = (snap_rad[i] + snap_rad[j]) * 0.72;
+                let min_sep = (snap_rad[i] + snap_rad[j]) * 1.15;
                 if dist_sq > 1e-5 && dist_sq < min_sep * min_sep {
                     let dist = dist_sq.sqrt();
-                    sep += (diff / dist) * ((min_sep - dist) / min_sep) * 2.1;
+                    sep += (diff / dist) * ((min_sep - dist) / min_sep) * 2.8;
                 }
 
                 if c.kind != CreatureKind::Leviathan
@@ -1641,6 +1877,11 @@ impl WorldState {
             0.035
         };
         self.calmness = (self.calmness + calm_rate * dt).clamp(0.08, 1.0);
+        if die_is_resting {
+            self.die_still_time = (self.die_still_time + dt).min(120.0);
+        } else {
+            self.die_still_time = 0.0;
+        }
 
         if die_attr.dist_to_basin < self.active_basin.eye_radius * 2.8 {
             self.basin_bubble_timer -= dt;
@@ -1699,7 +1940,7 @@ impl WorldState {
                     {
                         c.mood = CreatureMood::Summoned;
                         c.mood_timer = 15.0;
-                        c.die_affinity = (c.die_affinity + 0.38).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.24).min(1.0);
                         c.pulse = 1.0;
                     }
                 }
@@ -1764,7 +2005,7 @@ impl WorldState {
                 let d = Vec2::new(c.pos.x, c.pos.z).distance(origin_xz);
                 if d >= r_prev && d <= r_now {
                     c.pulse = c.pulse.max(0.42);
-                    c.die_affinity = (c.die_affinity + 0.04).min(1.0);
+                    c.die_affinity = (c.die_affinity + 0.02).min(1.0);
                 }
             }
         }
@@ -1802,7 +2043,7 @@ impl WorldState {
                     let d = cxz.distance(rip.origin_xz);
                     if d > prev_r && d <= cur_r {
                         c.pulse = 1.0;
-                        c.die_affinity = (c.die_affinity + 0.22).min(1.0);
+                        c.die_affinity = (c.die_affinity + 0.10).min(1.0);
                         if d > 1.8 {
                             sonar_replies.push(cxz);
                         }
@@ -1904,7 +2145,21 @@ impl WorldState {
             }
             c.startle_cooldown = (c.startle_cooldown - dt).max(0.0);
             c.nudge_cooldown = (c.nudge_cooldown - dt).max(0.0);
+            c.curiosity_cooldown = (c.curiosity_cooldown - dt).max(0.0);
             c.mood_timer = (c.mood_timer - dt).max(0.0);
+            if c.mood == CreatureMood::Curious {
+                c.curiosity_elapsed += dt;
+            } else {
+                c.curiosity_elapsed = 0.0;
+            }
+
+            // Gently relax die_affinity toward a calm native baseline over time so creatures
+            // don't stay permanently glued to the die after a few rolls.
+            if c.die_affinity > 0.22 {
+                let d2 = Vec2::new(c.pos.x, c.pos.z).distance_squared(die_xz);
+                let decay_rate = if d2 > 36.0 { 0.008 } else { 0.0035 };
+                c.die_affinity = (c.die_affinity - decay_rate * dt).max(0.22);
+            }
 
             // Follow latest 15 Hz steering intent smoothly at 60 Hz.
             let mut desired_dir = c.steering.desired_dir;
@@ -1926,7 +2181,7 @@ impl WorldState {
                             self.pellets[p_idx].active = false;
                             c.meals_eaten = c.meals_eaten.saturating_add(1);
                             c.growth = (c.growth + 0.085).min(1.48);
-                            c.die_affinity = (c.die_affinity + 0.20).min(1.0);
+                            c.die_affinity = (c.die_affinity + 0.14).min(1.0);
                             c.pulse = 1.0;
                             c.mood = CreatureMood::HappyWiggle;
                             c.mood_timer = 0.65;
@@ -2013,6 +2268,24 @@ impl WorldState {
                     let off = (c_xz - die_xz).normalize_or_zero();
                     pending_nudges.push((off, strength, c.kind == CreatureKind::Leviathan));
                     new_ripples.push((c_xz, 0, 1.85, 0.85, 0.48 * strength));
+
+                    // After a curious creature gently nudges the resting die, it feels satisfied
+                    // and glides back out to cruise instead of hovering underneath it.
+                    if c.mood == CreatureMood::Curious {
+                        let away = if off.length_squared() > 1e-4 {
+                            off
+                        } else {
+                            -fwd
+                        };
+                        c.pulse = c.pulse.max(0.85);
+                        c.mood = CreatureMood::Cruise;
+                        c.mood_timer = 0.0;
+                        c.curiosity_elapsed = 0.0;
+                        c.curiosity_cooldown = c.curiosity_cooldown_duration();
+                        c.vel.x += away.x * 0.35;
+                        c.vel.z += away.y * 0.35;
+                        self.behavior_dirty = true;
+                    }
                 }
             }
 
@@ -2089,7 +2362,7 @@ impl WorldState {
         if self.creatures.len() > MAX_CREATURES - 12 {
             self.creatures.retain(|c| {
                 let d = Vec2::new(c.pos.x, c.pos.z).distance(die_xz);
-                d < 30.0 || c.die_affinity >= 0.62
+                d < 30.0 || (c.die_affinity >= 0.85 && d < 42.0)
             });
             self.populated_cells.retain(|&cell| {
                 self.creatures.iter().any(|c| c.home_cell == cell)
@@ -2634,10 +2907,12 @@ impl WorldState {
             mood_timer: 0.0,
             wander_seed,
             preferred_depth,
-            die_affinity: 0.36,
+            die_affinity: 0.30,
             color_variant,
             startle_cooldown: 0.6,
             nudge_cooldown: 1.8,
+            curiosity_cooldown: wander_seed * 2.5,
+            curiosity_elapsed: 0.0,
             steering: SteeringIntent {
                 desired_dir: fwd,
                 desired_speed: init_spd,
