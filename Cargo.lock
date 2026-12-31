@@ -98,11 +98,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "one-die-audio-webaudio"
+version = "0.1.0"
+dependencies = [
+ "one-die-presentation",
+ "web-sys",
+]
+
+[[package]]
 name = "one-die-presentation"
 version = "0.1.0"
 dependencies = [
  "glam",
  "one-die-sim",
+]
+
+[[package]]
+name = "one-die-render-webgl"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "one-die-presentation",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

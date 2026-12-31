@@ -1,0 +1,26 @@
+[package]
+name = "one-die-audio-webaudio"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Web Audio procedural foley execution adapter for one-die."
+repository.workspace = true
+
+[dependencies]
+one-die-presentation = { path = "../one-die-presentation" }
+web-sys = { workspace = true, features = [
+    "AudioContext",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "OscillatorNode",
+    "OscillatorType",
+    "GainNode",
+    "BiquadFilterNode",
+    "BiquadFilterType",
+] }
+
+[lints]
+workspace = true

@@ -3,6 +3,8 @@ members = [
     ".",
     "crates/one-die-sim",
     "crates/one-die-presentation",
+    "crates/one-die-render-webgl",
+    "crates/one-die-audio-webaudio",
 ]
 resolver = "2"
 
