@@ -16,9 +16,10 @@ pub use die::{
     MAX_TABLE_WAVES, TABLE_WAVE_MAX_AGE, TABLE_WAVE_SPEED,
 };
 pub use pond_field::{
-    attractor_flow, basin_in_cell, bed_gradient, bed_y, bed_y_with_basin, cell_coords, depth_norm,
-    nearest_basin, organic_field_noise, region_hash, surface_height, surface_normal,
-    AttractorSample, SpiralBasin, BASIN_CELL_SIZE, DEEP_BASIN_BED_Y, SHALLOW_BED_Y,
+    attractor_flow, basin_in_cell, bed_gradient, bed_y, bed_y_with_basin, biome_at,
+    biome_at_with_basin, biome_climate, cell_coords, depth_norm, nearest_basin,
+    organic_field_noise, region_hash, surface_height, surface_normal, AttractorSample, BiomeKind,
+    SpiralBasin, BASIN_CELL_SIZE, DEEP_BASIN_BED_Y, SHALLOW_BED_Y,
 };
 pub use session::{
     CreatureSnapshot, DieSnapshot, HabitatSnapshot, RealtimeStep, SimCommand, SimEvent,
