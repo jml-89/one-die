@@ -42,12 +42,19 @@ summary = "Water-skin between die and pond: taps, travelling tap waves, ink ripp
 internal = []
 external = ["glam"]
 
-# --- Application façade: the only crate allowed to mediate die <-> surface <-> pond ---------
-[crates.one-die-sim]
+# --- Mediator: the only crates allowed to relate die <-> surface <-> pond ---------------------
+[crates.one-die-sim-core]
 layer = "domain"
-summary = "Simulation session: commands, tick orchestration, the portal rule, events, snapshots."
+summary = "Pure mediator: the world value, its one step function, the portal rule, events, snapshots."
 internal = ["one-die-kernel", "one-die-terrain", "one-die-die", "one-die-surface", "one-die-pond"]
 external = ["glam"]
+
+# --- Application façade: the domain's one stateful shell, and all that presentation may see ----
+[crates.one-die-sim]
+layer = "domain"
+summary = "Stateful shell over one-die-sim-core: command queue, world holder, buffered snapshots."
+internal = ["one-die-kernel", "one-die-sim-core"]
+external = ["glam"] # dev-dependency only: tests construct commands carrying vectors
 
 # --- Pure presentation contexts (see the domain only through `one-die-sim`) ------------------
 [crates.one-die-meshes]
