@@ -6,9 +6,9 @@ use one_die_terrain::{attractor_flow, bed_gradient, bed_y};
 use crate::entities::{
     CreatureKind, CreatureMood, SteeringIntent, MAX_CREATURES, MAX_CURIOUS_VISITORS,
 };
-use crate::state::WorldState;
+use crate::state::PondState;
 
-impl WorldState {
+impl PondState {
     /// **15 Hz Ecology & AI Behavior Pass:**
     /// Hydrates/retires regional ecology, evaluates creature mood transitions, nearest-pellet targets,
     /// `O(N^2)` separation/boids/Leviathan-parting, drop-off cliff sensing, and writes each creature's

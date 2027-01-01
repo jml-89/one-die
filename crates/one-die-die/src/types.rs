@@ -3,7 +3,7 @@
 use glam::{Vec2, Vec3};
 
 pub const MAX_RIPPLES: usize = 8;
-pub const MAX_TABLE_WAVES: usize = 4;
+pub const MAX_TAP_WAVES: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImpactEvent {
@@ -22,7 +22,7 @@ pub struct SettleEvent {
     pub travel_dir: Vec2,
 }
 
-/// Tactile feedback metrics emitted when the die is launched by a direct tap or arriving table wave.
+/// Tactile feedback metrics emitted when the die is launched by a direct tap or arriving tap wave.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TossFeedback {
     /// Launch energy normalized to ~0.25..1.0.
@@ -64,7 +64,7 @@ pub struct DieStepOutcome {
     pub impacts: Vec<ImpactEvent>,
     pub wave_tosses: Vec<TossFeedback>,
     pub settled: Option<SettleEvent>,
-    pub active_waves: [(Vec2, f32, bool); MAX_TABLE_WAVES],
+    pub active_waves: [(Vec2, f32, bool); MAX_TAP_WAVES],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -77,9 +77,9 @@ pub struct InkRipple {
 }
 
 /// An expanding risograph ripple launched by tapping the water-skin.
-/// Travels outward at [`one_die_terrain::TABLE_WAVE_SPEED`] and rolls the die when the crest reaches it.
+/// Travels outward at [`one_die_terrain::TAP_WAVE_SPEED`] and rolls the die when the crest reaches it.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct TableWave {
+pub struct TapWave {
     pub origin_xz: Vec2,
     pub age: f32,
     pub strength: f32,

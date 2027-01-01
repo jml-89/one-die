@@ -41,7 +41,7 @@ uniform vec4 u_lantern_lights[4];
 // Die impact ink ripples on the water-skin: xy = world xz, z = age (<0 inactive), w = strength.
 uniform vec4 u_ripples[8];
 // Tap waves racing across the water-skin: xy = origin xz, z = age (<0 inactive), w = strength.
-uniform vec4 u_table_waves[4];
+uniform vec4 u_tap_waves[4];
 // Underwater/under-surface pond ripples (splashes, rain, sonar replies, food dinner-bells, Face-6 call waves):
 // a: xy = origin xz, z = age (<0 inactive), w = speed.
 // b: x = max_age, y = strength, z = kind (0 splash/rain/sonar, 1 food/hearth, 2 grand bell), w = unused.
@@ -833,14 +833,14 @@ void main() {
             }
         }
 
-        // 7. Expanding surface tap waves (synchronized with physics TABLE_WAVE_SPEED = 5.2).
-        const float TABLE_WAVE_SPEED = 5.2;
+        // 7. Expanding surface tap waves (synchronized with physics TAP_WAVE_SPEED = 5.2).
+        const float TAP_WAVE_SPEED = 5.2;
         for (int i = 0; i < 4; i++) {
-            vec4 w = u_table_waves[i];
+            vec4 w = u_tap_waves[i];
             if (w.z >= 0.0 && w.z < 2.6) {
                 float t = w.z;
                 float dist = length(wp - w.xy);
-                float wave_r = t * TABLE_WAVE_SPEED;
+                float wave_r = t * TAP_WAVE_SPEED;
                 float org = 0.70 + 0.46 * organic_noise(wp * 5.8 + w.xy * 2.7);
                 float fade = exp(-t * 1.12) * w.w * org;
 

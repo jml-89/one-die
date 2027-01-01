@@ -30,7 +30,7 @@ Everything above the adapters is pure Rust (no `web-sys`, `wasm-bindgen`, `js-sy
 
 - **Dependencies are an exact allowlist.** Each crate's direct workspace and crates.io dependencies (dev-dependencies included) must match its `internal` / `external` lists exactly; new edges and stale allowances both fail.
 - **Contexts never reach into each other.** `one-die-die` and `one-die-pond` must not depend on one another; put cross-context rules in `one-die-sim`. Presentation crates see the domain only through `one-die-sim`; adapters never see the domain at all.
-- **Live state is private; snapshots and events are the published language.** `DiePhysics` and `WorldState` fields are crate-private. Expose new data by adding it to `DieSnapshot` / `WorldSnapshot` (or an event), not by making a field `pub`. Keep the `one-die-sim` façade narrow: re-export an item only when an adapter concretely needs it.
+- **Live state is private; snapshots and events are the published language.** `DiePhysics` and `PondState` fields are crate-private. Expose new data by adding it to `DieSnapshot` / `PondSnapshot` (or an event), not by making a field `pub`. Keep the `one-die-sim` façade narrow: re-export an item only when an adapter concretely needs it.
 - **New meshes go through the catalog.** Add a `MeshKind` variant and its `build()` arm in `one-die-meshes`; backends upload `MeshKind::ALL` and must not name individual builders.
 - **No file over 800 lines.** `[limits]` caps every `crates/**/*.rs` file; split the module rather than adding a `[limits.legacy]` entry (legacy ceilings may only be lowered).
 - **Keep the kernel tiny.** `one-die-kernel` and `one-die-terrain` hold shared vocabulary and stateless math only; anything with behavior belongs in a context.

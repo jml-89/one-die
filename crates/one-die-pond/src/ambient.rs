@@ -7,10 +7,10 @@ use crate::entities::{
     DeepDrifter, MoteKind, PondBubble, PondRipple, WaterMote, MAX_BUBBLES, MAX_MOTES,
     MAX_POND_RIPPLES,
 };
-use crate::events::WorldEvent;
-use crate::state::{wrap_angle, WorldState};
+use crate::events::PondEvent;
+use crate::state::{wrap_angle, PondState};
 
-impl WorldState {
+impl PondState {
     pub(crate) fn seed_initial_motes(&mut self, center_xz: Vec2) {
         for i in 0..MAX_MOTES {
             self.respawn_mote(i, center_xz, true);
@@ -181,7 +181,7 @@ impl WorldState {
         dt: f32,
         die_xz: Vec2,
         die_is_resting: bool,
-        events: &mut Vec<WorldEvent>,
+        events: &mut Vec<PondEvent>,
     ) {
         if !self.drifter.active {
             let rate = 1.0 + self.mystery_resonance * 0.55 + depth_norm(die_xz) * 0.45;
@@ -255,7 +255,7 @@ impl WorldState {
             self.drifter.announced = true;
             self.camera_awe = (self.camera_awe + 0.22).min(1.0);
             self.mystery_resonance = (self.mystery_resonance + 0.08).min(1.0);
-            events.push(WorldEvent::DeepPresence);
+            events.push(PondEvent::DeepPresence);
         }
 
         if self.drifter.age >= self.drifter.max_age || dist_die > 17.5 {

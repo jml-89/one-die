@@ -6,162 +6,156 @@ use one_die_terrain::{basin_in_cell, BASIN_CELL_SIZE};
 use crate::entities::{
     CreatureKind, CreatureMood, EnvPropKind, FloraKind, MoteKind, RelicKind, MAX_CURIOUS_VISITORS,
 };
-use crate::events::WorldEvent;
-use crate::state::WorldState;
+use crate::events::PondEvent;
+use crate::state::PondState;
 use one_die_kernel::time::{KINEMATICS_DT, PHYSICS_DT};
 
 fn step_world_60hz(
-    world: &mut WorldState,
+    pond: &mut PondState,
     step_idx: u64,
     die_pos: Vec3,
     die_is_resting: bool,
     die_speed: f32,
-) -> Vec<WorldEvent> {
+) -> Vec<PondEvent> {
     let sim_t = (step_idx as f32) * KINEMATICS_DT;
-    world.step_under_nudge_spring(PHYSICS_DT);
-    world.step_under_nudge_spring(PHYSICS_DT);
-    if step_idx.is_multiple_of(4) || world.take_behavior_dirty() {
-        world.step_behavior(die_pos, die_is_resting, die_speed, sim_t);
+    pond.step_under_nudge_spring(PHYSICS_DT);
+    pond.step_under_nudge_spring(PHYSICS_DT);
+    if step_idx.is_multiple_of(4) || pond.take_behavior_dirty() {
+        pond.step_behavior(die_pos, die_is_resting, die_speed, sim_t);
     }
-    world.step_kinematics(KINEMATICS_DT, die_pos, die_is_resting, sim_t, &[])
+    pond.step_kinematics(KINEMATICS_DT, die_pos, die_is_resting, sim_t, &[])
 }
 
 #[test]
 fn native_pond_is_autonomously_inhabited_across_depths() {
-    let world = WorldState::new();
-    assert!(world.creatures.iter().any(|c| c.kind == CreatureKind::Koi));
-    assert!(world
+    let pond = PondState::new();
+    assert!(pond.creatures.iter().any(|c| c.kind == CreatureKind::Koi));
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.kind == CreatureKind::Minnow));
-    assert!(world
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.kind == CreatureKind::Turtle));
-    assert!(world
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.kind == CreatureKind::Lantern));
-    assert!(world
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.kind == CreatureKind::Leviathan));
-    assert!(world.creatures.iter().all(|c| c.pos.y < -0.2));
-    assert!(world.habitats.iter().any(|h| h.flora == FloraKind::Kelp));
-    assert!(world
-        .habitats
-        .iter()
-        .any(|h| h.flora == FloraKind::Eelgrass));
-    assert!(world
-        .habitats
-        .iter()
-        .any(|h| h.flora == FloraKind::Hornwort));
-    assert!(world.habitats.iter().any(|h| h.flora == FloraKind::Cattail));
-    assert!(world.habitats.iter().any(|h| h.has_duckweed));
+    assert!(pond.creatures.iter().all(|c| c.pos.y < -0.2));
+    assert!(pond.habitats.iter().any(|h| h.flora == FloraKind::Kelp));
+    assert!(pond.habitats.iter().any(|h| h.flora == FloraKind::Eelgrass));
+    assert!(pond.habitats.iter().any(|h| h.flora == FloraKind::Hornwort));
+    assert!(pond.habitats.iter().any(|h| h.flora == FloraKind::Cattail));
+    assert!(pond.habitats.iter().any(|h| h.has_duckweed));
 }
 
 #[test]
 fn portal_die_never_spawns_creatures_on_any_face() {
-    let mut world = WorldState::new();
-    let initial_ids: Vec<u64> = world.creatures.iter().map(|c| c.id).collect();
+    let mut pond = PondState::new();
+    let initial_ids: Vec<u64> = pond.creatures.iter().map(|c| c.id).collect();
     for face in 1..=6u8 {
-        world.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.3, Vec2::X, 0.0);
+        pond.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.3, Vec2::X, 0.0);
     }
-    let after_ids: Vec<u64> = world.creatures.iter().map(|c| c.id).collect();
+    let after_ids: Vec<u64> = pond.creatures.iter().map(|c| c.id).collect();
     assert_eq!(initial_ids, after_ids);
 }
 
 #[test]
 fn portal_die_never_spawns_flora_on_any_face() {
-    let mut world = WorldState::new();
+    let mut pond = PondState::new();
     // Verify both populated shallows and an explicitly bare shallow patch never conjure flora.
-    let initial_spots: Vec<Vec2> = world.habitats.iter().map(|h| h.pos_xz).collect();
+    let initial_spots: Vec<Vec2> = pond.habitats.iter().map(|h| h.pos_xz).collect();
     for face in 1..=6u8 {
-        world.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.3, Vec2::X, 0.0);
+        pond.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.3, Vec2::X, 0.0);
     }
-    let after_origin: Vec<Vec2> = world.habitats.iter().map(|h| h.pos_xz).collect();
+    let after_origin: Vec<Vec2> = pond.habitats.iter().map(|h| h.pos_xz).collect();
     assert_eq!(initial_spots, after_origin);
 
-    world.habitats.clear();
+    pond.habitats.clear();
     for face in 1..=6u8 {
-        world.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.7, Vec2::X, 0.0);
+        pond.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.7, Vec2::X, 0.0);
     }
-    assert!(world.habitats.is_empty());
+    assert!(pond.habitats.is_empty());
 }
 
 #[test]
 fn face_four_warm_lantern_hearth_pearls_and_draws_lantern_fish() {
-    let mut world = WorldState::new();
-    let lantern_idx = world
+    let mut pond = PondState::new();
+    let lantern_idx = pond
         .creatures
         .iter()
         .position(|c| c.kind == CreatureKind::Lantern)
         .expect("initial cell should contain a native Lantern fish");
-    world.creatures[lantern_idx].pos = Vec3::new(4.2, -2.05, -2.4);
-    let start_y = world.creatures[lantern_idx].pos.y;
+    pond.creatures[lantern_idx].pos = Vec3::new(4.2, -2.05, -2.4);
+    let start_y = pond.creatures[lantern_idx].pos.y;
 
-    world.on_die_settled(4, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
-    assert!(world.thermal_updraft_at(Vec2::ZERO) > 0.95);
-    assert!(world.thermal_updraft_at(Vec2::new(12.0, 0.0)) < 0.05);
-    assert_eq!(world.creatures[lantern_idx].mood, CreatureMood::Basking);
+    pond.on_die_settled(4, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    assert!(pond.thermal_updraft_at(Vec2::ZERO) > 0.95);
+    assert!(pond.thermal_updraft_at(Vec2::new(12.0, 0.0)) < 0.05);
+    assert_eq!(pond.creatures[lantern_idx].mood, CreatureMood::Basking);
 
     // Clear initial bubbles and step 1.5s to verify sustained pearling/thermal bubble emission
     // and upward Lantern fish ascent into the warm lantern cone.
-    for b in &mut world.bubbles {
+    for b in &mut pond.bubbles {
         b.active = false;
     }
     for step in 0..90u64 {
-        step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
     }
-    let active_bubbles = world.bubbles.iter().filter(|b| b.active).count();
+    let active_bubbles = pond.bubbles.iter().filter(|b| b.active).count();
     assert!(
         active_bubbles >= 3,
         "expected sustained thermal/pearling bubbles, got {active_bubbles}"
     );
     assert!(
-        world.creatures[lantern_idx].pos.y > start_y + 0.35,
+        pond.creatures[lantern_idx].pos.y > start_y + 0.35,
         "expected Lantern fish to ascend toward the warm lantern cone"
     );
 }
 
 #[test]
 fn all_six_portal_faces_activate_distinct_transmissions() {
-    let mut world = WorldState::new();
+    let mut pond = PondState::new();
 
-    world.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
-    assert_eq!(world.active_pellet_count(), 7);
+    pond.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    assert_eq!(pond.active_pellet_count(), 7);
 
-    world.on_die_settled(2, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
-    assert!(world.current_strength >= 0.95);
-    assert!(world.portal_current_flow(Vec2::ZERO).length() > 0.5);
+    pond.on_die_settled(2, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    assert!(pond.current_strength >= 0.95);
+    assert!(pond.portal_current_flow(Vec2::ZERO).length() > 0.5);
 
-    world.on_die_settled(3, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
-    assert!(world.rain_timer > 2.5);
-    assert!(world
+    pond.on_die_settled(3, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    assert!(pond.rain_timer > 2.5);
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.mood == CreatureMood::Playful));
-    assert!(world
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.mood == CreatureMood::Sheltering));
 
-    let prev_bloom: f32 = world.habitats.iter().map(|h| h.bloom).sum();
-    let evs = world.on_die_settled(4, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
-    assert!(world.hearth_glow >= 0.99);
-    assert!(world.habitats.iter().map(|h| h.bloom).sum::<f32>() > prev_bloom + 0.5);
+    let prev_bloom: f32 = pond.habitats.iter().map(|h| h.bloom).sum();
+    let evs = pond.on_die_settled(4, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    assert!(pond.hearth_glow >= 0.99);
+    assert!(pond.habitats.iter().map(|h| h.bloom).sum::<f32>() > prev_bloom + 0.5);
     assert!(evs
         .iter()
-        .any(|e| matches!(e, WorldEvent::PortalResonance { axis: 3 })));
+        .any(|e| matches!(e, PondEvent::PortalResonance { axis: 3 })));
 
-    world.calmness = 0.25;
-    world.on_die_settled(5, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
-    assert!(world.clarity_window >= 0.99);
-    assert!(world.calmness >= 0.75);
+    pond.calmness = 0.25;
+    pond.on_die_settled(5, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    assert!(pond.clarity_window >= 0.99);
+    assert!(pond.calmness >= 0.75);
 
-    world.on_die_settled(6, Vec3::new(2.0, 0.5, -2.0), 0.0, Vec2::X, 0.0);
-    assert!(world.pond_ripples.iter().any(|r| r.active && r.kind == 2));
-    assert!(world
+    pond.on_die_settled(6, Vec3::new(2.0, 0.5, -2.0), 0.0, Vec2::X, 0.0);
+    assert!(pond.pond_ripples.iter().any(|r| r.active && r.kind == 2));
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.kind == CreatureKind::Leviathan && c.mood == CreatureMood::Summoned));
@@ -169,23 +163,23 @@ fn all_six_portal_faces_activate_distinct_transmissions() {
 
 #[test]
 fn fish_swarm_to_dropped_food_and_grow_plumper() {
-    let mut world = WorldState::new();
-    world.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
-    assert_eq!(world.active_pellet_count(), 7);
+    let mut pond = PondState::new();
+    pond.on_die_settled(1, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    assert_eq!(pond.active_pellet_count(), 7);
 
     let mut eaten_events = 0usize;
     for step in 0..360 {
-        let evs = step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
         for ev in evs {
-            if matches!(ev, WorldEvent::FoodEaten { .. }) {
+            if matches!(ev, PondEvent::FoodEaten { .. }) {
                 eaten_events += 1;
             }
         }
     }
 
-    assert!(world.active_pellet_count() < 7);
+    assert!(pond.active_pellet_count() < 7);
     assert!(eaten_events > 0);
-    assert!(world
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.meals_eaten > 0 && c.growth > 1.05));
@@ -193,12 +187,12 @@ fn fish_swarm_to_dropped_food_and_grow_plumper() {
 
 #[test]
 fn wandering_to_distant_cell_hydrates_new_native_inhabitants() {
-    let mut world = WorldState::new();
-    let initial_cells = world.populated_cells.len();
+    let mut pond = PondState::new();
+    let initial_cells = pond.populated_cells.len();
     let far_die = Vec3::new(BASIN_CELL_SIZE, 0.5, 0.0);
-    world.step_behavior(far_die, true, 0.0, 0.0);
-    assert!(world.populated_cells.len() > initial_cells);
-    assert!(world
+    pond.step_behavior(far_die, true, 0.0, 0.0);
+    assert!(pond.populated_cells.len() > initial_cells);
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.home_cell == (1, 0) && c.kind == CreatureKind::Leviathan));
@@ -206,14 +200,14 @@ fn wandering_to_distant_cell_hydrates_new_native_inhabitants() {
 
 #[test]
 fn face_six_deep_bell_echoes_across_existing_pond_life() {
-    let mut world = WorldState::new();
-    world.on_die_settled(6, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    let mut pond = PondState::new();
+    pond.on_die_settled(6, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
 
     let mut echoes = 0usize;
     for step in 0..160 {
-        let evs = step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
         for ev in evs {
-            if matches!(ev, WorldEvent::PondCallEcho { .. }) {
+            if matches!(ev, PondEvent::PondCallEcho { .. }) {
                 echoes += 1;
             }
         }
@@ -223,58 +217,52 @@ fn face_six_deep_bell_echoes_across_existing_pond_life() {
 
 #[test]
 fn creature_brushing_under_resting_die_nudges_surface_back() {
-    let mut world = WorldState::new();
-    world.creatures[0].pos = Vec3::new(0.12, -0.32, 0.08);
-    world.creatures[0].nudge_cooldown = 0.0;
+    let mut pond = PondState::new();
+    pond.creatures[0].pos = Vec3::new(0.12, -0.32, 0.08);
+    pond.creatures[0].nudge_cooldown = 0.0;
 
     let mut saw_nudge = false;
     for step in 0..15 {
-        let evs = step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
         if evs
             .iter()
-            .any(|e| matches!(e, WorldEvent::UnderSurfaceNudge { .. }))
+            .any(|e| matches!(e, PondEvent::UnderSurfaceNudge { .. }))
         {
             saw_nudge = true;
         }
     }
-    assert!(saw_nudge && world.under_nudge_lift().abs() > 0.001);
+    assert!(saw_nudge && pond.under_nudge_lift().abs() > 0.001);
 }
 
 #[test]
 fn rapid_taps_agitate_water_and_stillness_restores_calmness() {
-    let mut world = WorldState::new();
-    let start = world.calmness;
+    let mut pond = PondState::new();
+    let start = pond.calmness;
     for i in 0..4u64 {
-        world.on_user_tap((i as f64) * 0.10);
+        pond.on_user_tap((i as f64) * 0.10);
         for sub in 0..6u64 {
-            step_world_60hz(
-                &mut world,
-                i * 6 + sub,
-                Vec3::new(0.0, 0.5, 0.0),
-                false,
-                2.0,
-            );
+            step_world_60hz(&mut pond, i * 6 + sub, Vec3::new(0.0, 0.5, 0.0), false, 2.0);
         }
     }
-    let agitated = world.calmness;
+    let agitated = pond.calmness;
     assert!(agitated < start - 0.30);
 
     for step in 0..240u64 {
-        step_world_60hz(&mut world, 24 + step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        step_world_60hz(&mut pond, 24 + step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
     }
-    assert!(world.calmness > agitated + 0.35);
+    assert!(pond.calmness > agitated + 0.35);
 }
 
 #[test]
 fn resting_calmly_in_spiral_basin_eye_awakens_deep_presence_without_spawning() {
-    let mut world = WorldState::new();
+    let mut pond = PondState::new();
     let basin = basin_in_cell(0, 0);
     let eye_die = Vec3::new(basin.center.x, 0.5, basin.center.y);
-    world.calmness = 0.85;
+    pond.calmness = 0.85;
 
-    step_world_60hz(&mut world, 0, eye_die, true, 0.0);
-    let count_on_arrival = world.creatures.len();
-    let basin_leviathan_id = world
+    step_world_60hz(&mut pond, 0, eye_die, true, 0.0);
+    let count_on_arrival = pond.creatures.len();
+    let basin_leviathan_id = pond
         .creatures
         .iter()
         .find(|c| c.home_cell == (0, 0) && c.kind == CreatureKind::Leviathan)
@@ -284,11 +272,11 @@ fn resting_calmly_in_spiral_basin_eye_awakens_deep_presence_without_spawning() {
     let mut awakened = false;
     let mut saw_reverence = false;
     for step in 1..220u64 {
-        let evs = step_world_60hz(&mut world, step, eye_die, true, 0.0);
-        if evs.iter().any(|e| matches!(e, WorldEvent::BasinAwakened)) {
+        let evs = step_world_60hz(&mut pond, step, eye_die, true, 0.0);
+        if evs.iter().any(|e| matches!(e, PondEvent::BasinAwakened)) {
             awakened = true;
         }
-        if world
+        if pond
             .creatures
             .iter()
             .any(|c| c.kind == CreatureKind::Turtle && c.mood == CreatureMood::Reverence)
@@ -299,8 +287,8 @@ fn resting_calmly_in_spiral_basin_eye_awakens_deep_presence_without_spawning() {
 
     assert!(awakened);
     assert!(saw_reverence);
-    assert_eq!(world.creatures.len(), count_on_arrival);
-    assert!(world
+    assert_eq!(pond.creatures.len(), count_on_arrival);
+    assert!(pond
         .creatures
         .iter()
         .any(|c| c.id == basin_leviathan_id && c.mood == CreatureMood::Summoned));
@@ -308,15 +296,15 @@ fn resting_calmly_in_spiral_basin_eye_awakens_deep_presence_without_spawning() {
 
 #[test]
 fn fast_minnows_get_curious_and_bored_quickly() {
-    let mut world = WorldState::new();
-    let minnow_idx = world
+    let mut pond = PondState::new();
+    let minnow_idx = pond
         .creatures
         .iter()
         .position(|c| c.kind == CreatureKind::Minnow)
         .expect("initial cell should have a native Minnow");
 
     // Place a single minnow nearby with zero cooldown and push others away to isolate its cadence.
-    for (idx, c) in world.creatures.iter_mut().enumerate() {
+    for (idx, c) in pond.creatures.iter_mut().enumerate() {
         if idx == minnow_idx {
             c.pos = Vec3::new(2.2, -0.55, 0.0);
             c.home_xz = Vec2::new(2.2, 0.0);
@@ -333,9 +321,9 @@ fn fast_minnows_get_curious_and_bored_quickly() {
     let mut cooldown_after_bored = 0.0_f32;
 
     for step in 0..480u64 {
-        step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
         let t = (step as f32) * KINEMATICS_DT;
-        let m = &world.creatures[minnow_idx];
+        let m = &pond.creatures[minnow_idx];
         if entered_curious_sec.is_none() && m.mood == CreatureMood::Curious {
             entered_curious_sec = Some(t);
         } else if entered_curious_sec.is_some()
@@ -367,14 +355,14 @@ fn fast_minnows_get_curious_and_bored_quickly() {
 
 #[test]
 fn cautious_turtle_waits_for_stillness_then_creeps_in_to_nudge_die() {
-    let mut world = WorldState::new();
-    let turtle_idx = world
+    let mut pond = PondState::new();
+    let turtle_idx = pond
         .creatures
         .iter()
         .position(|c| c.kind == CreatureKind::Turtle)
         .expect("initial cell should have a native Turtle");
 
-    for (idx, c) in world.creatures.iter_mut().enumerate() {
+    for (idx, c) in pond.creatures.iter_mut().enumerate() {
         if idx == turtle_idx {
             c.pos = Vec3::new(3.1, -0.78, 0.0);
             c.home_xz = Vec2::new(2.8, 0.0);
@@ -387,14 +375,14 @@ fn cautious_turtle_waits_for_stillness_then_creeps_in_to_nudge_die() {
             c.home_xz = Vec2::new(16.0, 16.0);
         }
     }
-    world.calmness = 0.85;
+    pond.calmness = 0.85;
 
     // First 3 seconds of resting is still too brief for a cautious Turtle.
     for step in 0..180u64 {
-        step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
     }
     assert_eq!(
-        world.creatures[turtle_idx].mood,
+        pond.creatures[turtle_idx].mood,
         CreatureMood::Cruise,
         "cautious turtle should stay in Cruise during early stillness"
     );
@@ -405,8 +393,8 @@ fn cautious_turtle_waits_for_stillness_then_creeps_in_to_nudge_die() {
     let mut saw_nudge = false;
     let mut min_dist = f32::INFINITY;
     for step in 180..1200u64 {
-        let evs = step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
-        let t = &world.creatures[turtle_idx];
+        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let t = &pond.creatures[turtle_idx];
         if t.mood == CreatureMood::Curious {
             saw_curious = true;
         }
@@ -415,7 +403,7 @@ fn cautious_turtle_waits_for_stillness_then_creeps_in_to_nudge_die() {
         if evs.iter().any(|e| {
             matches!(
                 e,
-                WorldEvent::UnderSurfaceNudge {
+                PondEvent::UnderSurfaceNudge {
                     is_leviathan: false
                 }
             )
@@ -434,26 +422,26 @@ fn cautious_turtle_waits_for_stillness_then_creeps_in_to_nudge_die() {
         "curious turtle should creep close enough to nudge a motionless die (min_dist={min_dist:.2})"
     );
     assert_eq!(
-        world.creatures[turtle_idx].mood,
+        pond.creatures[turtle_idx].mood,
         CreatureMood::Cruise,
         "turtle should return calmly to Cruise after delivering a curious nudge"
     );
     assert!(
-        world.creatures[turtle_idx].curiosity_cooldown > 15.0,
+        pond.creatures[turtle_idx].curiosity_cooldown > 15.0,
         "turtle should wait on cooldown before nudging again"
     );
 }
 
 #[test]
 fn curious_visitors_stay_capped_and_do_not_crowd_resting_die() {
-    let mut world = WorldState::new();
+    let mut pond = PondState::new();
     // Trigger Mirror Window and a calm rest period that previously pulled everyone into Curious.
-    world.on_die_settled(5, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    pond.on_die_settled(5, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
 
     let mut max_curious_seen = 0usize;
     for step in 0..900u64 {
-        step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
-        let curious_now = world
+        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let curious_now = pond
             .creatures
             .iter()
             .filter(|c| c.mood == CreatureMood::Curious)
@@ -465,7 +453,7 @@ fn curious_visitors_stay_capped_and_do_not_crowd_resting_die() {
         max_curious_seen <= MAX_CURIOUS_VISITORS + 1,
         "simultaneous Curious visitors should stay capped, saw {max_curious_seen}"
     );
-    let close_crowd = world
+    let close_crowd = pond
         .creatures
         .iter()
         .filter(|c| Vec2::new(c.pos.x, c.pos.z).length() < 1.8)
@@ -478,33 +466,33 @@ fn curious_visitors_stay_capped_and_do_not_crowd_resting_die() {
 
 #[test]
 fn die_affinity_decays_gently_and_drops_when_startled() {
-    let mut world = WorldState::new();
-    world.creatures[0].die_affinity = 0.90;
-    world.creatures[0].pos = Vec3::new(8.0, -0.8, 0.0);
-    world.creatures[0].home_xz = Vec2::new(8.0, 0.0);
+    let mut pond = PondState::new();
+    pond.creatures[0].die_affinity = 0.90;
+    pond.creatures[0].pos = Vec3::new(8.0, -0.8, 0.0);
+    pond.creatures[0].home_xz = Vec2::new(8.0, 0.0);
 
     for step in 0..600u64 {
-        step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
     }
-    let after_decay = world.creatures[0].die_affinity;
+    let after_decay = pond.creatures[0].die_affinity;
     assert!(
         after_decay < 0.85,
         "die_affinity should gently decay over time instead of staying locked at 0.90, got {after_decay:.3}"
     );
 
     // Startling a creature near impact should lower affinity and set a curiosity cooldown.
-    world.creatures[0].pos = Vec3::new(0.5, -0.5, 0.0);
-    world.creatures[0].startle_cooldown = 0.0;
-    world.creatures[0].curiosity_cooldown = 0.0;
-    let pre_startle = world.creatures[0].die_affinity;
-    world.on_die_impact(Vec3::new(0.0, 0.5, 0.0), 0.9);
-    assert!(world.creatures[0].die_affinity < pre_startle);
-    assert!(world.creatures[0].curiosity_cooldown >= 4.5);
+    pond.creatures[0].pos = Vec3::new(0.5, -0.5, 0.0);
+    pond.creatures[0].startle_cooldown = 0.0;
+    pond.creatures[0].curiosity_cooldown = 0.0;
+    let pre_startle = pond.creatures[0].die_affinity;
+    pond.on_die_impact(Vec3::new(0.0, 0.5, 0.0), 0.9);
+    assert!(pond.creatures[0].die_affinity < pre_startle);
+    assert!(pond.creatures[0].curiosity_cooldown >= 4.5);
 }
 
 #[test]
 fn miniature_biomes_populate_diverse_flora_and_benthic_landmarks() {
-    let world = WorldState::new();
+    let pond = PondState::new();
     for flora in [
         FloraKind::Kelp,
         FloraKind::Eelgrass,
@@ -515,7 +503,7 @@ fn miniature_biomes_populate_diverse_flora_and_benthic_landmarks() {
         FloraKind::SporePod,
     ] {
         assert!(
-            world.habitats.iter().any(|h| h.flora == flora),
+            pond.habitats.iter().any(|h| h.flora == flora),
             "expected native {flora:?} in cell (0, 0)"
         );
     }
@@ -526,35 +514,35 @@ fn miniature_biomes_populate_diverse_flora_and_benthic_landmarks() {
         EnvPropKind::GrottoArch,
     ] {
         assert!(
-            world.env_props.iter().any(|p| p.kind == prop),
+            pond.env_props.iter().any(|p| p.kind == prop),
             "expected native benthic landmark {prop:?} in cell (0, 0)"
         );
     }
     // Portal die never spawns benthic formations either.
-    let mut world = world;
-    let initial_props: Vec<Vec2> = world.env_props.iter().map(|p| p.pos_xz).collect();
+    let mut pond = pond;
+    let initial_props: Vec<Vec2> = pond.env_props.iter().map(|p| p.pos_xz).collect();
     for face in 1..=6u8 {
-        world.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.4, Vec2::X, 0.0);
+        pond.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.4, Vec2::X, 0.0);
     }
-    let after_props: Vec<Vec2> = world.env_props.iter().map(|p| p.pos_xz).collect();
+    let after_props: Vec<Vec2> = pond.env_props.iter().map(|p| p.pos_xz).collect();
     assert_eq!(initial_props, after_props);
 }
 
 #[test]
 fn water_motes_drift_with_currents_thermals_and_recenter_on_wander() {
-    let mut world = WorldState::new();
-    assert!(world.motes.iter().all(|m| m.active));
-    assert!(world.motes.iter().any(|m| m.kind == MoteKind::SiltSpeck));
-    assert!(world.motes.iter().any(|m| m.kind == MoteKind::PollenPetal));
-    assert!(world.motes.iter().any(|m| m.kind == MoteKind::BioSpore));
+    let mut pond = PondState::new();
+    assert!(pond.motes.iter().all(|m| m.active));
+    assert!(pond.motes.iter().any(|m| m.kind == MoteKind::SiltSpeck));
+    assert!(pond.motes.iter().any(|m| m.kind == MoteKind::PollenPetal));
+    assert!(pond.motes.iter().any(|m| m.kind == MoteKind::BioSpore));
 
     // Face 2 Twin Current should sweep nearby motes along the stream direction.
-    world.on_die_settled(2, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
-    let dir = world.current_dir;
+    pond.on_die_settled(2, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+    let dir = pond.current_dir;
     for step in 0..30u64 {
-        step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
     }
-    let aligned_count = world
+    let aligned_count = pond
         .motes
         .iter()
         .filter(|m| {
@@ -570,43 +558,43 @@ fn water_motes_drift_with_currents_thermals_and_recenter_on_wander() {
     // Wandering far away should smoothly recenter motes into the new active pond cylinder.
     let far_die = Vec3::new(BASIN_CELL_SIZE, 0.5, 0.0);
     for step in 30..120u64 {
-        step_world_60hz(&mut world, step, far_die, true, 0.0);
+        step_world_60hz(&mut pond, step, far_die, true, 0.0);
     }
     assert!(
-        world.motes.iter().all(|m| {
+        pond.motes.iter().all(|m| {
             let d = Vec2::new(m.pos.x - far_die.x, m.pos.z - far_die.z).length();
             m.active && d <= 11.2 && m.pos.y < -0.05
         }),
         "all water motes should stay submerged and recentered around the wandering die"
     );
     assert!(
-        world.env_props.iter().any(|p| p.cell == (1, 0)),
+        pond.env_props.iter().any(|p| p.cell == (1, 0)),
         "wandering into cell (1, 0) should hydrate its procedural biome landmarks"
     );
 }
 
 #[test]
 fn sunken_relics_exist_natively_answer_deep_bell_and_awaken_on_attuned_face() {
-    let mut world = WorldState::new();
-    assert!(world
+    let mut pond = PondState::new();
+    assert!(pond
         .relics
         .iter()
         .any(|r| r.kind == RelicKind::SunkenObelisk));
-    assert!(world.relics.iter().any(|r| r.kind == RelicKind::SunkenGate));
-    assert!(world.relics.iter().any(|r| r.kind == RelicKind::TideDial));
-    let initial_ids: Vec<u64> = world.relics.iter().map(|r| r.id).collect();
+    assert!(pond.relics.iter().any(|r| r.kind == RelicKind::SunkenGate));
+    assert!(pond.relics.iter().any(|r| r.kind == RelicKind::TideDial));
+    let initial_ids: Vec<u64> = pond.relics.iter().map(|r| r.id).collect();
 
     // Face-6 Deep Bell sonar sweeps across nearby relics and elicits a RelicSonarReply.
-    let target_relic = world.relics[0];
+    let target_relic = pond.relics[0];
     let near_pos = Vec3::new(target_relic.pos_xz.x + 1.2, 0.5, target_relic.pos_xz.y);
-    world.on_die_settled(6, near_pos, 0.0, Vec2::X, 0.0);
+    pond.on_die_settled(6, near_pos, 0.0, Vec2::X, 0.0);
     let mut saw_sonar_reply = false;
     for step in 0..120u64 {
-        let evs = step_world_60hz(&mut world, step, near_pos, true, 0.0);
+        let evs = step_world_60hz(&mut pond, step, near_pos, true, 0.0);
         if evs.iter().any(|e| {
             matches!(
                 e,
-                WorldEvent::RelicSonarReply { attuned_face }
+                PondEvent::RelicSonarReply { attuned_face }
                 if *attuned_face == target_relic.attuned_face
             )
         }) {
@@ -620,68 +608,68 @@ fn sunken_relics_exist_natively_answer_deep_bell_and_awaken_on_attuned_face() {
     );
 
     // Rolling the relic's attuned face nearby awakens it permanently and lifts mystery_resonance.
-    let awaken_evs = world.on_die_settled(target_relic.attuned_face, near_pos, 0.0, Vec2::X, 2.0);
+    let awaken_evs = pond.on_die_settled(target_relic.attuned_face, near_pos, 0.0, Vec2::X, 2.0);
     assert!(
         awaken_evs
             .iter()
-            .any(|e| matches!(e, WorldEvent::RelicAwakened { total_awakened: 1 })),
+            .any(|e| matches!(e, PondEvent::RelicAwakened { total_awakened: 1 })),
         "expected RelicAwakened event on attuned face settle: {awaken_evs:?}"
     );
-    assert!(world.relics[0].awakened);
-    assert!(world.mystery_resonance >= 0.30);
-    assert_eq!(world.awakened_relic_count, 1);
+    assert!(pond.relics[0].awakened);
+    assert!(pond.mystery_resonance >= 0.30);
+    assert_eq!(pond.awakened_relic_count, 1);
 
     // Portal rolls never conjure new relics out of thin air.
-    let after_ids: Vec<u64> = world.relics.iter().map(|r| r.id).collect();
+    let after_ids: Vec<u64> = pond.relics.iter().map(|r| r.id).collect();
     assert_eq!(initial_ids, after_ids);
 }
 
 #[test]
 fn calm_vigil_over_dormant_relic_awakens_it_and_far_cells_hydrate_procedural_relics() {
-    let mut world = WorldState::new();
-    let relic_pos = world.relics[2].pos_xz;
+    let mut pond = PondState::new();
+    let relic_pos = pond.relics[2].pos_xz;
     let die_over = Vec3::new(relic_pos.x, 0.5, relic_pos.y);
-    world.calmness = 0.88;
+    pond.calmness = 0.88;
 
     let mut awakened = false;
     for step in 0..360u64 {
-        let evs = step_world_60hz(&mut world, step, die_over, true, 0.0);
+        let evs = step_world_60hz(&mut pond, step, die_over, true, 0.0);
         if evs
             .iter()
-            .any(|e| matches!(e, WorldEvent::RelicAwakened { .. }))
+            .any(|e| matches!(e, PondEvent::RelicAwakened { .. }))
         {
             awakened = true;
             break;
         }
     }
     assert!(awakened, "calm vigil over a dormant relic should awaken it");
-    assert!(world.relics[2].awakened);
+    assert!(pond.relics[2].awakened);
 
     let far_die = Vec3::new(BASIN_CELL_SIZE, 0.5, 0.0);
-    world.step_behavior(far_die, true, 0.0, 6.0);
+    pond.step_behavior(far_die, true, 0.0, 6.0);
     assert!(
-        world.relics.iter().any(|r| r.cell == (1, 0)),
+        pond.relics.iter().any(|r| r.cell == (1, 0)),
         "wandering into cell (1, 0) should hydrate its procedural Sunken Relics"
     );
 }
 
 #[test]
 fn deep_drifter_glides_beneath_calm_die_emits_presence_and_reveals_under_window() {
-    let mut world = WorldState::new();
-    world.calmness = 0.86;
-    world.drifter.cooldown = 0.1;
+    let mut pond = PondState::new();
+    pond.calmness = 0.86;
+    pond.drifter.cooldown = 0.1;
 
     let mut saw_active = false;
     let mut saw_presence = false;
     for step in 0..1200u64 {
-        let evs = step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
-        if world.drifter.active {
+        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        if pond.drifter.active {
             saw_active = true;
         }
-        if evs.iter().any(|e| matches!(e, WorldEvent::DeepPresence)) {
+        if evs.iter().any(|e| matches!(e, PondEvent::DeepPresence)) {
             saw_presence = true;
             // Opening Face-5 Mirror Window while the Deep Drifter glides under should unveil it.
-            world.on_die_settled(5, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 10.0);
+            pond.on_die_settled(5, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 10.0);
             break;
         }
     }
@@ -694,7 +682,7 @@ fn deep_drifter_glides_beneath_calm_die_emits_presence_and_reveals_under_window(
         "DeepDrifter should emit DeepPresence when gliding under calm die"
     );
     assert!(
-        world.drifter.reveal > 0.5,
+        pond.drifter.reveal > 0.5,
         "Mirror Window should reveal the Deep Drifter's dorsal markings"
     );
 }

@@ -14,6 +14,6 @@ pub use extract::SceneExtractor;
 pub use frame::{
     AnimKind, AnimParams, BasinRenderInfo, DeepDrifterFrame, DiePose, DrawInstance, InkRippleFrame,
     LanternLight, PondRippleFrame, PortalFieldsFrame, RelicSealFrame, RenderFrame, SurfaceDimple,
-    TableWaveFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES, RENDER_MAX_POND_RIPPLES,
-    RENDER_MAX_RIPPLES, RENDER_MAX_TABLE_WAVES,
+    TapWaveFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES, RENDER_MAX_POND_RIPPLES,
+    RENDER_MAX_RIPPLES, RENDER_MAX_TAP_WAVES,
 };

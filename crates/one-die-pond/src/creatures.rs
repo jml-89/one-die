@@ -4,10 +4,10 @@ use glam::{Vec2, Vec3};
 use one_die_terrain::bed_y;
 
 use crate::entities::{CreatureKind, CreatureMood, PondCreature, SteeringIntent, MAX_CREATURES};
-use crate::events::WorldEvent;
-use crate::state::{wrap_angle, WorldState};
+use crate::events::PondEvent;
+use crate::state::{wrap_angle, PondState};
 
-impl WorldState {
+impl PondState {
     #[expect(
         clippy::too_many_lines,
         reason = "60 Hz creature locomotion, pellet consumption, under-surface nudges, and ambient bubbles"
@@ -18,7 +18,7 @@ impl WorldState {
         die_xz: Vec2,
         die_is_resting: bool,
         sim_time_sec: f32,
-        events: &mut Vec<WorldEvent>,
+        events: &mut Vec<PondEvent>,
     ) {
         let mut new_bubbles: Vec<(Vec3, f32)> = Vec::new();
         let mut new_ripples: Vec<(Vec2, u8, f32, f32, f32)> = Vec::new();
@@ -82,7 +82,7 @@ impl WorldState {
 
                             if self.eat_audio_cooldown <= 0.0 {
                                 self.eat_audio_cooldown = 0.095;
-                                events.push(WorldEvent::FoodEaten {
+                                events.push(PondEvent::FoodEaten {
                                     kind: c.kind,
                                     meals_eaten: c.meals_eaten,
                                 });
@@ -212,7 +212,7 @@ impl WorldState {
             self.under_nudge_tilt_vel += Vec2::new(-off_dir.x, -off_dir.y) * (0.42 * strength);
             if self.under_nudge_audio_cooldown <= 0.0 {
                 self.under_nudge_audio_cooldown = 1.1;
-                events.push(WorldEvent::UnderSurfaceNudge { is_leviathan });
+                events.push(PondEvent::UnderSurfaceNudge { is_leviathan });
             }
         }
 

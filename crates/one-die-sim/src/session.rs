@@ -1,6 +1,6 @@
 //! Simulation aggregate coordinator: commands in, domain events + double-buffered snapshots out.
 //!
-//! [`Simulation`] owns [`DiePhysics`], [`WorldState`], and [`SimClock`], providing:
+//! [`Simulation`] owns [`DiePhysics`], [`PondState`], and [`SimClock`], providing:
 //! - Deterministic single-tick & multi-tick stepping (`step_tick`, `advance_ticks`, `advance_seconds`)
 //!   for zero-overhead mock-clock time zooming in headless tests.
 //! - Real-time fixed-timestep integration via [`Simulation::step_realtime`] + [`FixedStepDriver`].
@@ -12,12 +12,12 @@ use std::collections::VecDeque;
 use glam::{Vec2, Vec3};
 
 use one_die_die::{
-    DiePhysics, DieSnapshot, ImpactEvent, SettleEvent, TossFeedback, WaterSkinEnv, MAX_TABLE_WAVES,
+    DiePhysics, DieSnapshot, ImpactEvent, SettleEvent, TossFeedback, WaterSkinEnv, MAX_TAP_WAVES,
 };
 use one_die_kernel::time::{
     FixedStepDriver, RenderAlpha, SimClock, SimTick, KINEMATICS_DT, PHYSICS_DT,
 };
-use one_die_pond::{WorldEvent, WorldSnapshot, WorldState};
+use one_die_pond::{PondEvent, PondSnapshot, PondState};
 use one_die_terrain::depth_norm;
 
 /// World-space domain commands accepted by [`Simulation`].
@@ -25,15 +25,15 @@ use one_die_terrain::depth_norm;
 /// Screen coordinates, aspect ratios, and DOM events are translated out before crossing this boundary.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SimCommand {
-    /// Launch a standard 3D roll with an optional world-space horizontal nudge.
+    /// Launch a standard 3D roll with an optional pond-space horizontal nudge.
     Roll { tap_world_dir: Option<Vec2> },
-    /// Apply a hit-point torque impulse directly to the 3D die in world space.
+    /// Apply a hit-point torque impulse directly to the 3D die in pond space.
     TapDie {
         world_point: Vec3,
         world_normal: Vec3,
     },
     /// Spawn an expanding water-skin wave from `world_xz` that rolls the die upon arrival.
-    TapTable { world_xz: Vec2 },
+    TapWaterSkin { world_xz: Vec2 },
 }
 
 /// Domain events emitted during simulation ticks (consumed by presentation & audio planners).
@@ -42,13 +42,13 @@ pub enum SimEvent {
     /// Die was launched by a direct tap, keyboard roll, or arriving surface wave.
     Toss(TossFeedback),
     /// User tapped the water-skin at a location with normalized pond depth `depth_norm`.
-    TableTap { depth_norm: f32 },
+    WaterSkinTap { depth_norm: f32 },
     /// Die struck the living water-skin.
     Impact(ImpactEvent),
     /// Die came cleanly to rest on a face.
     Settled(SettleEvent),
     /// Ecosystem or portal event emitted beneath the water-skin.
-    World(WorldEvent),
+    Pond(PondEvent),
 }
 
 /// Complete immutable snapshot of the simulation at a discrete [`SimTick`].
@@ -57,17 +57,17 @@ pub struct SimSnapshot {
     pub tick: SimTick,
     pub sim_time_sec: f64,
     pub die: DieSnapshot,
-    pub world: WorldSnapshot,
+    pub pond: PondSnapshot,
 }
 
 impl SimSnapshot {
-    fn capture(tick: SimTick, die: &DiePhysics, world: &WorldState) -> Self {
+    fn capture(tick: SimTick, die: &DiePhysics, pond: &PondState) -> Self {
         let die_pos = die.position();
         Self {
             tick,
             sim_time_sec: tick.elapsed_sec_f64(),
             die: die.snapshot(),
-            world: world.snapshot(Vec2::new(die_pos.x, die_pos.z)),
+            pond: pond.snapshot(Vec2::new(die_pos.x, die_pos.z)),
         }
     }
 }
@@ -90,40 +90,40 @@ pub struct RealtimeStep {
 pub struct Simulation {
     clock: SimClock,
     die: DiePhysics,
-    world: WorldState,
+    pond: PondState,
     pending_commands: VecDeque<SimCommand>,
     prev_snapshot: SimSnapshot,
     curr_snapshot: SimSnapshot,
-    latest_waves: [(Vec2, f32, bool); MAX_TABLE_WAVES],
+    latest_waves: [(Vec2, f32, bool); MAX_TAP_WAVES],
 }
 
 impl Simulation {
     /// Creates a new deterministic simulation from explicit die & pond seeds.
     #[must_use]
-    pub fn with_seeds(die_seed: u64, world_seed: u64) -> Self {
+    pub fn with_seeds(die_seed: u64, pond_seed: u64) -> Self {
         let clock = SimClock::new();
         let die = DiePhysics::with_seed(die_seed);
-        let world = WorldState::with_seed(world_seed);
-        let initial = SimSnapshot::capture(clock.tick(), &die, &world);
+        let pond = PondState::with_seed(pond_seed);
+        let initial = SimSnapshot::capture(clock.tick(), &die, &pond);
         Self {
             clock,
             die,
-            world,
+            pond,
             pending_commands: VecDeque::new(),
             prev_snapshot: initial.clone(),
             curr_snapshot: initial,
-            latest_waves: [(Vec2::ZERO, -1.0, false); MAX_TABLE_WAVES],
+            latest_waves: [(Vec2::ZERO, -1.0, false); MAX_TAP_WAVES],
         }
     }
 
     /// Creates a new deterministic simulation from a single 64-bit master seed.
     #[must_use]
     pub fn with_seed(seed: u64) -> Self {
-        let world_seed = seed.rotate_left(29) ^ 0x51A7_9E37_4B2C_1D0F;
-        Self::with_seeds(seed, world_seed)
+        let pond_seed = seed.rotate_left(29) ^ 0x51A7_9E37_4B2C_1D0F;
+        Self::with_seeds(seed, pond_seed)
     }
 
-    /// Enqueues a world-space command to be applied deterministically on the next simulation tick.
+    /// Enqueues a pond-space command to be applied deterministically on the next simulation tick.
     pub fn enqueue(&mut self, command: SimCommand) {
         self.pending_commands.push_back(command);
     }
@@ -164,7 +164,7 @@ impl Simulation {
 
         // 1. Drain queued inbound domain commands deterministically at the start of the tick.
         while let Some(cmd) = self.pending_commands.pop_front() {
-            self.world.on_user_tap(sim_time_f64);
+            self.pond.on_user_tap(sim_time_f64);
             match cmd {
                 SimCommand::Roll { tap_world_dir } => {
                     let fb = self.die.roll(tap_world_dir);
@@ -177,9 +177,9 @@ impl Simulation {
                     let fb = self.die.tap_die(world_point, world_normal);
                     events.push(SimEvent::Toss(fb));
                 }
-                SimCommand::TapTable { world_xz } => {
-                    self.die.tap_table(world_xz);
-                    events.push(SimEvent::TableTap {
+                SimCommand::TapWaterSkin { world_xz } => {
+                    self.die.tap_water_skin(world_xz);
+                    events.push(SimEvent::WaterSkinTap {
                         depth_norm: depth_norm(world_xz),
                     });
                 }
@@ -187,15 +187,15 @@ impl Simulation {
         }
 
         // 2. 120 Hz under-surface nudge spring + rigid-body die physics (fixed 3 substeps = 360 Hz).
-        self.world.step_under_nudge_spring(PHYSICS_DT);
+        self.pond.step_under_nudge_spring(PHYSICS_DT);
         let die_pos = self.die.position();
         let die_xz = Vec2::new(die_pos.x, die_pos.z);
         let env = WaterSkinEnv {
             sim_time_sec: sim_time_f32,
-            calmness: self.world.calmness(),
-            portal_drift_xz: self.world.portal_die_drift(die_xz),
-            under_nudge_lift: self.world.under_nudge_lift(),
-            under_nudge_tilt: self.world.under_nudge_tilt(),
+            calmness: self.pond.calmness(),
+            portal_drift_xz: self.pond.portal_die_drift(die_xz),
+            under_nudge_lift: self.pond.under_nudge_lift(),
+            under_nudge_tilt: self.pond.under_nudge_tilt(),
         };
         let die_out = self.die.step_fixed(PHYSICS_DT, env);
         self.latest_waves = die_out.active_waves;
@@ -205,13 +205,13 @@ impl Simulation {
         }
         for impact in die_out.impacts {
             events.push(SimEvent::Impact(impact));
-            for wev in self.world.on_die_impact(impact.position, impact.intensity) {
-                events.push(SimEvent::World(wev));
+            for wev in self.pond.on_die_impact(impact.position, impact.intensity) {
+                events.push(SimEvent::Pond(wev));
             }
         }
         if let Some(settled) = die_out.settled {
             events.push(SimEvent::Settled(settled));
-            let w_evs = self.world.on_die_settled(
+            let w_evs = self.pond.on_die_settled(
                 settled.face,
                 settled.position,
                 settled.yaw,
@@ -224,13 +224,13 @@ impl Simulation {
                 self.die.add_impact_jolt(0.22);
             }
             for wev in w_evs {
-                events.push(SimEvent::World(wev));
+                events.push(SimEvent::Pond(wev));
             }
         }
 
         // 3. 15 Hz AI behavior & ecology pass (or immediate refresh when a discrete event hit).
-        if tick.runs_behavior() || self.world.take_behavior_dirty() {
-            self.world.step_behavior(
+        if tick.runs_behavior() || self.pond.take_behavior_dirty() {
+            self.pond.step_behavior(
                 self.die.position(),
                 self.die.is_resting(),
                 self.die.speed(),
@@ -240,7 +240,7 @@ impl Simulation {
 
         // 4. 60 Hz continuous pond kinematics & timers pass.
         if tick.runs_kinematics() {
-            let w_evs = self.world.step_kinematics(
+            let w_evs = self.pond.step_kinematics(
                 KINEMATICS_DT,
                 self.die.position(),
                 self.die.is_resting(),
@@ -248,11 +248,11 @@ impl Simulation {
                 &self.latest_waves,
             );
             for wev in w_evs {
-                events.push(SimEvent::World(wev));
+                events.push(SimEvent::Pond(wev));
             }
         }
 
-        self.curr_snapshot = SimSnapshot::capture(tick, &self.die, &self.world);
+        self.curr_snapshot = SimSnapshot::capture(tick, &self.die, &self.pond);
         events
     }
 
@@ -309,7 +309,7 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, SimEvent::Settled(_))));
         assert!(sim
             .curr_snapshot()
-            .world
+            .pond
             .creatures
             .iter()
             .all(|c| c.pos.is_finite()));
@@ -343,9 +343,9 @@ mod tests {
         assert_eq!(s60.die.position, s144.die.position);
         assert_eq!(s30.die.orientation, s60.die.orientation);
         assert_eq!(s60.die.orientation, s144.die.orientation);
-        assert_eq!(s30.world.total_creations, s60.world.total_creations);
-        assert_eq!(s60.world.total_creations, s144.world.total_creations);
-        assert_eq!(s30.world.calmness, s144.world.calmness);
+        assert_eq!(s30.pond.total_creations, s60.pond.total_creations);
+        assert_eq!(s60.pond.total_creations, s144.pond.total_creations);
+        assert_eq!(s30.pond.calmness, s144.pond.calmness);
     }
 
     #[test]
@@ -378,8 +378,8 @@ mod tests {
             );
         }
 
-        assert_eq!(sim.curr_snapshot().world.total_creations, 20);
-        assert!(sim.curr_snapshot().world.creatures.len() > 3);
+        assert_eq!(sim.curr_snapshot().pond.total_creations, 20);
+        assert!(sim.curr_snapshot().pond.creatures.len() > 3);
     }
 
     #[test]
@@ -408,6 +408,6 @@ mod tests {
                 "roll {i} failed to settle at 20fps"
             );
         }
-        assert_eq!(sim.curr_snapshot().world.total_creations, 6);
+        assert_eq!(sim.curr_snapshot().pond.total_creations, 6);
     }
 }

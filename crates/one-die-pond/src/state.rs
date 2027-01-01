@@ -11,7 +11,7 @@ use crate::entities::{
 
 /// Complete autonomous mystery pond ecosystem beneath the water-skin, mediated by the Portal Die.
 #[derive(Clone, Debug)]
-pub struct WorldState {
+pub struct PondState {
     pub(crate) creatures: Vec<PondCreature>,
     pub(crate) pellets: [FoodPellet; MAX_PELLETS],
     pub(crate) pellet_cursor: usize,
@@ -84,7 +84,7 @@ pub struct WorldState {
     pub(crate) behavior_dirty: bool,
 }
 
-impl WorldState {
+impl PondState {
     pub(crate) const DEFAULT_PRNG_SEED: u64 = 0x51A7_9E37_4B2C_1D0F;
 
     /// Creates a new pond world using the canonical deterministic default seed.
@@ -314,7 +314,7 @@ impl WorldState {
     }
 }
 
-impl Default for WorldState {
+impl Default for PondState {
     fn default() -> Self {
         Self::new()
     }

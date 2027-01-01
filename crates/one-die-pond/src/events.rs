@@ -4,7 +4,7 @@ use crate::entities::CreatureKind;
 
 /// Pond ecosystem & portal events emitted for presentation and audio synthesis.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum WorldEvent {
+pub enum PondEvent {
     FaceSettled {
         face: u8,
         /// Context-sensitive count (e.g. pellets dropped, bloomed habitats, echoed/stirred neighbors).

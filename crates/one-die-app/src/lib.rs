@@ -55,8 +55,8 @@ impl App {
 
     /// Creates the application from explicit die and pond seeds.
     #[must_use]
-    pub fn with_seeds(die_seed: u64, world_seed: u64) -> Self {
-        Self::from_simulation(Simulation::with_seeds(die_seed, world_seed))
+    pub fn with_seeds(die_seed: u64, pond_seed: u64) -> Self {
+        Self::from_simulation(Simulation::with_seeds(die_seed, pond_seed))
     }
 
     fn from_simulation(sim: Simulation) -> Self {
@@ -100,7 +100,7 @@ impl App {
         // Update cinema camera using the sanitized host frame delta.
         self.camera.update(
             &self.sim.curr_snapshot().die,
-            Some(&self.sim.curr_snapshot().world),
+            Some(&self.sim.curr_snapshot().pond),
             step.clamped_dt_sec,
         );
 

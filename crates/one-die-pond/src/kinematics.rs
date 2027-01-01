@@ -1,15 +1,15 @@
 //! `60 Hz` continuous pass: portal fields, timers, habitats, ripples, bubbles.
 
 use glam::{Vec2, Vec3};
-use one_die_terrain::{attractor_flow, bed_y, TABLE_WAVE_SPEED};
+use one_die_terrain::{attractor_flow, bed_y, TAP_WAVE_SPEED};
 
 use crate::entities::{
     CreatureKind, CreatureMood, MAX_BUBBLES, MAX_PELLETS, POND_CALL_MAX_AGE, POND_CALL_SPEED,
 };
-use crate::events::WorldEvent;
-use crate::state::WorldState;
+use crate::events::PondEvent;
+use crate::state::PondState;
 
-impl WorldState {
+impl PondState {
     /// **60 Hz Pond Kinematics & Timers Pass:**
     /// Advances portal field decays, Ink Rain droplets, basin awakening, pellets, habitats, ripples,
     /// creature locomotion toward its steering intent, pellet eating, under-surface nudges, and bubbles.
@@ -23,8 +23,8 @@ impl WorldState {
         die_pos: Vec3,
         die_is_resting: bool,
         sim_time_sec: f32,
-        table_waves: &[(Vec2, f32, bool)],
-    ) -> Vec<WorldEvent> {
+        tap_waves: &[(Vec2, f32, bool)],
+    ) -> Vec<PondEvent> {
         let mut events = Vec::new();
         let die_xz = Vec2::new(die_pos.x, die_pos.z);
 
@@ -86,7 +86,7 @@ impl WorldState {
                     }
                 }
                 let pitch_norm = self.next_rand();
-                events.push(WorldEvent::RainDrop { pitch_norm });
+                events.push(PondEvent::RainDrop { pitch_norm });
             }
         }
 
@@ -173,7 +173,7 @@ impl WorldState {
                 self.awakened_basins.push(basin_id);
                 self.basin_awakening_pulse = 1.0;
                 self.camera_awe = 1.0;
-                events.push(WorldEvent::BasinAwakened);
+                events.push(PondEvent::BasinAwakened);
 
                 self.spawn_pond_ripple(
                     self.active_basin.center,
@@ -326,12 +326,12 @@ impl WorldState {
             }
         }
 
-        for &(origin_xz, age, active) in table_waves {
+        for &(origin_xz, age, active) in tap_waves {
             if !active || age < 0.0 {
                 continue;
             }
-            let r_now = age * TABLE_WAVE_SPEED;
-            let r_prev = ((age - dt).max(0.0)) * TABLE_WAVE_SPEED;
+            let r_now = age * TAP_WAVE_SPEED;
+            let r_prev = ((age - dt).max(0.0)) * TAP_WAVE_SPEED;
             for h in &mut self.habitats {
                 let d = h.pos_xz.distance(origin_xz);
                 if d >= r_prev && d <= r_now {
@@ -383,7 +383,7 @@ impl WorldState {
                         h.bob_vel -= 0.55;
                         if rip.echo_count < 8 {
                             rip.echo_count += 1;
-                            events.push(WorldEvent::PondCallEcho {
+                            events.push(PondEvent::PondCallEcho {
                                 step: rip.echo_count,
                             });
                         }
@@ -401,7 +401,7 @@ impl WorldState {
                         r.pulse = 1.0;
                         r.reveal = 1.0;
                         sonar_replies.push((r.pos_xz, u8::from(r.awakened)));
-                        events.push(WorldEvent::RelicSonarReply {
+                        events.push(PondEvent::RelicSonarReply {
                             attuned_face: r.attuned_face,
                         });
                     }
@@ -437,7 +437,7 @@ impl WorldState {
                         }
                         if rip.echo_count < 8 {
                             rip.echo_count += 1;
-                            events.push(WorldEvent::PondCallEcho {
+                            events.push(PondEvent::PondCallEcho {
                                 step: rip.echo_count,
                             });
                         }

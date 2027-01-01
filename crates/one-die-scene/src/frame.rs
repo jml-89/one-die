@@ -2,7 +2,7 @@
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use one_die_meshes::MeshKind;
-use one_die_sim::{MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TABLE_WAVES};
+use one_die_sim::{MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TAP_WAVES};
 
 /// Maximum number of near-surface creatures contributing meniscus dimples to the water-skin shader.
 pub const MAX_SURFACE_DIMPLES: usize = 8;
@@ -11,7 +11,7 @@ pub const MAX_LANTERN_LIGHTS: usize = 4;
 
 /// Re-exported simulation buffer capacities so renderer crates never depend on `one-die-sim`.
 pub const RENDER_MAX_RIPPLES: usize = MAX_RIPPLES;
-pub const RENDER_MAX_TABLE_WAVES: usize = MAX_TABLE_WAVES;
+pub const RENDER_MAX_TAP_WAVES: usize = MAX_TAP_WAVES;
 pub const RENDER_MAX_POND_RIPPLES: usize = MAX_POND_RIPPLES;
 
 /// Vertex-shader procedural deformation mode (replaces raw magic floats in domain types).
@@ -165,7 +165,7 @@ pub struct InkRippleFrame {
 
 /// Expanding water-skin tap wave descriptor (`age < 0.0` marks an inactive slot).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TableWaveFrame {
+pub struct TapWaveFrame {
     pub origin_xz: Vec2,
     pub age: f32,
     pub strength: f32,
@@ -211,7 +211,7 @@ pub struct RenderFrame {
     pub surface_dimples: [SurfaceDimple; MAX_SURFACE_DIMPLES],
     pub lantern_lights: [LanternLight; MAX_LANTERN_LIGHTS],
     pub ripples: [InkRippleFrame; RENDER_MAX_RIPPLES],
-    pub table_waves: [TableWaveFrame; RENDER_MAX_TABLE_WAVES],
+    pub tap_waves: [TapWaveFrame; RENDER_MAX_TAP_WAVES],
     pub pond_ripples: Vec<PondRippleFrame>,
     pub pond_bed_model: Mat4,
     pub water_skin_model: Mat4,

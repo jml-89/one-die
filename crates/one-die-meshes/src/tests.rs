@@ -3,7 +3,6 @@
 use glam::Vec3;
 
 use crate::catalog::MeshKind;
-use crate::die::build_table_mesh;
 use crate::materials::MAT_GLASS;
 use crate::mesh::{CpuMesh, VERTEX_STRIDE_FLOATS};
 use crate::terrain::build_glass_mesh;
@@ -64,5 +63,4 @@ fn every_catalog_mesh_is_valid() {
 #[test]
 fn uncatalogued_plane_meshes_are_valid() {
     assert_valid_pond_mesh("glass", &build_glass_mesh(34.0), true);
-    assert_well_formed("table", &build_table_mesh(12.0));
 }

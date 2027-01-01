@@ -17,14 +17,14 @@ pub use one_die_kernel::time::{FixedStepDriver, RenderAlpha, SimTick};
 pub use one_die_kernel::DIE_HALF_SIZE;
 // Die context: snapshot + events.
 pub use one_die_die::{
-    DieSnapshot, ImpactEvent, InkRipple, SettleEvent, TableWave, TossFeedback, MAX_RIPPLES,
-    MAX_TABLE_WAVES,
+    DieSnapshot, ImpactEvent, InkRipple, SettleEvent, TapWave, TossFeedback, MAX_RIPPLES,
+    MAX_TAP_WAVES,
 };
 // Pond context: snapshot + events + the value records the snapshot carries.
 pub use one_die_pond::{
     CreatureKind, CreatureMood, CreatureSnapshot, DeepDrifter, EnvProp, EnvPropKind, FloraKind,
-    FoodPellet, HabitatSnapshot, MoteKind, PondBubble, PondRipple, RelicKind, SunkenRelic,
-    WaterMote, WorldEvent, WorldSnapshot, LILY_PAD_Y, MAX_BUBBLES, MAX_MOTES, MAX_PELLETS,
+    FoodPellet, HabitatSnapshot, MoteKind, PondBubble, PondEvent, PondRipple, PondSnapshot,
+    RelicKind, SunkenRelic, WaterMote, LILY_PAD_Y, MAX_BUBBLES, MAX_MOTES, MAX_PELLETS,
     MAX_POND_RIPPLES, RAIN_DURATION,
 };
 // Stateless terrain queries used to place the camera and scenery.

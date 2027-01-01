@@ -12,7 +12,7 @@ use js_sys::Array;
 use one_die_meshes::MeshKind;
 use one_die_scene::{
     AnimKind, RenderFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES, RENDER_MAX_POND_RIPPLES,
-    RENDER_MAX_RIPPLES, RENDER_MAX_TABLE_WAVES,
+    RENDER_MAX_RIPPLES, RENDER_MAX_TAP_WAVES,
 };
 use wasm_bindgen::JsValue;
 
@@ -118,7 +118,7 @@ impl RisographRenderer {
             settle_face: gl.get_uniform_location(&scene_program, "u_settle_face"),
             prop_fx: gl.get_uniform_location(&scene_program, "u_prop_fx"),
             ripples: gl.get_uniform_location(&scene_program, "u_ripples[0]"),
-            table_waves: gl.get_uniform_location(&scene_program, "u_table_waves[0]"),
+            tap_waves: gl.get_uniform_location(&scene_program, "u_tap_waves[0]"),
             pond_ripple_count: gl.get_uniform_location(&scene_program, "u_pond_ripple_count"),
             pond_ripples_a: gl.get_uniform_location(&scene_program, "u_pond_ripples_a[0]"),
             pond_ripples_b: gl.get_uniform_location(&scene_program, "u_pond_ripples_b[0]"),
@@ -529,15 +529,15 @@ impl RisographRenderer {
         }
         gl.uniform4fv_with_f32_array(self.scene_uniforms.ripples.as_ref(), &ripples_flat);
 
-        let mut waves_flat = [0.0_f32; RENDER_MAX_TABLE_WAVES * 4];
-        for (i, w) in frame.table_waves.iter().enumerate() {
+        let mut waves_flat = [0.0_f32; RENDER_MAX_TAP_WAVES * 4];
+        for (i, w) in frame.tap_waves.iter().enumerate() {
             let base = i * 4;
             waves_flat[base] = w.origin_xz.x;
             waves_flat[base + 1] = w.origin_xz.y;
             waves_flat[base + 2] = w.age;
             waves_flat[base + 3] = w.strength;
         }
-        gl.uniform4fv_with_f32_array(self.scene_uniforms.table_waves.as_ref(), &waves_flat);
+        gl.uniform4fv_with_f32_array(self.scene_uniforms.tap_waves.as_ref(), &waves_flat);
 
         let mut pond_rip_a = [0.0_f32; RENDER_MAX_POND_RIPPLES * 4];
         let mut pond_rip_b = [0.0_f32; RENDER_MAX_POND_RIPPLES * 4];

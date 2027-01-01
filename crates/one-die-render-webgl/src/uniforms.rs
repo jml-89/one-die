@@ -34,7 +34,7 @@ pub(crate) struct SceneUniforms {
     pub(crate) settle_face: Option<WebGlUniformLocation>,
     pub(crate) prop_fx: Option<WebGlUniformLocation>,
     pub(crate) ripples: Option<WebGlUniformLocation>,
-    pub(crate) table_waves: Option<WebGlUniformLocation>,
+    pub(crate) tap_waves: Option<WebGlUniformLocation>,
     pub(crate) pond_ripple_count: Option<WebGlUniformLocation>,
     pub(crate) pond_ripples_a: Option<WebGlUniformLocation>,
     pub(crate) pond_ripples_b: Option<WebGlUniformLocation>,

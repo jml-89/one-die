@@ -48,8 +48,8 @@ fn lerp_angle_wraps_shortest_path_across_pi() {
 fn near_surface_creature_produces_visible_surface_dimple() {
     let sim = Simulation::with_seed(55);
     let mut snap = sim.curr_snapshot().clone();
-    snap.world.creatures[0].pos = Vec3::new(0.4, -0.30, -0.2);
-    snap.world.creatures[0].emerge = 1.0;
+    snap.pond.creatures[0].pos = Vec3::new(0.4, -0.30, -0.2);
+    snap.pond.creatures[0].emerge = 1.0;
 
     let cam = DieCamera::new(snap.die.position);
     let frame = SceneExtractor::extract(&snap, &snap, RenderAlpha::ONE, &cam, 16.0 / 9.0, 0.0);

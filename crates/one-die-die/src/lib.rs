@@ -12,6 +12,6 @@ mod types;
 pub use physics::DiePhysics;
 pub use snapshot::DieSnapshot;
 pub use types::{
-    DieStepOutcome, ImpactEvent, InkRipple, SettleEvent, TableWave, TossFeedback, WaterSkinEnv,
-    MAX_RIPPLES, MAX_TABLE_WAVES,
+    DieStepOutcome, ImpactEvent, InkRipple, SettleEvent, TapWave, TossFeedback, WaterSkinEnv,
+    MAX_RIPPLES, MAX_TAP_WAVES,
 };

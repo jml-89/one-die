@@ -1,6 +1,6 @@
 //! Plans procedural foley and musical cues from domain events.
 
-use one_die_sim::{CreatureKind, SimEvent, WorldEvent};
+use one_die_sim::{CreatureKind, PondEvent, SimEvent};
 
 use crate::commands::{
     AudioCommand, FilterKind, FilterSpec, PitchSweepSpec, ToneSpec, WaterSwishSpec, Waveform,
@@ -35,37 +35,39 @@ impl AudioPlanner {
         for &event in events {
             match event {
                 SimEvent::Toss(fb) => self.push_toss(fb.intensity, fb.spininess, &mut out),
-                SimEvent::TableTap { depth_norm } => self.push_table_tap(depth_norm, &mut out),
+                SimEvent::WaterSkinTap { depth_norm } => {
+                    self.push_water_skin_tap(depth_norm, &mut out)
+                }
                 SimEvent::Impact(ev) => self.push_impact(ev.intensity, ev.depth_norm, &mut out),
                 SimEvent::Settled(_) => {}
-                SimEvent::World(wev) => match wev {
-                    WorldEvent::FaceSettled { face, .. } => self.push_face_settle(face, &mut out),
-                    WorldEvent::FoodEaten { kind, meals_eaten } => {
+                SimEvent::Pond(wev) => match wev {
+                    PondEvent::FaceSettled { face, .. } => self.push_face_settle(face, &mut out),
+                    PondEvent::FoodEaten { kind, meals_eaten } => {
                         self.push_food_eaten(kind, meals_eaten, &mut out);
                     }
-                    WorldEvent::CreatureStartled { count } => {
+                    PondEvent::CreatureStartled { count } => {
                         self.push_creature_startled(count, &mut out);
                     }
-                    WorldEvent::PondCallEcho { step } => {
+                    PondEvent::PondCallEcho { step } => {
                         Self::push_pond_call_echo(step, &mut out);
                     }
-                    WorldEvent::RainDrop { pitch_norm } => {
+                    PondEvent::RainDrop { pitch_norm } => {
                         Self::push_rain_drop(pitch_norm, &mut out);
                     }
-                    WorldEvent::PortalResonance { axis } => {
+                    PondEvent::PortalResonance { axis } => {
                         Self::push_portal_resonance(axis, &mut out);
                     }
-                    WorldEvent::UnderSurfaceNudge { is_leviathan } => {
+                    PondEvent::UnderSurfaceNudge { is_leviathan } => {
                         self.push_under_surface_nudge(is_leviathan, &mut out);
                     }
-                    WorldEvent::BasinAwakened => Self::push_basin_awakened(&mut out),
-                    WorldEvent::RelicSonarReply { attuned_face } => {
+                    PondEvent::BasinAwakened => Self::push_basin_awakened(&mut out),
+                    PondEvent::RelicSonarReply { attuned_face } => {
                         Self::push_relic_sonar_reply(attuned_face, &mut out);
                     }
-                    WorldEvent::RelicAwakened { total_awakened } => {
+                    PondEvent::RelicAwakened { total_awakened } => {
                         Self::push_relic_awakened(total_awakened, &mut out);
                     }
-                    WorldEvent::DeepPresence => {
+                    PondEvent::DeepPresence => {
                         self.push_deep_presence(&mut out);
                     }
                 },
@@ -175,7 +177,7 @@ impl AudioPlanner {
         }
     }
 
-    fn push_table_tap(&mut self, depth_norm: f32, out: &mut Vec<AudioCommand>) {
+    fn push_water_skin_tap(&mut self, depth_norm: f32, out: &mut Vec<AudioCommand>) {
         let depth = depth_norm.clamp(0.0, 1.0);
         let pitch_jitter = 0.94 + self.next_rand() * 0.12;
         let depth_pitch = 1.0 - depth * 0.34;
@@ -514,28 +516,28 @@ mod tests {
                 intensity: 0.8,
                 spininess: 0.7,
             }),
-            SimEvent::TableTap { depth_norm: 0.5 },
+            SimEvent::WaterSkinTap { depth_norm: 0.5 },
             SimEvent::Impact(ImpactEvent {
                 position: Vec3::ZERO,
                 intensity: 0.75,
                 depth_norm: 0.3,
             }),
-            SimEvent::World(WorldEvent::FoodEaten {
+            SimEvent::Pond(PondEvent::FoodEaten {
                 kind: CreatureKind::Leviathan,
                 meals_eaten: 2,
             }),
-            SimEvent::World(WorldEvent::CreatureStartled { count: 3 }),
-            SimEvent::World(WorldEvent::PondCallEcho { step: 2 }),
-            SimEvent::World(WorldEvent::RainDrop { pitch_norm: 0.4 }),
-            SimEvent::World(WorldEvent::PortalResonance { axis: 1 }),
-            SimEvent::World(WorldEvent::UnderSurfaceNudge { is_leviathan: true }),
-            SimEvent::World(WorldEvent::BasinAwakened),
-            SimEvent::World(WorldEvent::RelicSonarReply { attuned_face: 4 }),
-            SimEvent::World(WorldEvent::RelicAwakened { total_awakened: 2 }),
-            SimEvent::World(WorldEvent::DeepPresence),
+            SimEvent::Pond(PondEvent::CreatureStartled { count: 3 }),
+            SimEvent::Pond(PondEvent::PondCallEcho { step: 2 }),
+            SimEvent::Pond(PondEvent::RainDrop { pitch_norm: 0.4 }),
+            SimEvent::Pond(PondEvent::PortalResonance { axis: 1 }),
+            SimEvent::Pond(PondEvent::UnderSurfaceNudge { is_leviathan: true }),
+            SimEvent::Pond(PondEvent::BasinAwakened),
+            SimEvent::Pond(PondEvent::RelicSonarReply { attuned_face: 4 }),
+            SimEvent::Pond(PondEvent::RelicAwakened { total_awakened: 2 }),
+            SimEvent::Pond(PondEvent::DeepPresence),
         ];
         for face in 1..=6u8 {
-            events.push(SimEvent::World(WorldEvent::FaceSettled {
+            events.push(SimEvent::Pond(PondEvent::FaceSettled {
                 face,
                 effect_count: 3,
             }));

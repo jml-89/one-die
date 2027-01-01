@@ -97,10 +97,10 @@ fn direct_die_taps_vary_by_hit_zone() {
 }
 
 #[test]
-fn table_tap_wave_travels_then_rolls_die_away() {
+fn tap_wave_travels_then_rolls_die_away() {
     let mut die = DiePhysics::with_seed(2026);
     let tap_origin = Vec2::new(-2.0, 0.0);
-    die.tap_table(tap_origin);
+    die.tap_water_skin(tap_origin);
     assert!(die.is_resting);
 
     let mut tick = 0u64;
@@ -132,7 +132,7 @@ fn table_tap_wave_travels_then_rolls_die_away() {
             break;
         }
     }
-    assert!(wave_hit, "table wave should arrive and launch the die");
+    assert!(wave_hit, "tap wave should arrive and launch the die");
     assert!(!die.is_resting);
     assert!(die.velocity.x > 1.5);
 

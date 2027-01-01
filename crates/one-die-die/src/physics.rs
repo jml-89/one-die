@@ -4,16 +4,15 @@ use glam::{Quat, Vec2, Vec3};
 use one_die_kernel::time::PHYSICS_SUBSTEPS;
 use one_die_kernel::{Rng, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
 use one_die_terrain::{
-    attractor_flow, depth_norm, surface_height, surface_normal, TABLE_WAVE_MAX_AGE,
-    TABLE_WAVE_SPEED,
+    attractor_flow, depth_norm, surface_height, surface_normal, TAP_WAVE_MAX_AGE, TAP_WAVE_SPEED,
 };
 
 use crate::types::{
-    DieStepOutcome, ImpactEvent, InkRipple, SettleEvent, TableWave, TossFeedback, WaterSkinEnv,
-    MAX_RIPPLES, MAX_TABLE_WAVES,
+    DieStepOutcome, ImpactEvent, InkRipple, SettleEvent, TapWave, TossFeedback, WaterSkinEnv,
+    MAX_RIPPLES, MAX_TAP_WAVES,
 };
 
-/// Horizontal radius from the die's center where an approaching table wave first strikes the edge.
+/// Horizontal radius from the die's center where an approaching tap wave first strikes the edge.
 const DIE_FOOTPRINT_RADIUS: f32 = 0.42;
 
 const GRAVITY: f32 = -24.0;
@@ -44,8 +43,8 @@ pub struct DiePhysics {
     pub(crate) last_travel_dir: Vec2,
     pub(crate) ripples: [InkRipple; MAX_RIPPLES],
     pub(crate) ripple_cursor: usize,
-    pub(crate) table_waves: [TableWave; MAX_TABLE_WAVES],
-    pub(crate) table_wave_cursor: usize,
+    pub(crate) tap_waves: [TapWave; MAX_TAP_WAVES],
+    pub(crate) tap_wave_cursor: usize,
     pub(crate) rng: Rng,
 }
 
@@ -93,8 +92,8 @@ impl DiePhysics {
             last_travel_dir: Vec2::new(1.0, 0.0),
             ripples: [InkRipple::default(); MAX_RIPPLES],
             ripple_cursor: 0,
-            table_waves: [TableWave::default(); MAX_TABLE_WAVES],
-            table_wave_cursor: 0,
+            tap_waves: [TapWave::default(); MAX_TAP_WAVES],
+            tap_wave_cursor: 0,
             rng,
         }
     }
@@ -261,16 +260,16 @@ impl DiePhysics {
     }
 
     /// Spawns an expanding ink wave on the water-skin at `world_xz`.
-    /// The wave propagates outward at `TABLE_WAVE_SPEED` and rolls the die upon arrival.
-    pub fn tap_table(&mut self, world_xz: Vec2) {
-        self.table_waves[self.table_wave_cursor] = TableWave {
+    /// The wave propagates outward at `TAP_WAVE_SPEED` and rolls the die upon arrival.
+    pub fn tap_water_skin(&mut self, world_xz: Vec2) {
+        self.tap_waves[self.tap_wave_cursor] = TapWave {
             origin_xz: world_xz,
             age: 0.0,
             strength: 1.0,
             hit_die: false,
             active: true,
         };
-        self.table_wave_cursor = (self.table_wave_cursor + 1) % MAX_TABLE_WAVES;
+        self.tap_wave_cursor = (self.tap_wave_cursor + 1) % MAX_TAP_WAVES;
         self.impact_jolt = (self.impact_jolt + 0.06).min(1.0);
     }
 
@@ -279,8 +278,8 @@ impl DiePhysics {
         self.impact_jolt = (self.impact_jolt + amount).min(1.0);
     }
 
-    /// Applies the physical crest of an arriving tabletop wave to the die.
-    fn apply_table_wave(&mut self, origin_xz: Vec2, strength: f32) -> TossFeedback {
+    /// Applies the physical crest of an arriving tap wave to the die.
+    fn apply_tap_wave(&mut self, origin_xz: Vec2, strength: f32) -> TossFeedback {
         let was_resting = self.is_resting;
         self.roll_count += 1;
         self.is_resting = false;
@@ -375,19 +374,18 @@ impl DiePhysics {
         }
 
         // Advance traveling surface tap-waves and trigger wave-roll the instant a crest reaches the die.
-        let mut arrived_waves: [(Vec2, f32); MAX_TABLE_WAVES] =
-            [(Vec2::ZERO, 0.0); MAX_TABLE_WAVES];
+        let mut arrived_waves: [(Vec2, f32); MAX_TAP_WAVES] = [(Vec2::ZERO, 0.0); MAX_TAP_WAVES];
         let mut arrived_count = 0usize;
         let die_xz = Vec2::new(self.position.x, self.position.z);
-        let mut wave_snapshot = [(Vec2::ZERO, -1.0_f32, false); MAX_TABLE_WAVES];
+        let mut wave_snapshot = [(Vec2::ZERO, -1.0_f32, false); MAX_TAP_WAVES];
 
-        for (i, w) in self.table_waves.iter_mut().enumerate() {
+        for (i, w) in self.tap_waves.iter_mut().enumerate() {
             if !w.active {
                 continue;
             }
             w.age += dt;
             wave_snapshot[i] = (w.origin_xz, w.age, true);
-            let radius = w.age * TABLE_WAVE_SPEED;
+            let radius = w.age * TAP_WAVE_SPEED;
             if !w.hit_die {
                 let dist = die_xz.distance(w.origin_xz);
                 let trigger_r = (dist - DIE_FOOTPRINT_RADIUS).max(0.0);
@@ -397,14 +395,14 @@ impl DiePhysics {
                     arrived_count += 1;
                 }
             }
-            if w.age > TABLE_WAVE_MAX_AGE {
+            if w.age > TAP_WAVE_MAX_AGE {
                 w.active = false;
             }
         }
         outcome.active_waves = wave_snapshot;
 
         for &(origin_xz, strength) in &arrived_waves[..arrived_count] {
-            let feedback = self.apply_table_wave(origin_xz, strength);
+            let feedback = self.apply_tap_wave(origin_xz, strength);
             outcome.wave_tosses.push(feedback);
         }
 

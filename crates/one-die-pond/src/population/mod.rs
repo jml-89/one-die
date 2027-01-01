@@ -10,11 +10,11 @@ use crate::entities::{
     CreatureKind, EnvProp, EnvPropKind, FloraKind, PondHabitat, RelicKind, SunkenRelic,
     MAX_CREATURES, MAX_ENV_PROPS, MAX_HABITATS, MAX_RELICS,
 };
-use crate::state::WorldState;
+use crate::state::PondState;
 
 mod origin_shelf;
 
-impl WorldState {
+impl PondState {
     pub(crate) fn sync_native_ecology(&mut self, die_xz: Vec2) {
         let (cell_x, cell_z) = cell_coords(die_xz);
 

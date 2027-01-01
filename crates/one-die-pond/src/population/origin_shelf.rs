@@ -6,9 +6,9 @@ use one_die_terrain::{bed_y, biome_at_with_basin, SpiralBasin};
 use crate::entities::{
     CreatureKind, EnvProp, EnvPropKind, FloraKind, PondHabitat, RelicKind, SunkenRelic,
 };
-use crate::state::WorldState;
+use crate::state::PondState;
 
-impl WorldState {
+impl PondState {
     /// Hydrates the hand-authored origin shelf (macro-cell `(0, 0)`) around the first basin.
     #[expect(
         clippy::too_many_lines,

@@ -13,8 +13,8 @@ use one_die_view::DieCamera;
 use crate::frame::{
     AnimParams, BasinRenderInfo, DeepDrifterFrame, DiePose, DrawInstance, InkRippleFrame,
     LanternLight, PondRippleFrame, PortalFieldsFrame, RelicSealFrame, RenderFrame, SurfaceDimple,
-    TableWaveFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES, RENDER_MAX_POND_RIPPLES,
-    RENDER_MAX_RIPPLES, RENDER_MAX_TABLE_WAVES,
+    TapWaveFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES, RENDER_MAX_POND_RIPPLES,
+    RENDER_MAX_RIPPLES, RENDER_MAX_TAP_WAVES,
 };
 use crate::transforms::{
     biome_color_variant, bubble_model_matrix, compute_surface_dimple, creature_anim_params,
@@ -77,18 +77,18 @@ impl SceneExtractor {
         let settle_pulse = lerp(prev.die.settle_pulse, curr.die.settle_pulse, a);
         let impact_jolt = lerp(prev.die.impact_jolt, curr.die.impact_jolt, a);
 
-        let calmness = lerp(prev.world.calmness, curr.world.calmness, a);
-        let basin_eye_charge = lerp(prev.world.basin_eye_charge, curr.world.basin_eye_charge, a);
+        let calmness = lerp(prev.pond.calmness, curr.pond.calmness, a);
+        let basin_eye_charge = lerp(prev.pond.basin_eye_charge, curr.pond.basin_eye_charge, a);
         let basin_awakening_pulse = lerp(
-            prev.world.basin_awakening_pulse,
-            curr.world.basin_awakening_pulse,
+            prev.pond.basin_awakening_pulse,
+            curr.pond.basin_awakening_pulse,
             a,
         );
-        let current_strength = lerp(prev.world.current_strength, curr.world.current_strength, a);
-        let hearth_glow = lerp(prev.world.hearth_glow, curr.world.hearth_glow, a);
-        let clarity_window = lerp(prev.world.clarity_window, curr.world.clarity_window, a);
-        let resonance_pulse = lerp(prev.world.resonance_pulse, curr.world.resonance_pulse, a);
-        let rain_timer = lerp(prev.world.rain_timer, curr.world.rain_timer, a);
+        let current_strength = lerp(prev.pond.current_strength, curr.pond.current_strength, a);
+        let hearth_glow = lerp(prev.pond.hearth_glow, curr.pond.hearth_glow, a);
+        let clarity_window = lerp(prev.pond.clarity_window, curr.pond.clarity_window, a);
+        let resonance_pulse = lerp(prev.pond.resonance_pulse, curr.pond.resonance_pulse, a);
+        let rain_timer = lerp(prev.pond.rain_timer, curr.pond.rain_timer, a);
 
         let focus_xz = Vec2::new(camera.focus.x, camera.focus.z);
         let view = camera.view_matrix();
@@ -114,7 +114,7 @@ impl SceneExtractor {
         let skin_snap_z = (camera.focus.z / skin_step).floor() * skin_step;
         let water_skin_model = Mat4::from_translation(Vec3::new(skin_snap_x, 0.0, skin_snap_z));
 
-        let basin = curr.world.active_basin;
+        let basin = curr.pond.active_basin;
         let basin_floor_y = bed_y(basin.center);
         let stone_ring_scale = basin.eye_radius * 0.78;
         let stone_ring_model = Mat4::from_scale_rotation_translation(
@@ -149,9 +149,9 @@ impl SceneExtractor {
         }
 
         // Grounded miniature-biome landmarks (river boulders, driftwood arches, stepped stones, grotto arches).
-        for (idx, p_curr) in curr.world.env_props.iter().enumerate() {
+        for (idx, p_curr) in curr.pond.env_props.iter().enumerate() {
             let p_pulse = prev
-                .world
+                .pond
                 .env_props
                 .get(idx)
                 .filter(|p_prev| p_prev.pos_xz == p_curr.pos_xz)
@@ -175,9 +175,9 @@ impl SceneExtractor {
         // Ancient Sunken Relics (Obelisk, Gate, TideDial) + nearest lakebed pip-constellation seal.
         let mut relic_light_candidates: Vec<(f32, LanternLight)> = Vec::new();
         let mut best_seal: Option<(f32, RelicSealFrame)> = None;
-        for r_curr in &curr.world.relics {
+        for r_curr in &curr.pond.relics {
             let r = prev
-                .world
+                .pond
                 .relics
                 .iter()
                 .find(|r_prev| r_prev.id == r_curr.id)
@@ -239,9 +239,9 @@ impl SceneExtractor {
 
         // Habitats (stratified miniature-biome flora, floating lotus pads, and duckweed drifts).
         let mut spore_light_candidates: Vec<(f32, LanternLight)> = Vec::new();
-        for (idx, h_curr) in curr.world.habitats.iter().enumerate() {
+        for (idx, h_curr) in curr.pond.habitats.iter().enumerate() {
             let h_interp = prev
-                .world
+                .pond
                 .habitats
                 .get(idx)
                 .filter(|h_prev| h_prev.pos_xz == h_curr.pos_xz)
@@ -317,9 +317,9 @@ impl SceneExtractor {
         // Interpolated creatures + near-surface meniscus dimple & luminous lantern light candidates.
         let mut dimple_candidates: Vec<(f32, SurfaceDimple)> = Vec::new();
         let mut lantern_candidates: Vec<(f32, LanternLight)> = Vec::new();
-        for c_curr in &curr.world.creatures {
+        for c_curr in &curr.pond.creatures {
             let c = prev
-                .world
+                .pond
                 .creatures
                 .iter()
                 .find(|c_prev| c_prev.id == c_curr.id)
@@ -406,11 +406,11 @@ impl SceneExtractor {
         }
 
         // Floating vermilion food pellets.
-        for (i, p_curr) in curr.world.pellets.iter().enumerate() {
+        for (i, p_curr) in curr.pond.pellets.iter().enumerate() {
             if !p_curr.active {
                 continue;
             }
-            let p_prev = &prev.world.pellets[i];
+            let p_prev = &prev.pond.pellets[i];
             let p = if p_prev.active && p_curr.age >= p_prev.age {
                 FoodPellet {
                     pos: p_prev.pos.lerp(p_curr.pos, a),
@@ -440,11 +440,11 @@ impl SceneExtractor {
         }
 
         // Rising air bubbles (do not cast shadows).
-        for (i, b_curr) in curr.world.bubbles.iter().enumerate() {
+        for (i, b_curr) in curr.pond.bubbles.iter().enumerate() {
             if !b_curr.active {
                 continue;
             }
-            let b_prev = &prev.world.bubbles[i];
+            let b_prev = &prev.pond.bubbles[i];
             let b = if b_prev.active && b_curr.age >= b_prev.age {
                 PondBubble {
                     pos: b_prev.pos.lerp(b_curr.pos, a),
@@ -469,11 +469,11 @@ impl SceneExtractor {
         }
 
         // Suspended 3D underwater motes (drawn borderless in Pass 2D.5 without Sobel outline weight).
-        for (i, m_curr) in curr.world.motes.iter().enumerate() {
+        for (i, m_curr) in curr.pond.motes.iter().enumerate() {
             if !m_curr.active {
                 continue;
             }
-            let m_prev = &prev.world.motes[i];
+            let m_prev = &prev.pond.motes[i];
             let m = if m_prev.active && m_curr.age >= m_prev.age {
                 WaterMote {
                     pos: m_prev.pos.lerp(m_curr.pos, a),
@@ -522,10 +522,10 @@ impl SceneExtractor {
         }
 
         // Expanding water-skin tap waves.
-        let mut table_waves = [TableWaveFrame::default(); RENDER_MAX_TABLE_WAVES];
-        for i in 0..RENDER_MAX_TABLE_WAVES {
-            let w_curr = curr.die.table_waves[i];
-            let w_prev = prev.die.table_waves[i];
+        let mut tap_waves = [TapWaveFrame::default(); RENDER_MAX_TAP_WAVES];
+        for i in 0..RENDER_MAX_TAP_WAVES {
+            let w_curr = curr.die.tap_waves[i];
+            let w_prev = prev.die.tap_waves[i];
             let age = if w_curr.active {
                 if w_prev.active && w_curr.age >= w_prev.age {
                     lerp(w_prev.age, w_curr.age, a)
@@ -535,7 +535,7 @@ impl SceneExtractor {
             } else {
                 -1.0
             };
-            table_waves[i] = TableWaveFrame {
+            tap_waves[i] = TapWaveFrame {
                 origin_xz: w_curr.origin_xz,
                 age,
                 strength: w_curr.strength,
@@ -545,11 +545,11 @@ impl SceneExtractor {
         // Underwater/under-surface pond ripples.
         let mut pond_ripples = Vec::with_capacity(RENDER_MAX_POND_RIPPLES);
         for i in 0..RENDER_MAX_POND_RIPPLES {
-            let r_curr = curr.world.pond_ripples[i];
+            let r_curr = curr.pond.pond_ripples[i];
             if !r_curr.active {
                 continue;
             }
-            let r_prev = prev.world.pond_ripples[i];
+            let r_prev = prev.pond.pond_ripples[i];
             let age = if r_prev.active && r_curr.age >= r_prev.age {
                 lerp(r_prev.age, r_curr.age, a)
             } else {
@@ -567,28 +567,28 @@ impl SceneExtractor {
 
         let portal = PortalFieldsFrame {
             clarity: [
-                curr.world.clarity_center_xz.x,
-                curr.world.clarity_center_xz.y,
+                curr.pond.clarity_center_xz.x,
+                curr.pond.clarity_center_xz.y,
                 clarity_window,
                 resonance_pulse,
             ],
             hearth: [
-                curr.world.hearth_center_xz.x,
-                curr.world.hearth_center_xz.y,
+                curr.pond.hearth_center_xz.x,
+                curr.pond.hearth_center_xz.y,
                 hearth_glow,
                 (rain_timer / RAIN_DURATION).clamp(0.0, 1.0),
             ],
             current: [
-                curr.world.current_center_xz.x,
-                curr.world.current_center_xz.y,
-                curr.world.current_dir.x * current_strength,
-                curr.world.current_dir.y * current_strength,
+                curr.pond.current_center_xz.x,
+                curr.pond.current_center_xz.y,
+                curr.pond.current_dir.x * current_strength,
+                curr.pond.current_dir.y * current_strength,
             ],
         };
 
-        let drifter = if curr.world.drifter.active {
-            let d_curr = curr.world.drifter;
-            let d_prev = prev.world.drifter;
+        let drifter = if curr.pond.drifter.active {
+            let d_curr = curr.pond.drifter;
+            let d_prev = prev.pond.drifter;
             if d_prev.active && d_curr.age >= d_prev.age {
                 DeepDrifterFrame {
                     pos_xz: d_prev.pos_xz.lerp(d_curr.pos_xz, a),
@@ -609,11 +609,7 @@ impl SceneExtractor {
         } else {
             DeepDrifterFrame::default()
         };
-        let mystery_resonance = lerp(
-            prev.world.mystery_resonance,
-            curr.world.mystery_resonance,
-            a,
-        );
+        let mystery_resonance = lerp(prev.pond.mystery_resonance, curr.pond.mystery_resonance, a);
 
         RenderFrame {
             sim_time_sec,
@@ -626,13 +622,13 @@ impl SceneExtractor {
             die_pos: die_pose.position,
             die_model,
             settle_pulse,
-            settle_face: curr.world.last_settled_face,
+            settle_face: curr.pond.last_settled_face,
             impact_jolt,
             calmness,
             basin_eye_charge,
             basin_awakening_pulse,
             mystery_resonance,
-            awakened_relic_count: curr.world.awakened_relic_count,
+            awakened_relic_count: curr.pond.awakened_relic_count,
             basin: BasinRenderInfo {
                 center_xz: basin.center,
                 eye_radius: basin.eye_radius,
@@ -644,7 +640,7 @@ impl SceneExtractor {
             surface_dimples,
             lantern_lights,
             ripples,
-            table_waves,
+            tap_waves,
             pond_ripples,
             pond_bed_model,
             water_skin_model,

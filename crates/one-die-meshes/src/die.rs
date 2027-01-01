@@ -166,26 +166,6 @@ pub(crate) fn build_die_mesh() -> CpuMesh {
     CpuMesh { vertices, indices }
 }
 
-/// Builds a large paper tabletop quad centered at the origin on `y = 0`.
-/// Layout matches `VERTEX_STRIDE_FLOATS` (pos, normal, `local_pos`, `face_id` = `0.0` for paper).
-#[must_use]
-pub fn build_table_mesh(half_extent: f32) -> CpuMesh {
-    let e = half_extent;
-    let corners = [
-        Vec3::new(-e, 0.0, -e),
-        Vec3::new(-e, 0.0, e),
-        Vec3::new(e, 0.0, e),
-        Vec3::new(e, 0.0, -e),
-    ];
-
-    let mut vertices = Vec::with_capacity(4 * VERTEX_STRIDE_FLOATS);
-    for c in corners {
-        vertices.extend_from_slice(&[c.x, c.y, c.z, 0.0, 1.0, 0.0, c.x, c.y, c.z, 0.0]);
-    }
-    let indices = vec![0, 1, 2, 0, 2, 3];
-    CpuMesh { vertices, indices }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

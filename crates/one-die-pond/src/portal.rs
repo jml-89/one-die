@@ -7,16 +7,16 @@ use crate::entities::{
     CreatureKind, CreatureMood, FoodPellet, MoteKind, MAX_CURIOUS_VISITORS, MAX_PELLETS,
     POND_CALL_MAX_AGE, POND_CALL_SPEED, RAIN_DURATION,
 };
-use crate::events::WorldEvent;
-use crate::state::WorldState;
+use crate::events::PondEvent;
+use crate::state::PondState;
 
-impl WorldState {
+impl PondState {
     /// Called whenever the die bounces onto the water-skin; vibrates the pond underneath!
     #[expect(
         clippy::too_many_lines,
         reason = "dispatches water-skin impact impulses across ripples, flora, props, relics, motes, and startled creatures"
     )]
-    pub fn on_die_impact(&mut self, impact_pos: Vec3, intensity: f32) -> Vec<WorldEvent> {
+    pub fn on_die_impact(&mut self, impact_pos: Vec3, intensity: f32) -> Vec<PondEvent> {
         let mut events = Vec::new();
         let hit_xz = Vec2::new(impact_pos.x, impact_pos.z);
 
@@ -128,7 +128,7 @@ impl WorldState {
             self.behavior_dirty = true;
             if self.startle_audio_cooldown <= 0.0 {
                 self.startle_audio_cooldown = 0.45;
-                events.push(WorldEvent::CreatureStartled { count: startled });
+                events.push(PondEvent::CreatureStartled { count: startled });
             }
         }
 
@@ -147,7 +147,7 @@ impl WorldState {
         yaw: f32,
         travel_dir: Vec2,
         sim_time_sec: f32,
-    ) -> Vec<WorldEvent> {
+    ) -> Vec<PondEvent> {
         let mut events = Vec::new();
         let pos_xz = Vec2::new(die_pos.x, die_pos.z);
         let prev_face = self.last_settled_face;
@@ -163,7 +163,7 @@ impl WorldState {
         };
         if let Some(axis) = opposite_axis {
             self.resonance_pulse = 1.0;
-            events.push(WorldEvent::PortalResonance { axis });
+            events.push(PondEvent::PortalResonance { axis });
         }
 
         let local_depth = depth_norm(pos_xz);
@@ -513,11 +513,11 @@ impl WorldState {
             self.awaken_relic(idx, &mut events);
         }
 
-        events.push(WorldEvent::FaceSettled { face, effect_count });
+        events.push(PondEvent::FaceSettled { face, effect_count });
         events
     }
 
-    pub(crate) fn awaken_relic(&mut self, idx: usize, events: &mut Vec<WorldEvent>) {
+    pub(crate) fn awaken_relic(&mut self, idx: usize, events: &mut Vec<PondEvent>) {
         let Some(relic) = self.relics.get_mut(idx) else {
             return;
         };
@@ -544,7 +544,7 @@ impl WorldState {
         self.resonance_pulse = self.resonance_pulse.max(0.85);
         self.behavior_dirty = true;
 
-        events.push(WorldEvent::RelicAwakened {
+        events.push(PondEvent::RelicAwakened {
             total_awakened: self.awakened_relic_count,
         });
 
