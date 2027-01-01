@@ -10,6 +10,12 @@ in float v_face_id;
 in vec4 v_light_space_pos;
 
 uniform sampler2D u_shadow_map;
+// Bed field: r = bed height, g = biome climate.
+uniform highp sampler2D u_bed_field;
+// x = bed field texel size, y = skin field texel size (world units).
+uniform vec2 u_field_texel;
+// Crest speed of tap waves in world units per second.
+uniform float u_tap_wave_speed;
 uniform vec3 u_light_dir;
 uniform vec3 u_camera_pos;
 uniform vec3 u_die_pos;
@@ -77,73 +83,45 @@ float organic_noise(vec2 p) {
     return n1 * 0.62 + n2 * 0.38;
 }
 
-// Exact match with `one_die_terrain::bed_y_with_basin` for razor-sharp per-fragment terrace & channel normals.
-float eval_bed_y(vec2 wp, vec4 basin) {
-    float warp_x = sin(wp.y * 0.125 + 0.6) * 1.85 + cos(wp.x * 0.082 - 1.3) * 1.15;
-    float warp_z = cos(wp.x * 0.118 - 0.9) * 1.85 + sin(wp.y * 0.091 + 0.7) * 1.15;
-    vec2 ww = wp + vec2(warp_x, warp_z);
-
-    float w1 = sin(ww.x * 0.135 + ww.y * 0.075 + 0.4)
-        * cos(ww.y * 0.125 - ww.x * 0.068 + 1.1);
-    float w2 = sin(ww.x * 0.25 - ww.y * 0.21 + 2.3) * 0.55
-        + cos(ww.x * 0.105 + ww.y * 0.28 - 0.8) * 0.45;
-    float raw = 0.5 + 0.36 * w1 + 0.20 * w2;
-
-    float shelf = smoothstep(0.24, 0.78, raw);
-    float st = shelf * 3.0;
-    float si = floor(st);
-    float sf = st - si;
-    float terraced = (si + smoothstep(0.20, 0.80, sf)) / 3.0;
-    float y = -1.78 - terraced * 3.10;
-
-    float ch_phase = (wp.x * 0.102 - wp.y * 0.086 + 0.55)
-        + sin(wp.y * 0.074 + wp.x * 0.042 + 0.9) * 1.35
-        + cos(wp.x * 0.185 + wp.y * 0.155 - 1.2) * 0.38;
-    float ch_ridge = abs(sin(ch_phase));
-    float channel_cut = 1.0 - smoothstep(0.06, 0.38, ch_ridge);
-    float dc = ch_ridge - 0.44;
-    float channel_bank = exp(-(dc * dc) / (0.16 * 0.16)) * 0.24;
-    y += channel_bank;
-    y -= channel_cut * 2.25;
-
-    float origin_d = length(wp);
-    float start_shoal = 1.0 - smoothstep(2.9, 6.8, origin_d);
-    y = y + (-1.92 - y) * start_shoal * 0.90;
-
-    float bd = length(wp - basin.xy);
-    float outer_bowl = 1.0 - smoothstep(basin.z * 1.45, basin.z * 4.35, bd);
-    float inner_pit = 1.0 - smoothstep(basin.z * 0.42, basin.z * 1.85, bd);
-    float dr = bd - basin.z * 3.20;
-    float rim_w = basin.z * 1.05;
-    float rim_bump = exp(-(dr * dr) / max(rim_w * rim_w, 0.1)) * 0.46;
-    y += rim_bump;
-    y -= outer_bowl * 2.55 + inner_pit * 2.15;
-
-    float mound = sin(ww.x * 0.54 + 0.4) * cos(ww.y * 0.49 - 0.8) * 0.14;
-    float ripple = sin(wp.x * 1.15 + wp.y * 0.62 + 0.7)
-        * cos(wp.y * 1.02 - wp.x * 0.58 - 1.2)
-        * 0.065;
-    return clamp(y + mound + ripple, -8.60, -1.45);
+// Terrain fields: the pond's shape, sampled on the CPU from the simulation's own terrain
+// functions (`one_die_scene::FieldFrame`). There is deliberately no terrain formula in this
+// shader; to change the shape of the pond, change `one-die-terrain`.
+//
+// A field is toroidal: the sample for world position `(gx, gz) * texel_size` lives at texel
+// `(gx mod N, gz mod N)`, N a power of two.
+vec4 field_texel(highp sampler2D field, ivec2 g) {
+    return texelFetch(field, g & (textureSize(field, 0) - 1), 0);
 }
 
-// Per-fragment analytical lakebed normal + subtle sand-ripple / strata micro-relief.
-vec3 eval_bed_normal(vec2 wp, vec4 basin) {
-    float eps = 0.14;
-    float hx = (eval_bed_y(wp + vec2(eps, 0.0), basin) - eval_bed_y(wp - vec2(eps, 0.0), basin)) / (2.0 * eps);
-    float hz = (eval_bed_y(wp + vec2(0.0, eps), basin) - eval_bed_y(wp - vec2(0.0, eps), basin)) / (2.0 * eps);
+// Bilinear reconstruction of a field at world position `wp`.
+vec4 sample_field(highp sampler2D field, float texel_size, vec2 wp) {
+    vec2 g = wp / texel_size;
+    vec2 base = floor(g);
+    vec2 t = g - base;
+    ivec2 i = ivec2(base);
+    vec4 a = field_texel(field, i);
+    vec4 b = field_texel(field, i + ivec2(1, 0));
+    vec4 c = field_texel(field, i + ivec2(0, 1));
+    vec4 d = field_texel(field, i + ivec2(1, 1));
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+// Slope `(d/dx, d/dz)` of a field's first channel at `wp`, by central differences `reach` apart.
+vec2 field_slope(highp sampler2D field, float texel_size, vec2 wp, float reach) {
+    float hx = sample_field(field, texel_size, wp + vec2(reach, 0.0)).r
+        - sample_field(field, texel_size, wp - vec2(reach, 0.0)).r;
+    float hz = sample_field(field, texel_size, wp + vec2(0.0, reach)).r
+        - sample_field(field, texel_size, wp - vec2(0.0, reach)).r;
+    return vec2(hx, hz) / (2.0 * reach);
+}
+
+// Per-fragment lakebed normal from the bed field + subtle sand-ripple / strata micro-relief.
+vec3 bed_normal(vec2 wp) {
+    vec2 slope = field_slope(u_bed_field, u_field_texel.x, wp, u_field_texel.x);
     // Subtle micro-ripple relief from flowing water across sand bars and silt ledges.
     float rx = cos(wp.x * 3.4 + wp.y * 1.5 + organic_noise(wp * 0.7) * 2.2) * 0.07;
     float rz = sin(wp.y * 3.1 - wp.x * 1.4 + organic_noise(wp * 0.7 + vec2(4.1, 8.3)) * 2.2) * 0.07;
-    return normalize(vec3(-(hx + rx), 1.0, -(hz + rz)));
-}
-
-// Exact match with `one_die_terrain::biome_climate` so lakebed ground textures align with miniature biomes.
-float eval_biome_climate(vec2 wp) {
-    float wx = wp.x + sin(wp.y * 0.14 + 0.8) * 1.65;
-    float wz = wp.y + cos(wp.x * 0.13 - 0.5) * 1.65;
-    float s1 = sin(wx * 0.165 + wz * 0.115 + 0.35);
-    float s2 = cos(wx * 0.095 - wz * 0.185 + 1.45);
-    return clamp(0.5 + 0.30 * s1 + 0.22 * s2, 0.0, 1.0);
+    return normalize(vec3(-(slope.x + rx), 1.0, -(slope.y + rz)));
 }
 
 // Two parallaxed drifting strata of delicate suspended micro-motes in the underwater column,
@@ -833,14 +811,13 @@ void main() {
             }
         }
 
-        // 7. Expanding surface tap waves (synchronized with physics TAP_WAVE_SPEED = 5.2).
-        const float TAP_WAVE_SPEED = 5.2;
+        // 7. Expanding surface tap waves (crest radius = age * u_tap_wave_speed, as simulated).
         for (int i = 0; i < 4; i++) {
             vec4 w = u_tap_waves[i];
             if (w.z >= 0.0 && w.z < 2.6) {
                 float t = w.z;
                 float dist = length(wp - w.xy);
-                float wave_r = t * TAP_WAVE_SPEED;
+                float wave_r = t * u_tap_wave_speed;
                 float org = 0.70 + 0.46 * organic_noise(wp * 5.8 + w.xy * 2.7);
                 float fade = exp(-t * 1.12) * w.w * org;
 
@@ -1114,8 +1091,8 @@ void main() {
         mask = 0.0;
         vec2 wp = v_world_pos.xz;
         float depth = max(-v_world_pos.y, 0.0);
-        // Recompute razor-sharp analytical bed normal per fragment so drop-off cliffs & terraces pop!
-        vec3 bed_n = eval_bed_normal(wp, u_basin_info);
+        // Per-fragment bed normal from the bed field so drop-off cliffs & terraces pop.
+        vec3 bed_n = bed_normal(wp);
         N = bed_n;
 
         // 0.0 = sunlit gravel shoals (~1.6), 1.0 = deep abyssal trough (~8.2).
@@ -1146,7 +1123,7 @@ void main() {
         float slope_steep = clamp(1.0 - clamp(bed_n.y, 0.0, 1.0), 0.0, 1.0);
 
         // Stratified clay/limestone shelf banding & crisp topographic riso contour rings on drop-offs!
-        float climate = eval_biome_climate(wp);
+        float climate = sample_field(u_bed_field, u_field_texel.x, wp).g;
         float meadow_t = smoothstep(0.42, 0.68, climate) * (1.0 - smoothstep(0.18, 0.50, depth_t))
             * smoothstep(2.4, 4.2, length(wp));
         float grotto_t = smoothstep(0.24, 0.52, depth_t) * smoothstep(0.54, 0.78, climate);
