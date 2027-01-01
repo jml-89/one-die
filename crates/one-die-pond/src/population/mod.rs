@@ -41,28 +41,31 @@ impl PondState {
             }
         }
 
-        if self.creatures.len() > MAX_CREATURES - 12 {
-            self.creatures.retain(|c| {
+        if self.shoal.creatures.len() > MAX_CREATURES - 12 {
+            self.shoal.creatures.retain(|c| {
                 let d = Vec2::new(c.pos.x, c.pos.z).distance(floater_xz);
                 d < 30.0 || (c.floater_affinity >= 0.85 && d < 42.0)
             });
             self.populated_cells.retain(|&cell| {
-                self.creatures.iter().any(|c| c.home_cell == cell)
-                    || self.habitats.iter().any(|h| h.cell == cell)
-                    || self.env_props.iter().any(|p| p.cell == cell)
-                    || self.relics.iter().any(|r| r.cell == cell)
+                self.shoal.creatures.iter().any(|c| c.home_cell == cell)
+                    || self.flora.habitats.iter().any(|h| h.cell == cell)
+                    || self.flora.env_props.iter().any(|p| p.cell == cell)
+                    || self.reliquary.relics.iter().any(|r| r.cell == cell)
             });
         }
-        if self.habitats.len() > MAX_HABITATS - 16 {
-            self.habitats
+        if self.flora.habitats.len() > MAX_HABITATS - 16 {
+            self.flora
+                .habitats
                 .retain(|h| h.pos_xz.distance(floater_xz) < 32.0 || h.bloom > 0.72);
         }
-        if self.env_props.len() > MAX_ENV_PROPS - 10 {
-            self.env_props
+        if self.flora.env_props.len() > MAX_ENV_PROPS - 10 {
+            self.flora
+                .env_props
                 .retain(|p| p.pos_xz.distance(floater_xz) < 32.0);
         }
-        if self.relics.len() > MAX_RELICS - 4 {
-            self.relics
+        if self.reliquary.relics.len() > MAX_RELICS - 4 {
+            self.reliquary
+                .relics
                 .retain(|r| r.pos_xz.distance(floater_xz) < 34.0 || r.awakened);
         }
     }
@@ -299,7 +302,7 @@ impl PondState {
             let attuned_rite = Rite::ALL
                 [usize::from(((region_hash(cx, cz, salt + 3) * 6.0).floor() as u8).clamp(0, 5))];
             let id = Self::relic_id(cell, r_idx);
-            let awakened = self.awakened_relics.contains(&id);
+            let awakened = self.reliquary.awakened_ids.contains(&id);
             self.push_relic_capped(
                 SunkenRelic {
                     id,
@@ -321,31 +324,41 @@ impl PondState {
     }
 
     pub(crate) fn push_habitat_capped(&mut self, hab: PondHabitat, focus_xz: Vec2) {
-        if self.habitats.len() >= MAX_HABITATS {
-            if let Some((far_idx, _)) = self.habitats.iter().enumerate().max_by(|(_, a), (_, b)| {
-                a.pos_xz
-                    .distance_squared(focus_xz)
-                    .total_cmp(&b.pos_xz.distance_squared(focus_xz))
-            }) {
-                self.habitats.remove(far_idx);
+        if self.flora.habitats.len() >= MAX_HABITATS {
+            if let Some((far_idx, _)) =
+                self.flora
+                    .habitats
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, a), (_, b)| {
+                        a.pos_xz
+                            .distance_squared(focus_xz)
+                            .total_cmp(&b.pos_xz.distance_squared(focus_xz))
+                    })
+            {
+                self.flora.habitats.remove(far_idx);
             }
         }
-        self.habitats.push(hab);
+        self.flora.habitats.push(hab);
     }
 
     pub(crate) fn push_env_prop_capped(&mut self, prop: EnvProp, focus_xz: Vec2) {
-        if self.env_props.len() >= MAX_ENV_PROPS {
+        if self.flora.env_props.len() >= MAX_ENV_PROPS {
             if let Some((far_idx, _)) =
-                self.env_props.iter().enumerate().max_by(|(_, a), (_, b)| {
-                    a.pos_xz
-                        .distance_squared(focus_xz)
-                        .total_cmp(&b.pos_xz.distance_squared(focus_xz))
-                })
+                self.flora
+                    .env_props
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, a), (_, b)| {
+                        a.pos_xz
+                            .distance_squared(focus_xz)
+                            .total_cmp(&b.pos_xz.distance_squared(focus_xz))
+                    })
             {
-                self.env_props.remove(far_idx);
+                self.flora.env_props.remove(far_idx);
             }
         }
-        self.env_props.push(prop);
+        self.flora.env_props.push(prop);
     }
 
     pub(crate) fn relic_id(cell: (i32, i32), local_idx: u32) -> u64 {
@@ -360,11 +373,17 @@ impl PondState {
     }
 
     pub(crate) fn push_relic_capped(&mut self, relic: SunkenRelic, focus_xz: Vec2) {
-        if self.relics.iter().any(|existing| existing.id == relic.id) {
+        if self
+            .reliquary
+            .relics
+            .iter()
+            .any(|existing| existing.id == relic.id)
+        {
             return;
         }
-        if self.relics.len() >= MAX_RELICS {
+        if self.reliquary.relics.len() >= MAX_RELICS {
             if let Some((far_idx, _)) = self
+                .reliquary
                 .relics
                 .iter()
                 .enumerate()
@@ -375,16 +394,20 @@ impl PondState {
                         .total_cmp(&b.pos_xz.distance_squared(focus_xz))
                 })
                 .or_else(|| {
-                    self.relics.iter().enumerate().max_by(|(_, a), (_, b)| {
-                        a.pos_xz
-                            .distance_squared(focus_xz)
-                            .total_cmp(&b.pos_xz.distance_squared(focus_xz))
-                    })
+                    self.reliquary
+                        .relics
+                        .iter()
+                        .enumerate()
+                        .max_by(|(_, a), (_, b)| {
+                            a.pos_xz
+                                .distance_squared(focus_xz)
+                                .total_cmp(&b.pos_xz.distance_squared(focus_xz))
+                        })
                 })
             {
-                self.relics.remove(far_idx);
+                self.reliquary.relics.remove(far_idx);
             }
         }
-        self.relics.push(relic);
+        self.reliquary.relics.push(relic);
     }
 }

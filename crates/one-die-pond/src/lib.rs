@@ -30,17 +30,29 @@ extern crate alloc;
 
 mod ambient;
 mod behavior;
+mod bubbles;
 mod creatures;
 mod entities;
 mod events;
+mod eye;
+mod fields;
+mod flora;
 mod kinematics;
+mod larder;
+mod mood;
+mod motes;
+mod nudge;
 mod population;
 mod portal;
+mod reliquary;
+mod ripples;
 mod rite;
+mod shoal;
 mod snapshot;
 mod state;
 mod tick;
 
+pub use bubbles::Bubbles;
 pub use entities::{
     CreatureKind, CreatureMood, DeepDrifter, EnvProp, EnvPropKind, FloraKind, FoodPellet, MoteKind,
     PondBubble, PondCreature, PondHabitat, PondRipple, RelicKind, SteeringIntent, SunkenRelic,
@@ -49,6 +61,16 @@ pub use entities::{
     POND_CALL_MAX_AGE, POND_CALL_SPEED, RAIN_DURATION,
 };
 pub use events::PondEvent;
+pub use eye::QuietEye;
+pub use fields::RiteFields;
+pub use flora::Flora;
+pub use larder::Larder;
+pub use mood::Mood;
+pub use motes::Motes;
+pub use nudge::UnderNudge;
+pub use reliquary::Reliquary;
+pub use ripples::Ripples;
 pub use rite::{Floater, PassingWave, Rite, RiteCall};
+pub use shoal::Shoal;
 pub use snapshot::{CreatureSnapshot, HabitatSnapshot, PondSnapshot};
 pub use state::PondState;

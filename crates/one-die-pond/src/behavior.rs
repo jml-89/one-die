@@ -28,9 +28,9 @@ impl PondState {
         self.sync_native_ecology(floater_xz);
 
         let floater_attr = attractor_flow(floater_xz, sim_time_sec);
-        self.active_basin = floater_attr.basin;
+        self.eye.basin = floater_attr.basin;
 
-        let count = self.creatures.len();
+        let count = self.shoal.creatures.len();
         if count == 0 {
             return self;
         }
@@ -41,25 +41,25 @@ impl PondState {
         let mut snap_rad = [0.5_f32; MAX_CREATURES];
         let n = count.min(MAX_CREATURES);
         for i in 0..n {
-            snap_pos[i] = self.creatures[i].pos;
-            snap_vel[i] = self.creatures[i].vel;
-            snap_kind[i] = self.creatures[i].kind;
-            snap_rad[i] = self.creatures[i].personal_radius();
+            snap_pos[i] = self.shoal.creatures[i].pos;
+            snap_vel[i] = self.shoal.creatures[i].vel;
+            snap_kind[i] = self.shoal.creatures[i].kind;
+            snap_rad[i] = self.shoal.creatures[i].personal_radius();
         }
 
         let elapsed = sim_time_sec;
-        let excitement = self.feeding_excitement;
-        let calmness = self.calmness;
-        let floater_still = self.floater_still_time;
-        let clarity = self.clarity_window;
-        let hearth_glow = self.hearth_glow;
-        let hearth_center = self.hearth_center_xz;
-        let rain_active = self.rain_timer > 0.0;
-        let rain_center = self.rain_center_xz;
-        let current_center = self.current_center_xz;
-        let current_dir = self.current_dir;
-        let current_strength = self.current_strength;
-        let basin = self.active_basin;
+        let excitement = self.mood.feeding_excitement;
+        let calmness = self.mood.calmness;
+        let floater_still = self.mood.floater_still_time;
+        let clarity = self.fields.clarity_window;
+        let hearth_glow = self.fields.hearth_glow;
+        let hearth_center = self.fields.hearth_center_xz;
+        let rain_active = self.fields.rain_timer > 0.0;
+        let rain_center = self.fields.rain_center_xz;
+        let current_center = self.fields.current_center_xz;
+        let current_dir = self.fields.current_dir;
+        let current_strength = self.fields.current_strength;
+        let basin = self.eye.basin;
         let dist_floater_to_basin = floater_xz.distance(basin.center);
         let calm_depth_shift = (calmness - 0.55) * 0.58 + clarity * 0.24;
         let max_curious = if clarity > 0.25 {
@@ -68,6 +68,7 @@ impl PondState {
             MAX_CURIOUS_VISITORS
         };
         let mut curious_count = self
+            .shoal
             .creatures
             .iter()
             .take(n)
@@ -75,7 +76,7 @@ impl PondState {
             .count();
 
         for i in 0..n {
-            let c = &mut self.creatures[i];
+            let c = &mut self.shoal.creatures[i];
 
             let detect_r = match c.kind {
                 CreatureKind::Leviathan => 12.5,
@@ -84,7 +85,7 @@ impl PondState {
                 CreatureKind::Koi | CreatureKind::Minnow => 9.8,
             };
             let mut best_pellet: Option<(usize, f32)> = None;
-            for (p_idx, p) in self.pellets.iter().enumerate() {
+            for (p_idx, p) in self.larder.pellets.iter().enumerate() {
                 if !p.active || p.age < 0.08 {
                     continue;
                 }
@@ -197,7 +198,7 @@ impl PondState {
                 CreatureMood::Feeding => {
                     if let Some((p_idx, _)) = best_pellet {
                         target_pellet = Some(p_idx);
-                        let p_pos = self.pellets[p_idx].pos;
+                        let p_pos = self.larder.pellets[p_idx].pos;
                         let to_food_xz = Vec2::new(p_pos.x - c.pos.x, p_pos.z - c.pos.z);
                         let food_dir = to_food_xz.normalize_or_zero();
                         steer_xz += food_dir * 2.6;
@@ -229,15 +230,16 @@ impl PondState {
                     desired_speed *= 1.15;
                 }
                 CreatureMood::Sheltering => {
-                    if let Some(h) =
-                        self.habitats
-                            .iter()
-                            .filter(|h| h.has_lily_pad)
-                            .min_by(|a, b| {
-                                a.pos_xz
-                                    .distance_squared(c_xz)
-                                    .total_cmp(&b.pos_xz.distance_squared(c_xz))
-                            })
+                    if let Some(h) = self
+                        .flora
+                        .habitats
+                        .iter()
+                        .filter(|h| h.has_lily_pad)
+                        .min_by(|a, b| {
+                            a.pos_xz
+                                .distance_squared(c_xz)
+                                .total_cmp(&b.pos_xz.distance_squared(c_xz))
+                        })
                     {
                         let to_pad = h.pos_xz - c_xz;
                         let dp = to_pad.length();
@@ -609,7 +611,7 @@ impl PondState {
                         }
                     }
 
-                    if let Some(h) = self.habitats.iter().min_by(|a, b| {
+                    if let Some(h) = self.flora.habitats.iter().min_by(|a, b| {
                         a.pos_xz
                             .distance_squared(c_xz)
                             .total_cmp(&b.pos_xz.distance_squared(c_xz))
@@ -622,11 +624,17 @@ impl PondState {
                         }
                     }
 
-                    if let Some(r) = self.relics.iter().filter(|r| r.awakened).min_by(|a, b| {
-                        a.pos_xz
-                            .distance_squared(c_xz)
-                            .total_cmp(&b.pos_xz.distance_squared(c_xz))
-                    }) {
+                    if let Some(r) =
+                        self.reliquary
+                            .relics
+                            .iter()
+                            .filter(|r| r.awakened)
+                            .min_by(|a, b| {
+                                a.pos_xz
+                                    .distance_squared(c_xz)
+                                    .total_cmp(&b.pos_xz.distance_squared(c_xz))
+                            })
+                    {
                         let to_r = r.pos_xz - c_xz;
                         let dr = to_r.length();
                         if dr > 0.75

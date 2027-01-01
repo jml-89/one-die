@@ -602,7 +602,7 @@ impl PondState {
             (0u32..).zip(initial_relics.iter())
         {
             let id = Self::relic_id(cell, idx);
-            let awakened = self.awakened_relics.contains(&id);
+            let awakened = self.reliquary.awakened_ids.contains(&id);
             self.push_relic_capped(
                 SunkenRelic {
                     id,

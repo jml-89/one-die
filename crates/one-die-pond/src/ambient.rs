@@ -28,6 +28,7 @@ impl PondState {
         let floor_y = bed_y(mxz);
         let biome = biome_at(mxz);
         let near_awake_relic = self
+            .reliquary
             .relics
             .iter()
             .any(|rel| rel.awakened && rel.pos_xz.distance_squared(mxz) < 3.6 * 3.6);
@@ -97,7 +98,7 @@ impl PondState {
         };
         let drift_seed = self.next_rand();
 
-        self.motes[slot] = WaterMote {
+        self.motes.slots[slot] = WaterMote {
             pos: Vec3::new(mxz.x, y, mxz.y),
             vel: Vec3::ZERO,
             kind,
@@ -111,15 +112,15 @@ impl PondState {
     }
 
     pub(crate) fn step_motes(&mut self, dt: f32, floater_xz: Vec2, sim_time_sec: f32) {
-        let calm = self.calmness;
-        let hearth_center = self.hearth_center_xz;
+        let calm = self.mood.calmness;
+        let hearth_center = self.fields.hearth_center_xz;
 
         for i in 0..MAX_MOTES {
-            if !self.motes[i].active {
+            if !self.motes.slots[i].active {
                 self.respawn_mote(i, floater_xz, false);
                 continue;
             }
-            let mxz = Vec2::new(self.motes[i].pos.x, self.motes[i].pos.z);
+            let mxz = Vec2::new(self.motes.slots[i].pos.x, self.motes.slots[i].pos.z);
             let attr_flow = attractor_flow(mxz, sim_time_sec).flow_xz;
             let cur_flow = self.portal_current_flow(mxz);
             let thermal = self.thermal_updraft_at(mxz);
@@ -135,7 +136,7 @@ impl PondState {
                 Vec2::ZERO
             };
 
-            let m = &mut self.motes[i];
+            let m = &mut self.motes.slots[i];
             m.age += dt;
             m.pulse *= (-2.0 * dt).exp();
             if thermal > 0.15 {
@@ -187,9 +188,9 @@ impl PondState {
         events: &mut Vec<PondEvent>,
     ) {
         if !self.drifter.active {
-            let rate = 1.0 + self.mystery_resonance * 0.55 + depth_norm(floater_xz) * 0.45;
+            let rate = 1.0 + self.mood.mystery_resonance * 0.55 + depth_norm(floater_xz) * 0.45;
             self.drifter.cooldown = (self.drifter.cooldown - dt * rate).max(0.0);
-            if self.drifter.cooldown <= 0.0 && self.calmness > 0.54 {
+            if self.drifter.cooldown <= 0.0 && self.mood.calmness > 0.54 {
                 let approach_ang = self.rand_range(0.0, core::f32::consts::TAU);
                 let forward = Vec2::new(approach_ang.cos(), -approach_ang.sin());
                 let side = Vec2::new(-forward.y, forward.x);
@@ -222,21 +223,21 @@ impl PondState {
         // Smooth bell-shaped fade-in / fade-out across its solitary crossing; shyly dims if water is agitated.
         let life_in = (self.drifter.age / 4.2).clamp(0.0, 1.0);
         let life_out = ((self.drifter.max_age - self.drifter.age) / 4.8).clamp(0.0, 1.0);
-        let calm_gate = ((self.calmness - 0.28) / 0.38).clamp(0.0, 1.0);
+        let calm_gate = ((self.mood.calmness - 0.28) / 0.38).clamp(0.0, 1.0);
         let target_presence = life_in * life_out * (0.20 + 0.80 * calm_gate);
         let blend = 1.0 - (-1.4 * dt).exp();
         self.drifter.presence += (target_presence - self.drifter.presence) * blend;
 
         // Dorsal constellation shimmer blooms under Mirror Window, Warm Hearth, or Deep Bell sonar.
-        let d_clarity = if self.clarity_window > 0.05 {
-            let dc = self.drifter.pos_xz.distance(self.clarity_center_xz);
-            ((1.0 - dc / 6.5).clamp(0.0, 1.0)) * self.clarity_window
+        let d_clarity = if self.fields.clarity_window > 0.05 {
+            let dc = self.drifter.pos_xz.distance(self.fields.clarity_center_xz);
+            ((1.0 - dc / 6.5).clamp(0.0, 1.0)) * self.fields.clarity_window
         } else {
             0.0
         };
-        let d_hearth = if self.hearth_glow > 0.05 {
-            let dh = self.drifter.pos_xz.distance(self.hearth_center_xz);
-            ((1.0 - dh / 6.0).clamp(0.0, 1.0)) * self.hearth_glow * 0.85
+        let d_hearth = if self.fields.hearth_glow > 0.05 {
+            let dh = self.drifter.pos_xz.distance(self.fields.hearth_center_xz);
+            ((1.0 - dh / 6.0).clamp(0.0, 1.0)) * self.fields.hearth_glow * 0.85
         } else {
             0.0
         };
@@ -252,12 +253,12 @@ impl PondState {
         if !self.drifter.announced
             && dist_floater < 4.2
             && self.drifter.presence > 0.42
-            && self.calmness > 0.54
+            && self.mood.calmness > 0.54
             && floater_is_resting
         {
             self.drifter.announced = true;
-            self.awe = (self.awe + 0.22).min(1.0);
-            self.mystery_resonance = (self.mystery_resonance + 0.08).min(1.0);
+            self.mood.awe = (self.mood.awe + 0.22).min(1.0);
+            self.mood.mystery_resonance = (self.mood.mystery_resonance + 0.08).min(1.0);
             events.push(PondEvent::DeepPresence);
         }
 
@@ -270,11 +271,11 @@ impl PondState {
     }
 
     pub(crate) fn spawn_bubble(&mut self, pos: Vec3, radius: f32) {
-        let slot = self.bubble_cursor;
-        self.bubble_cursor = (self.bubble_cursor + 1) % MAX_BUBBLES;
+        let slot = self.bubbles.cursor;
+        self.bubbles.cursor = (self.bubbles.cursor + 1) % MAX_BUBBLES;
         let wobble_seed = self.next_rand();
         let rise_speed = self.rand_range(0.42, 0.78);
-        self.bubbles[slot] = PondBubble {
+        self.bubbles.slots[slot] = PondBubble {
             pos,
             rise_speed,
             radius,
@@ -293,9 +294,9 @@ impl PondState {
         max_age: f32,
         strength: f32,
     ) {
-        let slot = self.ripple_cursor;
-        self.ripple_cursor = (self.ripple_cursor + 1) % MAX_POND_RIPPLES;
-        self.pond_ripples[slot] = PondRipple {
+        let slot = self.ripples.cursor;
+        self.ripples.cursor = (self.ripples.cursor + 1) % MAX_POND_RIPPLES;
+        self.ripples.slots[slot] = PondRipple {
             origin_xz,
             age: 0.0,
             max_age,

@@ -26,7 +26,7 @@ impl PondState {
         let hit_xz = Vec2::new(impact_pos.x, impact_pos.z);
 
         if intensity > 0.20 {
-            self.floater_still_time = 0.0;
+            self.mood.floater_still_time = 0.0;
         }
 
         if intensity > 0.24 {
@@ -37,7 +37,7 @@ impl PondState {
             }
         }
 
-        for h in &mut self.habitats {
+        for h in &mut self.flora.habitats {
             let d = h.pos_xz.distance(hit_xz);
             if d < 3.2 {
                 let falloff = 1.0 - d / 3.2;
@@ -45,14 +45,14 @@ impl PondState {
                 h.pulse = h.pulse.max(falloff * intensity * 0.65);
             }
         }
-        for p in &mut self.env_props {
+        for p in &mut self.flora.env_props {
             let d = p.pos_xz.distance(hit_xz);
             if d < 3.4 {
                 let falloff = 1.0 - d / 3.4;
                 p.pulse = p.pulse.max(falloff * intensity * 0.50);
             }
         }
-        for r in &mut self.relics {
+        for r in &mut self.reliquary.relics {
             let d = r.pos_xz.distance(hit_xz);
             if d < 4.2 {
                 let falloff = 1.0 - d / 4.2;
@@ -62,7 +62,7 @@ impl PondState {
         }
         // Gently swirl nearby suspended silt & pollen motes outward/upward like a pebble splash.
         if intensity > 0.16 {
-            for m in &mut self.motes {
+            for m in &mut self.motes.slots {
                 if !m.active {
                     continue;
                 }
@@ -84,7 +84,7 @@ impl PondState {
 
         let mut startled = 0u8;
         if intensity > 0.30 {
-            for c in &mut self.creatures {
+            for c in &mut self.shoal.creatures {
                 if c.mood == CreatureMood::Feeding || c.mood == CreatureMood::Summoned {
                     continue;
                 }
@@ -157,7 +157,7 @@ impl PondState {
         self.behavior_dirty = true;
 
         if resonant {
-            self.resonance_pulse = 1.0;
+            self.fields.resonance_pulse = 1.0;
         }
 
         let local_depth = depth_norm(pos_xz);
@@ -169,8 +169,8 @@ impl PondState {
                 if resonant {
                     self.spawn_pond_ripple(pos_xz, 1, 4.4, 2.4, 1.05);
                 }
-                self.feeding_excitement = 1.0;
-                self.awe = (self.awe + 0.34).min(1.0);
+                self.mood.feeding_excitement = 1.0;
+                self.mood.awe = (self.mood.awe + 0.34).min(1.0);
                 for _ in 0..5 {
                     let ox = self.rand_range(-0.45, 0.45);
                     let oz = self.rand_range(-0.45, 0.45);
@@ -178,7 +178,7 @@ impl PondState {
                     self.spawn_bubble(Vec3::new(pos_xz.x + ox, -0.45, pos_xz.y + oz), r);
                 }
                 let wake_r = if resonant { 14.5 } else { 10.5 };
-                for c in &mut self.creatures {
+                for c in &mut self.shoal.creatures {
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if d < wake_r {
                         c.floater_affinity = (c.floater_affinity + 0.10).min(1.0);
@@ -200,9 +200,9 @@ impl PondState {
                 } else {
                     diag_dir
                 };
-                self.current_center_xz = pos_xz;
-                self.current_dir = stream_dir;
-                self.current_strength = if resonant { 1.15 } else { 1.0 };
+                self.fields.current_center_xz = pos_xz;
+                self.fields.current_dir = stream_dir;
+                self.fields.current_strength = if resonant { 1.15 } else { 1.0 };
 
                 for side in [-1.0_f32, 1.0] {
                     let off = diag_dir * (side * 0.42);
@@ -222,14 +222,14 @@ impl PondState {
                     );
                 }
                 let mut stirred = 0u8;
-                for h in &mut self.habitats {
+                for h in &mut self.flora.habitats {
                     let d = h.pos_xz.distance(pos_xz);
                     if d < 6.5 {
                         h.bob_vel -= (1.0 - d / 6.5) * 0.72;
                         h.pulse = h.pulse.max(0.55);
                     }
                 }
-                for c in &mut self.creatures {
+                for c in &mut self.shoal.creatures {
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if d < 13.0 {
                         let boost = (1.0 - d / 13.0) * 1.15;
@@ -246,9 +246,9 @@ impl PondState {
             }
 
             Rite::Rain => {
-                self.rain_center_xz = pos_xz;
-                self.rain_timer = RAIN_DURATION;
-                self.rain_drop_accum = 0.0;
+                self.fields.rain_center_xz = pos_xz;
+                self.fields.rain_timer = RAIN_DURATION;
+                self.fields.rain_drop_accum = 0.0;
                 let diag = yaw + core::f32::consts::FRAC_PI_4;
                 let diag_dir = Vec2::new(diag.cos(), -diag.sin());
                 for step in [-1.0_f32, 0.0, 1.0] {
@@ -259,7 +259,7 @@ impl PondState {
                 }
 
                 let mut reacted = 0u8;
-                for c in &mut self.creatures {
+                for c in &mut self.shoal.creatures {
                     let cxz = Vec2::new(c.pos.x, c.pos.z);
                     let d = cxz.distance(pos_xz);
                     if c.mood == CreatureMood::Feeding || c.mood == CreatureMood::Summoned {
@@ -274,6 +274,7 @@ impl PondState {
                         && d < 9.5
                     {
                         let has_shelter = self
+                            .flora
                             .habitats
                             .iter()
                             .any(|h| h.has_lily_pad && h.pos_xz.distance(cxz) < 8.5);
@@ -289,10 +290,10 @@ impl PondState {
             }
 
             Rite::Hearth => {
-                self.hearth_center_xz = pos_xz;
-                self.hearth_glow = 1.0;
-                self.hearth_bubble_accum = 0.0;
-                self.rain_timer *= 0.25;
+                self.fields.hearth_center_xz = pos_xz;
+                self.fields.hearth_glow = 1.0;
+                self.fields.hearth_bubble_accum = 0.0;
+                self.fields.rain_timer *= 0.25;
                 self.spawn_pond_ripple(pos_xz, 1, 2.5, 1.95, 0.82);
 
                 // Warm existing native flora inside the lantern pool (never spawning new plants)
@@ -300,7 +301,7 @@ impl PondState {
                 let bloom_boost = if resonant { 0.65 } else { 0.42 };
                 let mut warmed = 0u8;
                 let mut pearling_spots: Vec<Vec2> = Vec::new();
-                for h in &mut self.habitats {
+                for h in &mut self.flora.habitats {
                     let d = h.pos_xz.distance(pos_xz);
                     if d < 7.8 {
                         h.bloom = (h.bloom + bloom_boost).min(1.0);
@@ -310,13 +311,13 @@ impl PondState {
                         warmed = warmed.saturating_add(1);
                     }
                 }
-                for p in &mut self.env_props {
+                for p in &mut self.flora.env_props {
                     let d = p.pos_xz.distance(pos_xz);
                     if d < 7.2 {
                         p.pulse = p.pulse.max((1.0 - d / 7.2) * 0.85);
                     }
                 }
-                for m in &mut self.motes {
+                for m in &mut self.motes.slots {
                     if !m.active {
                         continue;
                     }
@@ -354,7 +355,7 @@ impl PondState {
                 // Shallow swimmers gather to bask in the warm updraft, while deep Lantern fish are
                 // drawn upward out of murky shelves toward the matching warm lantern cone.
                 let lantern_reach = if resonant { 16.0 } else { 13.5 };
-                for c in &mut self.creatures {
+                for c in &mut self.shoal.creatures {
                     if c.mood == CreatureMood::Feeding || c.mood == CreatureMood::Summoned {
                         continue;
                     }
@@ -377,20 +378,20 @@ impl PondState {
                     }
                 }
                 let awe_boost = if resonant { 0.35 } else { 0.16 };
-                self.awe = (self.awe + awe_boost).min(1.0);
+                self.mood.awe = (self.mood.awe + awe_boost).min(1.0);
                 warmed.max(1)
             }
 
             Rite::Window => {
-                self.clarity_center_xz = pos_xz;
-                self.clarity_window = 1.0;
-                self.calmness = (self.calmness + 0.55).min(1.0);
-                self.awe = (self.awe + if resonant { 0.52 } else { 0.30 }).min(1.0);
+                self.fields.clarity_center_xz = pos_xz;
+                self.fields.clarity_window = 1.0;
+                self.mood.calmness = (self.mood.calmness + 0.55).min(1.0);
+                self.mood.awe = (self.mood.awe + if resonant { 0.52 } else { 0.30 }).min(1.0);
                 self.spawn_pond_ripple(pos_xz, 0, 2.2, 2.1, 0.75);
 
                 let attr = attractor_flow(pos_xz, sim_time_sec);
                 if attr.in_eye > 0.45 {
-                    self.basin_eye_charge = (self.basin_eye_charge + 0.36).min(0.96);
+                    self.eye.charge = (self.eye.charge + 0.36).min(0.96);
                 }
 
                 for i in 0..5 {
@@ -405,7 +406,7 @@ impl PondState {
                 let mut revealed = 0u8;
                 let mut candidates: Vec<(usize, f32)> = Vec::new();
                 let mut existing_curious = 0usize;
-                for (idx, c) in self.creatures.iter_mut().enumerate() {
+                for (idx, c) in self.shoal.creatures.iter_mut().enumerate() {
                     if c.mood == CreatureMood::Curious {
                         existing_curious += 1;
                     }
@@ -425,7 +426,7 @@ impl PondState {
                 candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
                 let slots = MAX_CURIOUS_VISITORS.saturating_sub(existing_curious);
                 for (idx, _) in candidates.into_iter().take(slots) {
-                    let c = &mut self.creatures[idx];
+                    let c = &mut self.shoal.creatures[idx];
                     c.mood = CreatureMood::Curious;
                     c.mood_timer = c.curious_visit_duration();
                     c.curiosity_elapsed = 0.0;
@@ -435,7 +436,7 @@ impl PondState {
 
             Rite::DeepBell => {
                 self.spawn_pond_ripple(pos_xz, 2, POND_CALL_SPEED, POND_CALL_MAX_AGE, 1.25);
-                self.awe = 1.0;
+                self.mood.awe = 1.0;
 
                 let deep_y = (bed_y(pos_xz) + 0.65).clamp(-5.8, -1.65);
                 for _ in 0..7 {
@@ -448,7 +449,7 @@ impl PondState {
 
                 let summon_r = if resonant { 26.0 } else { 20.0 };
                 let mut summoned = 0u8;
-                for c in &mut self.creatures {
+                for c in &mut self.shoal.creatures {
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if c.kind == CreatureKind::Leviathan && d < summon_r {
                         c.mood = CreatureMood::Summoned;
@@ -474,7 +475,7 @@ impl PondState {
         // Illuminate nearby Sunken Relics & any passing Deep Drifter under Hearth (4), Mirror Window (5), or Deep Bell (6).
         if matches!(rite, Rite::Hearth | Rite::Window | Rite::DeepBell) {
             let reveal_r = if rite == Rite::DeepBell { 12.0 } else { 8.5 };
-            for r in &mut self.relics {
+            for r in &mut self.reliquary.relics {
                 let d = r.pos_xz.distance(pos_xz);
                 if d < reveal_r {
                     let w = (1.0 - d / reveal_r).clamp(0.25, 1.0);
@@ -489,7 +490,7 @@ impl PondState {
 
         // Performing a relic's attuned rite nearby (or any resonant rite) awakens a dormant relic.
         let mut to_awaken: Vec<usize> = Vec::new();
-        for (idx, r) in self.relics.iter().enumerate() {
+        for (idx, r) in self.reliquary.relics.iter().enumerate() {
             if r.awakened {
                 continue;
             }
@@ -509,7 +510,7 @@ impl PondState {
     }
 
     pub(crate) fn awaken_relic(&mut self, idx: usize, events: &mut Vec<PondEvent>) {
-        let Some(relic) = self.relics.get_mut(idx) else {
+        let Some(relic) = self.reliquary.relics.get_mut(idx) else {
             return;
         };
         if relic.awakened {
@@ -523,20 +524,20 @@ impl PondState {
         let relic_id = relic.id;
         let spot = relic.pos_xz;
 
-        if !self.awakened_relics.contains(&relic_id) {
-            if self.awakened_relics.len() >= 48 {
-                self.awakened_relics.remove(0);
+        if !self.reliquary.awakened_ids.contains(&relic_id) {
+            if self.reliquary.awakened_ids.len() >= 48 {
+                self.reliquary.awakened_ids.remove(0);
             }
-            self.awakened_relics.push(relic_id);
+            self.reliquary.awakened_ids.push(relic_id);
         }
-        self.awakened_relic_count = self.awakened_relic_count.saturating_add(1);
-        self.mystery_resonance = (self.mystery_resonance + 0.34).min(1.0);
-        self.awe = (self.awe + 0.68).min(1.0);
-        self.resonance_pulse = self.resonance_pulse.max(0.85);
+        self.reliquary.awakened_count = self.reliquary.awakened_count.saturating_add(1);
+        self.mood.mystery_resonance = (self.mood.mystery_resonance + 0.34).min(1.0);
+        self.mood.awe = (self.mood.awe + 0.68).min(1.0);
+        self.fields.resonance_pulse = self.fields.resonance_pulse.max(0.85);
         self.behavior_dirty = true;
 
         events.push(PondEvent::RelicAwakened {
-            total_awakened: self.awakened_relic_count,
+            total_awakened: self.reliquary.awakened_count,
         });
 
         // Grand mystic double-plate wave radiating out from the awakened monument.
@@ -562,7 +563,7 @@ impl PondState {
         }
 
         // Convert nearby drifting motes into rising luminous bio-spores.
-        for m in &mut self.motes {
+        for m in &mut self.motes.slots {
             if !m.active {
                 continue;
             }
@@ -575,7 +576,7 @@ impl PondState {
         }
 
         // Nearby Lantern fish, Koi, and Turtles sense the awakening and pulse in calm reverence.
-        for c in &mut self.creatures {
+        for c in &mut self.shoal.creatures {
             let d = Vec2::new(c.pos.x, c.pos.z).distance(spot);
             if d < 12.0 {
                 c.pulse = 1.0;
@@ -611,7 +612,7 @@ impl PondState {
             let spin_seed = self.next_rand();
             let out_spd = self.rand_range(0.55, 1.35);
 
-            self.pellets[slot] = FoodPellet {
+            self.larder.pellets[slot] = FoodPellet {
                 pos: Vec3::new(
                     center_xz.x + dir.x * (spread * 0.45),
                     -0.16,
@@ -630,14 +631,14 @@ impl PondState {
 
     pub(crate) fn alloc_pellet_slot(&mut self) -> usize {
         for i in 0..MAX_PELLETS {
-            let idx = (self.pellet_cursor + i) % MAX_PELLETS;
-            if !self.pellets[idx].active {
-                self.pellet_cursor = (idx + 1) % MAX_PELLETS;
+            let idx = (self.larder.cursor + i) % MAX_PELLETS;
+            if !self.larder.pellets[idx].active {
+                self.larder.cursor = (idx + 1) % MAX_PELLETS;
                 return idx;
             }
         }
-        let idx = self.pellet_cursor;
-        self.pellet_cursor = (idx + 1) % MAX_PELLETS;
+        let idx = self.larder.cursor;
+        self.larder.cursor = (idx + 1) % MAX_PELLETS;
         idx
     }
 }

@@ -27,7 +27,7 @@ impl PondState {
         let mut new_ripples: Vec<(Vec2, u8, f32, f32, f32)> = Vec::new();
         let mut pending_nudges: Vec<(Vec2, f32, bool)> = Vec::new();
 
-        for c in &mut self.creatures {
+        for c in &mut self.shoal.creatures {
             c.age += dt;
             c.emerge = (c.emerge + dt * 1.8).min(1.0);
             c.pulse *= (-2.5 * dt).exp();
@@ -60,8 +60,8 @@ impl PondState {
             // Keep feeding approach tightly locked onto the moving food pellet at 60 Hz and snap up on contact.
             if c.mood == CreatureMood::Feeding {
                 if let Some(p_idx) = c.steering.target_pellet {
-                    if self.pellets[p_idx].active {
-                        let p_pos = self.pellets[p_idx].pos;
+                    if self.larder.pellets[p_idx].active {
+                        let p_pos = self.larder.pellets[p_idx].pos;
                         let to_food_xz = Vec2::new(p_pos.x - c.pos.x, p_pos.z - c.pos.z);
                         if to_food_xz.length_squared() > 1e-4 {
                             desired_dir = to_food_xz.normalize();
@@ -69,7 +69,7 @@ impl PondState {
                         target_y = p_pos.y;
 
                         if c.pos.distance(p_pos) <= c.eat_radius() {
-                            self.pellets[p_idx].active = false;
+                            self.larder.pellets[p_idx].active = false;
                             c.meals_eaten = c.meals_eaten.saturating_add(1);
                             c.growth = (c.growth + 0.085).min(1.48);
                             c.floater_affinity = (c.floater_affinity + 0.14).min(1.0);
@@ -197,7 +197,7 @@ impl PondState {
             }
 
             if c.pos.y > -0.68 {
-                for h in &mut self.habitats {
+                for h in &mut self.flora.habitats {
                     if (h.has_lily_pad || h.has_duckweed)
                         && h.pos_xz.distance_squared(c_xz) < 0.48 * 0.48
                     {
@@ -208,8 +208,8 @@ impl PondState {
         }
 
         for (off_dir, strength, is_leviathan) in pending_nudges {
-            self.under_nudge_vel_y += 0.22 * strength;
-            self.under_nudge_tilt_vel += Vec2::new(-off_dir.x, -off_dir.y) * (0.42 * strength);
+            self.nudge.lift_vel += 0.22 * strength;
+            self.nudge.tilt_vel += Vec2::new(-off_dir.x, -off_dir.y) * (0.42 * strength);
             events.push(PondEvent::UnderSurfaceNudge { is_leviathan });
         }
 
@@ -235,9 +235,10 @@ impl PondState {
         base_scale: f32,
         emerge: f32,
     ) {
-        if self.creatures.len() >= MAX_CREATURES {
+        if self.shoal.creatures.len() >= MAX_CREATURES {
             let pos_xz = Vec2::new(pos.x, pos.z);
             let victim = self
+                .shoal
                 .creatures
                 .iter()
                 .enumerate()
@@ -251,11 +252,11 @@ impl PondState {
                     da.total_cmp(&db)
                 })
                 .map_or(0, |(idx, _)| idx);
-            self.creatures.remove(victim);
+            self.shoal.creatures.remove(victim);
         }
 
-        let id = self.next_creature_id;
-        self.next_creature_id += 1;
+        let id = self.shoal.next_id;
+        self.shoal.next_id += 1;
         let preferred_depth = match kind {
             CreatureKind::Koi => self.rand_range(-0.68, -1.12),
             CreatureKind::Minnow => self.rand_range(-0.52, -0.96),
@@ -274,7 +275,7 @@ impl PondState {
             CreatureKind::Leviathan => 0.70,
         };
 
-        self.creatures.push(PondCreature {
+        self.shoal.creatures.push(PondCreature {
             id,
             kind,
             mood: CreatureMood::Cruise,
