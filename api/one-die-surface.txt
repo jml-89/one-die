@@ -12,6 +12,9 @@ pub struct one_die_surface::Splash
 pub one_die_surface::Splash::pos_xz: glam::f32::vec2::Vec2
 pub one_die_surface::Splash::seed: f32
 pub one_die_surface::Splash::strength: f32
+pub struct one_die_surface::StillEye
+pub one_die_surface::StillEye::center: glam::f32::vec2::Vec2
+pub one_die_surface::StillEye::radius: f32
 pub struct one_die_surface::TapWave
 pub one_die_surface::TapWave::active: bool
 pub one_die_surface::TapWave::age: f32
@@ -48,3 +51,5 @@ pub const one_die_surface::MAX_RIPPLES: usize
 pub const one_die_surface::MAX_TAP_WAVES: usize
 pub const one_die_surface::TAP_WAVE_MAX_AGE: f32
 pub const one_die_surface::TAP_WAVE_SPEED: f32
+pub fn one_die_surface::swell_height(glam::f32::vec2::Vec2, one_die_surface::StillEye, f32, f32) -> f32
+pub fn one_die_surface::swell_normal(glam::f32::vec2::Vec2, f32, f32, impl core::ops::function::Fn(glam::f32::vec2::Vec2) -> one_die_surface::StillEye) -> glam::f32::vec3::Vec3

@@ -92,7 +92,7 @@ impl Ripples {
     /// Counts one more echo answering the call wave in `slot`, up to eight. Returns the
     /// ripples and the echo's ordinal, or `None` once the wave has had its eight.
     #[must_use]
-    pub fn echoed(mut self, slot: usize) -> (Self, Option<u8>) {
+    pub const fn echoed(mut self, slot: usize) -> (Self, Option<u8>) {
         let rip = &mut self.slots[slot];
         if rip.echo_count < 8 {
             rip.echo_count += 1;

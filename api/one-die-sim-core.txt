@@ -3,11 +3,14 @@ pub use one_die_sim_core::BiomeKind
 pub use one_die_sim_core::CreatureKind
 pub use one_die_sim_core::CreatureMood
 pub use one_die_sim_core::CreatureSnapshot
+pub use one_die_sim_core::DIE_BEVEL_RADIUS
 pub use one_die_sim_core::DIE_HALF_SIZE
 pub use one_die_sim_core::DeepDrifter
 pub use one_die_sim_core::DieSnapshot
 pub use one_die_sim_core::EnvProp
 pub use one_die_sim_core::EnvPropKind
+pub use one_die_sim_core::FACES
+pub use one_die_sim_core::FaceSpec
 pub use one_die_sim_core::FixedStepDriver
 pub use one_die_sim_core::FloraKind
 pub use one_die_sim_core::FoodPellet
@@ -44,8 +47,6 @@ pub use one_die_sim_core::bed_y
 pub use one_die_sim_core::biome_climate
 pub use one_die_sim_core::depth_norm
 pub use one_die_sim_core::nearest_basin
-pub use one_die_sim_core::surface_height
-pub use one_die_sim_core::surface_height_with_basin
 pub enum one_die_sim_core::ResonanceAxis
 pub one_die_sim_core::ResonanceAxis::CurrentWindow
 pub one_die_sim_core::ResonanceAxis::OfferingDeepBell
@@ -98,3 +99,6 @@ pub fn one_die_sim_core::World::with_seed(u64) -> Self
 pub fn one_die_sim_core::World::with_seeds(u64, u64) -> Self
 pub const fn one_die_sim_core::face_of_rite(one_die_pond::rite::Rite) -> u8
 pub const fn one_die_sim_core::rite_of_face(u8) -> core::option::Option<one_die_pond::rite::Rite>
+pub fn one_die_sim_core::surface_height(glam::f32::vec2::Vec2, f32, f32) -> f32
+pub fn one_die_sim_core::surface_height_with_basin(glam::f32::vec2::Vec2, one_die_terrain::SpiralBasin, f32, f32) -> f32
+pub fn one_die_sim_core::surface_normal(glam::f32::vec2::Vec2, f32, f32) -> glam::f32::vec3::Vec3

@@ -35,6 +35,3 @@ pub fn one_die_terrain::depth_norm(glam::f32::vec2::Vec2) -> f32
 pub fn one_die_terrain::nearest_basin(glam::f32::vec2::Vec2) -> one_die_terrain::SpiralBasin
 pub fn one_die_terrain::organic_field_noise(glam::f32::vec2::Vec2) -> f32
 pub fn one_die_terrain::region_hash(i32, i32, u32) -> f32
-pub fn one_die_terrain::surface_height(glam::f32::vec2::Vec2, f32, f32) -> f32
-pub fn one_die_terrain::surface_height_with_basin(glam::f32::vec2::Vec2, one_die_terrain::SpiralBasin, f32, f32) -> f32
-pub fn one_die_terrain::surface_normal(glam::f32::vec2::Vec2, f32, f32) -> glam::f32::vec3::Vec3

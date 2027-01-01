@@ -8,7 +8,7 @@ Instructions for coding agents working in `one-die`.
 
 | Layer | Crate | Owns | May depend on (workspace) |
 | --- | --- | --- | --- |
-| domain (shared kernel, **pure**) | `one-die-kernel` | Multi-rate time kernel (`120 / 60 / 15 Hz`), seeded RNG, canonical die geometry | — |
+| domain (shared kernel, **pure**) | `one-die-kernel` | Multi-rate time kernel (`120 / 60 / 15 Hz`), seeded RNG | — |
 | domain (shared kernel, **pure**) | `one-die-terrain` | Stateless pond medium: bed, basins, biomes, water-skin surface and flow | — |
 | domain (context, **pure**) | `one-die-die` | Rigid-body die physics, toss/impact/settle | kernel, terrain |
 | domain (context, **pure**) | `one-die-surface` | The water-skin between die and pond: taps, travelling tap waves, ink ripples | — |

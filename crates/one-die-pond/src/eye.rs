@@ -41,7 +41,7 @@ impl QuietEye {
 impl QuietEye {
     /// The vigil now kept over `basin`, the one nearest the floater.
     #[must_use]
-    pub fn watching(mut self, basin: SpiralBasin) -> Self {
+    pub const fn watching(mut self, basin: SpiralBasin) -> Self {
         self.basin = basin;
         self
     }

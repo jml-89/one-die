@@ -68,6 +68,23 @@ pub one_die_pond::Rite::Rain
 pub one_die_pond::Rite::Window
 impl one_die_pond::Rite
 pub const one_die_pond::Rite::ALL: [Self; 6]
+pub struct one_die_pond::BubbleSeed
+pub one_die_pond::BubbleSeed::pos: glam::f32::vec3::Vec3
+pub one_die_pond::BubbleSeed::radius: f32
+impl one_die_pond::BubbleSeed
+pub const fn one_die_pond::BubbleSeed::new(glam::f32::vec3::Vec3, f32) -> Self
+pub struct one_die_pond::Bubbles
+pub one_die_pond::Bubbles::cursor: usize
+pub one_die_pond::Bubbles::slots: [one_die_pond::PondBubble; 56]
+impl one_die_pond::Bubbles
+pub fn one_die_pond::Bubbles::none() -> Self
+impl one_die_pond::Bubbles
+pub fn one_die_pond::Bubbles::rise(self, f32, f32, impl core::ops::function::Fn(glam::f32::vec2::Vec2) -> one_die_pond::Stir) -> (Self, alloc::vec::Vec<glam::f32::vec2::Vec2>)
+pub const fn one_die_pond::Bubbles::with_bubble(self, one_die_pond::Lcg, one_die_pond::BubbleSeed) -> (Self, one_die_pond::Lcg)
+pub struct one_die_pond::CallAnswer
+pub one_die_pond::CallAnswer::echo_spots: alloc::vec::Vec<glam::f32::vec2::Vec2>
+pub one_die_pond::CallAnswer::leviathan_summoned: bool
+pub one_die_pond::CallAnswer::touched: usize
 pub struct one_die_pond::CreatureSnapshot
 pub one_die_pond::CreatureSnapshot::bank: f32
 pub one_die_pond::CreatureSnapshot::base_scale: f32
@@ -94,6 +111,10 @@ pub one_die_pond::DeepDrifter::pos_xz: glam::f32::vec2::Vec2
 pub one_die_pond::DeepDrifter::presence: f32
 pub one_die_pond::DeepDrifter::reveal: f32
 pub one_die_pond::DeepDrifter::speed: f32
+impl one_die_pond::DeepDrifter
+pub fn one_die_pond::DeepDrifter::glide(self, one_die_pond::Lcg, f32, glam::f32::vec2::Vec2, bool, f32, f32, one_die_pond::Glow) -> (Self, one_die_pond::Lcg, bool)
+pub fn one_die_pond::DeepDrifter::illuminated(self, glam::f32::vec2::Vec2) -> Self
+pub fn one_die_pond::DeepDrifter::rung_by_call(self, one_die_pond::Sweep) -> Self
 impl core::default::Default for one_die_pond::DeepDrifter
 pub fn one_die_pond::DeepDrifter::default() -> Self
 pub struct one_die_pond::EnvProp
@@ -110,6 +131,22 @@ pub one_die_pond::Floater::resting: bool
 pub one_die_pond::Floater::speed: f32
 impl one_die_pond::Floater
 pub const fn one_die_pond::Floater::xz(self) -> glam::f32::vec2::Vec2
+pub struct one_die_pond::Flora
+pub one_die_pond::Flora::env_props: alloc::vec::Vec<one_die_pond::EnvProp>
+pub one_die_pond::Flora::habitats: alloc::vec::Vec<one_die_pond::PondHabitat>
+impl one_die_pond::Flora
+pub fn one_die_pond::Flora::brushed(self, &[usize], f32) -> Self
+pub fn one_die_pond::Flora::grow(self, f32) -> Self
+pub fn one_die_pond::Flora::has_lily_pad_near(&self, glam::f32::vec2::Vec2, f32) -> bool
+pub fn one_die_pond::Flora::rained_on(self, glam::f32::vec2::Vec2) -> Self
+pub fn one_die_pond::Flora::rung_by_call(self, one_die_pond::Sweep) -> (Self, usize)
+pub fn one_die_pond::Flora::shaken(self, glam::f32::vec2::Vec2, f32) -> Self
+pub fn one_die_pond::Flora::spots_within(&self, glam::f32::vec2::Vec2, f32) -> alloc::vec::Vec<glam::f32::vec2::Vec2>
+pub fn one_die_pond::Flora::swept_by_wave(self, one_die_pond::Sweep) -> Self
+pub fn one_die_pond::Flora::tugged_by_current(self, glam::f32::vec2::Vec2) -> Self
+pub fn one_die_pond::Flora::warmed(self, glam::f32::vec2::Vec2, f32) -> (Self, alloc::vec::Vec<glam::f32::vec2::Vec2>)
+impl one_die_pond::Flora
+pub fn one_die_pond::Flora::empty() -> Self
 pub struct one_die_pond::FoodPellet
 pub one_die_pond::FoodPellet::active: bool
 pub one_die_pond::FoodPellet::age: f32
@@ -121,6 +158,11 @@ pub one_die_pond::FoodPellet::target_depth: f32
 pub one_die_pond::FoodPellet::vel: glam::f32::vec3::Vec3
 impl core::default::Default for one_die_pond::FoodPellet
 pub fn one_die_pond::FoodPellet::default() -> Self
+pub struct one_die_pond::Glow
+pub one_die_pond::Glow::clarity: f32
+pub one_die_pond::Glow::clarity_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::Glow::warmth: f32
+pub one_die_pond::Glow::warmth_center_xz: glam::f32::vec2::Vec2
 pub struct one_die_pond::HabitatSnapshot
 pub one_die_pond::HabitatSnapshot::biome: one_die_terrain::BiomeKind
 pub one_die_pond::HabitatSnapshot::bloom: f32
@@ -135,6 +177,52 @@ pub one_die_pond::HabitatSnapshot::pulse: f32
 pub one_die_pond::HabitatSnapshot::rise: f32
 pub one_die_pond::HabitatSnapshot::scale: f32
 pub one_die_pond::HabitatSnapshot::yaw: f32
+pub struct one_die_pond::Larder
+pub one_die_pond::Larder::cursor: usize
+pub one_die_pond::Larder::pellets: [one_die_pond::FoodPellet; 24]
+impl one_die_pond::Larder
+pub fn one_die_pond::Larder::active_count(&self) -> usize
+pub fn one_die_pond::Larder::drift(self, f32, f32, impl core::ops::function::Fn(glam::f32::vec2::Vec2) -> one_die_pond::Stir) -> Self
+pub fn one_die_pond::Larder::with_cluster(self, one_die_pond::Lcg, glam::f32::vec2::Vec2, usize, f32, f32) -> (Self, one_die_pond::Lcg)
+pub fn one_die_pond::Larder::without(self, &[usize]) -> Self
+impl one_die_pond::Larder
+pub fn one_die_pond::Larder::empty() -> Self
+pub struct one_die_pond::Lcg
+pub one_die_pond::Lcg::state: u64
+impl one_die_pond::Lcg
+pub const one_die_pond::Lcg::DEFAULT_SEED: u64
+pub const fn one_die_pond::Lcg::drawn(self) -> (f32, Self)
+pub const fn one_die_pond::Lcg::from_seed(u64) -> Self
+pub struct one_die_pond::Mood
+pub one_die_pond::Mood::awe: f32
+pub one_die_pond::Mood::calmness: f32
+pub one_die_pond::Mood::feeding_excitement: f32
+pub one_die_pond::Mood::floater_still_time: f32
+pub one_die_pond::Mood::last_tap_time_sec: f64
+pub one_die_pond::Mood::mystery_resonance: f32
+impl one_die_pond::Mood
+pub const fn one_die_pond::Mood::awed(self, f32) -> Self
+pub const fn one_die_pond::Mood::deepened(self, f32) -> Self
+pub fn one_die_pond::Mood::fade(self, f32) -> Self
+pub fn one_die_pond::Mood::on_tap(self, f64) -> (Self, f64)
+pub fn one_die_pond::Mood::settle(self, f32, bool, f32, f32) -> Self
+impl one_die_pond::Mood
+pub const fn one_die_pond::Mood::untouched() -> Self
+pub struct one_die_pond::Motes
+pub one_die_pond::Motes::slots: [one_die_pond::WaterMote; 96]
+impl one_die_pond::Motes
+pub fn one_die_pond::Motes::drift(self, one_die_pond::Lcg, f32, glam::f32::vec2::Vec2, f32, f32, impl core::ops::function::Fn(glam::f32::vec2::Vec2) -> one_die_pond::Stir, impl core::ops::function::Fn(glam::f32::vec2::Vec2) -> bool) -> (Self, one_die_pond::Lcg)
+pub fn one_die_pond::Motes::kindled(self, glam::f32::vec2::Vec2) -> Self
+pub fn one_die_pond::Motes::rung_by_call(self, one_die_pond::Sweep) -> Self
+pub fn one_die_pond::Motes::seeded(self, one_die_pond::Lcg, glam::f32::vec2::Vec2, impl core::ops::function::Fn(glam::f32::vec2::Vec2) -> bool) -> (Self, one_die_pond::Lcg)
+pub fn one_die_pond::Motes::splashed(self, glam::f32::vec2::Vec2, f32) -> Self
+pub fn one_die_pond::Motes::warmed(self, glam::f32::vec2::Vec2) -> Self
+impl one_die_pond::Motes
+pub fn one_die_pond::Motes::none() -> Self
+pub struct one_die_pond::Nudge
+pub one_die_pond::Nudge::is_leviathan: bool
+pub one_die_pond::Nudge::off_dir: glam::f32::vec2::Vec2
+pub one_die_pond::Nudge::strength: f32
 pub struct one_die_pond::PassingWave
 pub one_die_pond::PassingWave::age: f32
 pub one_die_pond::PassingWave::origin_xz: glam::f32::vec2::Vec2
@@ -243,53 +331,22 @@ pub one_die_pond::PondSnapshot::relics: alloc::vec::Vec<one_die_pond::SunkenReli
 pub one_die_pond::PondSnapshot::resonance_pulse: f32
 pub one_die_pond::PondSnapshot::total_creations: u64
 pub struct one_die_pond::PondState
-pub one_die_pond::PondState::active_basin: one_die_terrain::SpiralBasin
-pub one_die_pond::PondState::awakened_basins: alloc::vec::Vec<u64>
-pub one_die_pond::PondState::awakened_relic_count: u8
-pub one_die_pond::PondState::awakened_relics: alloc::vec::Vec<u64>
-pub one_die_pond::PondState::awe: f32
-pub one_die_pond::PondState::basin_awakening_pulse: f32
-pub one_die_pond::PondState::basin_bubble_timer: f32
-pub one_die_pond::PondState::basin_eye_charge: f32
 pub one_die_pond::PondState::behavior_dirty: bool
-pub one_die_pond::PondState::bubble_cursor: usize
-pub one_die_pond::PondState::bubbles: [one_die_pond::PondBubble; 56]
-pub one_die_pond::PondState::calmness: f32
-pub one_die_pond::PondState::clarity_center_xz: glam::f32::vec2::Vec2
-pub one_die_pond::PondState::clarity_window: f32
-pub one_die_pond::PondState::creatures: alloc::vec::Vec<one_die_pond::PondCreature>
-pub one_die_pond::PondState::current_center_xz: glam::f32::vec2::Vec2
-pub one_die_pond::PondState::current_dir: glam::f32::vec2::Vec2
-pub one_die_pond::PondState::current_strength: f32
+pub one_die_pond::PondState::bubbles: one_die_pond::Bubbles
 pub one_die_pond::PondState::drifter: one_die_pond::DeepDrifter
-pub one_die_pond::PondState::env_props: alloc::vec::Vec<one_die_pond::EnvProp>
-pub one_die_pond::PondState::feeding_excitement: f32
-pub one_die_pond::PondState::floater_still_time: f32
-pub one_die_pond::PondState::habitats: alloc::vec::Vec<one_die_pond::PondHabitat>
-pub one_die_pond::PondState::hearth_bubble_accum: f32
-pub one_die_pond::PondState::hearth_center_xz: glam::f32::vec2::Vec2
-pub one_die_pond::PondState::hearth_glow: f32
-pub one_die_pond::PondState::last_tap_time_sec: f64
-pub one_die_pond::PondState::motes: [one_die_pond::WaterMote; 96]
-pub one_die_pond::PondState::mystery_resonance: f32
-pub one_die_pond::PondState::next_creature_id: u64
-pub one_die_pond::PondState::pellet_cursor: usize
-pub one_die_pond::PondState::pellets: [one_die_pond::FoodPellet; 24]
-pub one_die_pond::PondState::pond_ripples: [one_die_pond::PondRipple; 16]
+pub one_die_pond::PondState::eye: one_die_pond::QuietEye
+pub one_die_pond::PondState::fields: one_die_pond::RiteFields
+pub one_die_pond::PondState::flora: one_die_pond::Flora
+pub one_die_pond::PondState::larder: one_die_pond::Larder
+pub one_die_pond::PondState::mood: one_die_pond::Mood
+pub one_die_pond::PondState::motes: one_die_pond::Motes
+pub one_die_pond::PondState::nudge: one_die_pond::UnderNudge
 pub one_die_pond::PondState::populated_cells: alloc::vec::Vec<(i32, i32)>
-pub one_die_pond::PondState::prng_state: u64
-pub one_die_pond::PondState::rain_center_xz: glam::f32::vec2::Vec2
-pub one_die_pond::PondState::rain_drop_accum: f32
-pub one_die_pond::PondState::rain_timer: f32
-pub one_die_pond::PondState::relic_bubble_timer: f32
-pub one_die_pond::PondState::relics: alloc::vec::Vec<one_die_pond::SunkenRelic>
-pub one_die_pond::PondState::resonance_pulse: f32
-pub one_die_pond::PondState::ripple_cursor: usize
+pub one_die_pond::PondState::reliquary: one_die_pond::Reliquary
+pub one_die_pond::PondState::ripples: one_die_pond::Ripples
+pub one_die_pond::PondState::rng: one_die_pond::Lcg
+pub one_die_pond::PondState::shoal: one_die_pond::Shoal
 pub one_die_pond::PondState::total_creations: u64
-pub one_die_pond::PondState::under_nudge_tilt: glam::f32::vec2::Vec2
-pub one_die_pond::PondState::under_nudge_tilt_vel: glam::f32::vec2::Vec2
-pub one_die_pond::PondState::under_nudge_vel_y: f32
-pub one_die_pond::PondState::under_nudge_y: f32
 impl one_die_pond::PondState
 pub fn one_die_pond::PondState::active_pellet_count(&self) -> usize
 pub fn one_die_pond::PondState::barren(u64) -> Self
@@ -308,6 +365,7 @@ pub fn one_die_pond::PondState::with_seed(u64) -> Self
 impl one_die_pond::PondState
 pub fn one_die_pond::PondState::on_surface_impact(self, glam::f32::vec3::Vec3, f32) -> (Self, alloc::vec::Vec<one_die_pond::PondEvent>)
 pub fn one_die_pond::PondState::perform_rite(self, one_die_pond::RiteCall, f32) -> (Self, alloc::vec::Vec<one_die_pond::PondEvent>)
+pub fn one_die_pond::PondState::with_relic_awakened(self, usize) -> (Self, core::option::Option<one_die_pond::PondEvent>)
 impl one_die_pond::PondState
 pub fn one_die_pond::PondState::snapshot(&self, glam::f32::vec2::Vec2) -> one_die_pond::PondSnapshot
 impl one_die_pond::PondState
@@ -318,17 +376,127 @@ impl one_die_pond::PondState
 pub fn one_die_pond::PondState::step_passes(self, one_die_kernel::time::SimTick, one_die_pond::Floater, &[one_die_pond::PassingWave]) -> (Self, alloc::vec::Vec<one_die_pond::PondEvent>)
 impl core::default::Default for one_die_pond::PondState
 pub fn one_die_pond::PondState::default() -> Self
+pub struct one_die_pond::QuietEye
+pub one_die_pond::QuietEye::awakened_ids: alloc::vec::Vec<u64>
+pub one_die_pond::QuietEye::awakening_pulse: f32
+pub one_die_pond::QuietEye::basin: one_die_terrain::SpiralBasin
+pub one_die_pond::QuietEye::bubble_timer: f32
+pub one_die_pond::QuietEye::charge: f32
+impl one_die_pond::QuietEye
+pub fn one_die_pond::QuietEye::already_awakened(&self) -> bool
+pub fn one_die_pond::QuietEye::disturbed(self) -> Self
+pub fn one_die_pond::QuietEye::fade(self, f32) -> Self
+pub fn one_die_pond::QuietEye::keep_vigil(self, f32, bool, f32, f32) -> (Self, bool)
+pub const fn one_die_pond::QuietEye::quickened(self) -> Self
+pub fn one_die_pond::QuietEye::rim_bubble(self, one_die_pond::Lcg, f32, f32, f32) -> (Self, one_die_pond::Lcg, core::option::Option<one_die_pond::BubbleSeed>)
+pub const fn one_die_pond::QuietEye::watching(self, one_die_terrain::SpiralBasin) -> Self
+impl one_die_pond::QuietEye
+pub const fn one_die_pond::QuietEye::over(one_die_terrain::SpiralBasin) -> Self
+pub struct one_die_pond::Reliquary
+pub one_die_pond::Reliquary::awakened_count: u8
+pub one_die_pond::Reliquary::awakened_ids: alloc::vec::Vec<u64>
+pub one_die_pond::Reliquary::bubble_timer: f32
+pub one_die_pond::Reliquary::relics: alloc::vec::Vec<one_die_pond::SunkenRelic>
+impl one_die_pond::Reliquary
+pub fn one_die_pond::Reliquary::awake_within(&self, glam::f32::vec2::Vec2, f32) -> bool
+pub fn one_die_pond::Reliquary::called_by(&self, one_die_pond::Rite, bool, glam::f32::vec2::Vec2) -> alloc::vec::Vec<usize>
+pub fn one_die_pond::Reliquary::illuminated(self, glam::f32::vec2::Vec2, f32) -> Self
+pub fn one_die_pond::Reliquary::keep_vigil(self, f32, glam::f32::vec2::Vec2, bool, f32, one_die_pond::Glow) -> (Self, alloc::vec::Vec<usize>)
+pub fn one_die_pond::Reliquary::pearl_tick(self, one_die_pond::Lcg, f32, glam::f32::vec2::Vec2) -> (Self, one_die_pond::Lcg, alloc::vec::Vec<glam::f32::vec2::Vec2>)
+pub fn one_die_pond::Reliquary::rung_by_call(self, one_die_pond::Sweep) -> (Self, alloc::vec::Vec<one_die_pond::SonarReply>)
+pub fn one_die_pond::Reliquary::shaken(self, glam::f32::vec2::Vec2, f32) -> Self
+pub fn one_die_pond::Reliquary::swept_by_wave(self, one_die_pond::Sweep) -> Self
+pub fn one_die_pond::Reliquary::with_awakened(self, usize) -> (Self, core::option::Option<glam::f32::vec2::Vec2>)
+impl one_die_pond::Reliquary
+pub fn one_die_pond::Reliquary::empty() -> Self
+pub struct one_die_pond::RippleFront
+pub one_die_pond::RippleFront::kind: u8
+pub one_die_pond::RippleFront::slot: usize
+pub one_die_pond::RippleFront::sweep: one_die_pond::Sweep
+pub struct one_die_pond::RippleSeed
+pub one_die_pond::RippleSeed::kind: u8
+pub one_die_pond::RippleSeed::max_age: f32
+pub one_die_pond::RippleSeed::origin_xz: glam::f32::vec2::Vec2
+pub one_die_pond::RippleSeed::speed: f32
+pub one_die_pond::RippleSeed::strength: f32
+impl one_die_pond::RippleSeed
+pub const fn one_die_pond::RippleSeed::new(glam::f32::vec2::Vec2, u8, f32, f32, f32) -> Self
+pub struct one_die_pond::Ripples
+pub one_die_pond::Ripples::cursor: usize
+pub one_die_pond::Ripples::slots: [one_die_pond::PondRipple; 16]
+impl one_die_pond::Ripples
+pub const fn one_die_pond::Ripples::echoed(self, usize) -> (Self, core::option::Option<u8>)
+pub fn one_die_pond::Ripples::spread(self, f32) -> (Self, alloc::vec::Vec<one_die_pond::RippleFront>)
+pub const fn one_die_pond::Ripples::with_ripple(self, one_die_pond::RippleSeed) -> Self
+impl one_die_pond::Ripples
+pub fn one_die_pond::Ripples::none() -> Self
 pub struct one_die_pond::RiteCall
 pub one_die_pond::RiteCall::at: glam::f32::vec3::Vec3
 pub one_die_pond::RiteCall::heading: glam::f32::vec2::Vec2
 pub one_die_pond::RiteCall::resonant: bool
 pub one_die_pond::RiteCall::rite: one_die_pond::Rite
 pub one_die_pond::RiteCall::yaw: f32
+pub struct one_die_pond::RiteFields
+pub one_die_pond::RiteFields::clarity_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::RiteFields::clarity_window: f32
+pub one_die_pond::RiteFields::current_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::RiteFields::current_dir: glam::f32::vec2::Vec2
+pub one_die_pond::RiteFields::current_strength: f32
+pub one_die_pond::RiteFields::hearth_bubble_accum: f32
+pub one_die_pond::RiteFields::hearth_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::RiteFields::hearth_glow: f32
+pub one_die_pond::RiteFields::rain_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::RiteFields::rain_drop_accum: f32
+pub one_die_pond::RiteFields::rain_timer: f32
+pub one_die_pond::RiteFields::resonance_pulse: f32
+impl one_die_pond::RiteFields
+pub fn one_die_pond::RiteFields::current_flow(&self, glam::f32::vec2::Vec2) -> glam::f32::vec2::Vec2
+pub fn one_die_pond::RiteFields::fade(self, f32) -> Self
+pub const fn one_die_pond::RiteFields::glow(&self) -> one_die_pond::Glow
+pub fn one_die_pond::RiteFields::hearth_tick(self, f32) -> (Self, usize)
+pub fn one_die_pond::RiteFields::rain_tick(self, f32) -> (Self, usize)
+pub fn one_die_pond::RiteFields::stir_at(&self, glam::f32::vec2::Vec2) -> one_die_pond::Stir
+pub fn one_die_pond::RiteFields::updraft_at(&self, glam::f32::vec2::Vec2) -> f32
+pub const fn one_die_pond::RiteFields::with_current(self, glam::f32::vec2::Vec2, glam::f32::vec2::Vec2, f32) -> Self
+pub fn one_die_pond::RiteFields::with_hearth(self, glam::f32::vec2::Vec2) -> Self
+pub const fn one_die_pond::RiteFields::with_rain(self, glam::f32::vec2::Vec2, f32) -> Self
+pub const fn one_die_pond::RiteFields::with_window(self, glam::f32::vec2::Vec2) -> Self
+impl one_die_pond::RiteFields
+pub const fn one_die_pond::RiteFields::quiet() -> Self
+pub struct one_die_pond::Shoal
+pub one_die_pond::Shoal::creatures: alloc::vec::Vec<one_die_pond::PondCreature>
+pub one_die_pond::Shoal::next_id: u64
+impl one_die_pond::Shoal
+pub fn one_die_pond::Shoal::carried_by_current(self, glam::f32::vec2::Vec2, glam::f32::vec2::Vec2) -> (Self, u8)
+pub fn one_die_pond::Shoal::hushed_by_relic(self, glam::f32::vec2::Vec2) -> Self
+pub fn one_die_pond::Shoal::invited_to_window(self, glam::f32::vec2::Vec2) -> (Self, u8)
+pub fn one_die_pond::Shoal::rained_on(self, glam::f32::vec2::Vec2, f32, impl core::ops::function::Fn(glam::f32::vec2::Vec2) -> bool) -> (Self, u8)
+pub fn one_die_pond::Shoal::rung_by_call(self, one_die_pond::Sweep) -> (Self, one_die_pond::CallAnswer)
+pub fn one_die_pond::Shoal::startled(self, glam::f32::vec2::Vec2, f32) -> (Self, u8, bool)
+pub fn one_die_pond::Shoal::stirred_by_basin(self, glam::f32::vec2::Vec2) -> Self
+pub fn one_die_pond::Shoal::summoned_by_bell(self, glam::f32::vec2::Vec2, f32) -> (Self, u8)
+pub fn one_die_pond::Shoal::swept_by_wave(self, one_die_pond::Sweep) -> Self
+pub fn one_die_pond::Shoal::warmed(self, glam::f32::vec2::Vec2, bool) -> (Self, u8)
+pub fn one_die_pond::Shoal::woken_by_offering(self, glam::f32::vec2::Vec2, f32) -> Self
+impl one_die_pond::Shoal
+pub fn one_die_pond::Shoal::decide(self, &one_die_pond::Surroundings<'_>) -> Self
+impl one_die_pond::Shoal
+pub fn one_die_pond::Shoal::empty() -> Self
+impl one_die_pond::Shoal
+pub fn one_die_pond::Shoal::swim(self, f32, glam::f32::vec2::Vec2, bool, f32, &[one_die_pond::FoodPellet], &[one_die_pond::PondHabitat]) -> (Self, one_die_pond::Swim)
+pub struct one_die_pond::SonarReply
+pub one_die_pond::SonarReply::attuned_rite: one_die_pond::Rite
+pub one_die_pond::SonarReply::awakened: bool
+pub one_die_pond::SonarReply::pos_xz: glam::f32::vec2::Vec2
 pub struct one_die_pond::SteeringIntent
 pub one_die_pond::SteeringIntent::desired_dir: glam::f32::vec2::Vec2
 pub one_die_pond::SteeringIntent::desired_speed: f32
 pub one_die_pond::SteeringIntent::target_pellet: core::option::Option<usize>
 pub one_die_pond::SteeringIntent::target_y: f32
+pub struct one_die_pond::Stir
+pub one_die_pond::Stir::current: glam::f32::vec2::Vec2
+pub one_die_pond::Stir::updraft: f32
+pub one_die_pond::Stir::updraft_center_xz: glam::f32::vec2::Vec2
 pub struct one_die_pond::SunkenRelic
 pub one_die_pond::SunkenRelic::attuned_rite: one_die_pond::Rite
 pub one_die_pond::SunkenRelic::awake_glow: f32
@@ -342,6 +510,45 @@ pub one_die_pond::SunkenRelic::reveal: f32
 pub one_die_pond::SunkenRelic::scale: f32
 pub one_die_pond::SunkenRelic::stillness_charge: f32
 pub one_die_pond::SunkenRelic::yaw: f32
+pub struct one_die_pond::Surroundings<'a>
+pub one_die_pond::Surroundings::basin: one_die_terrain::SpiralBasin
+pub one_die_pond::Surroundings::calmness: f32
+pub one_die_pond::Surroundings::current_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::Surroundings::current_dir: glam::f32::vec2::Vec2
+pub one_die_pond::Surroundings::current_strength: f32
+pub one_die_pond::Surroundings::drifter: one_die_pond::DeepDrifter
+pub one_die_pond::Surroundings::excitement: f32
+pub one_die_pond::Surroundings::floater: one_die_pond::Floater
+pub one_die_pond::Surroundings::floater_still_time: f32
+pub one_die_pond::Surroundings::glow: one_die_pond::Glow
+pub one_die_pond::Surroundings::habitats: &'a [one_die_pond::PondHabitat]
+pub one_die_pond::Surroundings::pellets: &'a [one_die_pond::FoodPellet]
+pub one_die_pond::Surroundings::rain_active: bool
+pub one_die_pond::Surroundings::rain_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::Surroundings::relics: &'a [one_die_pond::SunkenRelic]
+pub one_die_pond::Surroundings::sim_time_sec: f32
+pub struct one_die_pond::Sweep
+pub one_die_pond::Sweep::from_radius: f32
+pub one_die_pond::Sweep::origin_xz: glam::f32::vec2::Vec2
+pub one_die_pond::Sweep::to_radius: f32
+pub struct one_die_pond::Swim
+pub one_die_pond::Swim::brushed_pads: alloc::vec::Vec<usize>
+pub one_die_pond::Swim::bubbles: alloc::vec::Vec<one_die_pond::BubbleSeed>
+pub one_die_pond::Swim::eaten: alloc::vec::Vec<usize>
+pub one_die_pond::Swim::events: alloc::vec::Vec<one_die_pond::PondEvent>
+pub one_die_pond::Swim::nudges: alloc::vec::Vec<one_die_pond::Nudge>
+pub one_die_pond::Swim::refresh: bool
+pub one_die_pond::Swim::ripples: alloc::vec::Vec<one_die_pond::RippleSeed>
+pub struct one_die_pond::UnderNudge
+pub one_die_pond::UnderNudge::lift: f32
+pub one_die_pond::UnderNudge::lift_vel: f32
+pub one_die_pond::UnderNudge::tilt: glam::f32::vec2::Vec2
+pub one_die_pond::UnderNudge::tilt_vel: glam::f32::vec2::Vec2
+impl one_die_pond::UnderNudge
+pub const fn one_die_pond::UnderNudge::at_rest() -> Self
+impl one_die_pond::UnderNudge
+pub fn one_die_pond::UnderNudge::pushed(self, glam::f32::vec2::Vec2, f32) -> Self
+pub fn one_die_pond::UnderNudge::step(self, f32) -> Self
 pub struct one_die_pond::WaterMote
 pub one_die_pond::WaterMote::active: bool
 pub one_die_pond::WaterMote::age: f32

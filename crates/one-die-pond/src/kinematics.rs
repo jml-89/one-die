@@ -6,7 +6,6 @@ use num_traits::Float;
 use glam::{Vec2, Vec3};
 use one_die_terrain::{attractor_flow, bed_y};
 
-use crate::drifter;
 use crate::entities::{POND_CALL_MAX_AGE, POND_CALL_SPEED};
 use crate::events::PondEvent;
 use crate::rite::{Floater, PassingWave};
@@ -213,9 +212,9 @@ impl PondState {
             if front.kind != 2 {
                 continue;
             }
-            let (flora, rang) = self.flora.rung_by_call(front.sweep);
+            let (flora, stirred) = self.flora.rung_by_call(front.sweep);
             self.flora = flora;
-            for _ in 0..rang {
+            for _ in 0..stirred {
                 let (ripples, echo) = self.ripples.echoed(front.slot);
                 self.ripples = ripples;
                 events.extend(echo.map(|step| PondEvent::PondCallEcho { step }));
@@ -230,7 +229,7 @@ impl PondState {
                 });
             }
 
-            self.drifter = drifter::rung_by_call(self.drifter, front.sweep);
+            self.drifter = self.drifter.rung_by_call(front.sweep);
             self.motes = self.motes.rung_by_call(front.sweep);
 
             let (shoal, answer) = self.shoal.rung_by_call(front.sweep);
@@ -303,8 +302,7 @@ impl PondState {
         self.rng = rng;
 
         // The unseen Deep Drifter glides across the deep bed.
-        let (drifter, rng, announced) = drifter::glide(
-            self.drifter,
+        let (drifter, rng, announced) = self.drifter.glide(
             self.rng,
             dt,
             floater_xz,

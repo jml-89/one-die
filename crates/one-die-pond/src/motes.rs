@@ -143,6 +143,10 @@ impl Motes {
     /// stirred where it is (`stir_at`), meandering more in agitated water (`calm`, `0..1`).
     /// Motes that age out, surface, or fall behind the floater reappear around it.
     #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "everything that moves a mote arrives as plain values and closures, so motes need to see no other part"
+    )]
     pub fn drift(
         mut self,
         rng: Lcg,

@@ -7,7 +7,6 @@ use num_traits::Float;
 use glam::{Vec2, Vec3};
 use one_die_terrain::{attractor_flow, bed_y, depth_norm};
 
-use crate::drifter;
 use crate::entities::{POND_CALL_MAX_AGE, POND_CALL_SPEED, RAIN_DURATION};
 use crate::events::PondEvent;
 use crate::rite::{Rite, RiteCall};
@@ -16,10 +15,6 @@ use crate::waters::{BubbleSeed, RippleSeed};
 
 impl PondState {
     /// Called whenever something strikes the water-skin from above; vibrates the pond underneath!
-    #[expect(
-        clippy::too_many_lines,
-        reason = "dispatches water-skin impact impulses across ripples, flora, props, relics, motes, and startled creatures"
-    )]
     #[must_use]
     pub fn on_surface_impact(mut self, impact_pos: Vec3, intensity: f32) -> (Self, Vec<PondEvent>) {
         let mut events = Vec::new();
@@ -296,7 +291,7 @@ impl PondState {
         if matches!(rite, Rite::Hearth | Rite::Window | Rite::DeepBell) {
             let reveal_r = if rite == Rite::DeepBell { 12.0 } else { 8.5 };
             self.reliquary = self.reliquary.illuminated(pos_xz, reveal_r);
-            self.drifter = drifter::illuminated(self.drifter, pos_xz);
+            self.drifter = self.drifter.illuminated(pos_xz);
         }
 
         // Performing a relic's attuned rite nearby (or any resonant rite) awakens a dormant relic.
