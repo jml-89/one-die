@@ -10,7 +10,9 @@ cd "$ROOT_DIR"
 
 BASE_REF="${1:-origin/main}"
 TEST_ARGS=(--locked -p one-die-app --test golden_trace -- --nocapture)
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}"
+# The baseline must build into its own target directory: a shared one lets Cargo reuse the
+# baseline's test binary for the working tree, which would make this check pass vacuously.
+BASELINE_TARGET_DIR="$ROOT_DIR/target/golden-baseline"
 
 worktree="$(mktemp -d)"
 cleanup() {
@@ -25,7 +27,8 @@ if [[ ! -f "$worktree/crates/one-die-app/tests/golden_trace.rs" ]]; then
   echo "error: $BASE_REF predates the golden trace test; choose a newer base ref." >&2
   exit 1
 fi
-baseline="$(cd "$worktree" && env -u ONE_DIE_GOLDEN_TRACE cargo test "${TEST_ARGS[@]}" \
+baseline="$(cd "$worktree" && env -u ONE_DIE_GOLDEN_TRACE CARGO_TARGET_DIR="$BASELINE_TARGET_DIR" \
+  cargo test "${TEST_ARGS[@]}" \
   | sed -n 's/^GOLDEN_TRACE=//p')"
 if [[ -z "$baseline" ]]; then
   echo "error: $BASE_REF did not print a GOLDEN_TRACE line." >&2
