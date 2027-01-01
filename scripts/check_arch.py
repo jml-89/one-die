@@ -292,6 +292,155 @@ def check_functional_core(
         errors.append(f"[fp].external_closure allows '{dep}', which no functional-core crate uses")
 
 
+MODULE_KINDS = ("vocabulary", "bounded", "mediator")
+# A path that starts at the crate root or climbs toward it: `crate::name`, `super::super::name`,
+# or the head of a brace group such as `crate::{a, b::C}`.
+ROOTED_PATH = re.compile(r"\b(crate|(?:super::)+)\s*(?:::)?\s*(\{|\*|[A-Za-z_]\w*)")
+
+
+def top_level_names(group: str) -> list[str]:
+    """First path segment of each entry of a `{...}` use-group body (nested groups skipped)."""
+    names: list[str] = []
+    depth = 0
+    entry = ""
+    for ch in group + ",":
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            head = re.match(r"\s*(\*|[A-Za-z_]\w*)", entry)
+            if head:
+                names.append(head.group(1))
+            entry = ""
+            continue
+        if depth == 0 or ch not in "{}":
+            entry += ch if depth == 0 else ""
+    return names
+
+
+def crate_root_references(text: str, depth: int) -> list[tuple[int, str]]:
+    """Names a source file takes from its crate root, as (line, name).
+
+    `depth` is how many modules deep the file sits (`src/a.rs` is 1, `src/a/b.rs` is 2), so a
+    run of `super::` that climbs exactly that far lands on the crate root.
+    """
+    found: list[tuple[int, str]] = []
+    for hit in ROOTED_PATH.finditer(text):
+        anchor, head = hit.group(1), hit.group(2)
+        if anchor != "crate" and anchor.count("super") != depth:
+            continue
+        line_no = text.count("\n", 0, hit.start()) + 1
+        if head == "{":
+            close = hit.end()
+            nesting = 1
+            while close < len(text) and nesting:
+                nesting += {"{": 1, "}": -1}.get(text[close], 0)
+                close += 1
+            found += [(line_no, name) for name in top_level_names(text[hit.end() : close - 1])]
+        else:
+            found.append((line_no, head))
+    return found
+
+
+def check_module_boundaries(policy: dict, meta: dict, errors: list[str]) -> None:
+    """Holds the modules inside each functional-core crate to their declared kind.
+
+    Cargo draws boundaries between crates; inside one, every module can see every other. This
+    restores the boundary: a `bounded` module may name only `vocabulary` modules, a
+    `vocabulary` module only other vocabulary, and only a `mediator` may name anything. A
+    module's own submodules are its own business.
+    """
+    fp_crates: list[str] = policy.get("fp", {}).get("crates", [])
+    declared: dict = policy.get("modules", {})
+    packages = {p["name"]: p for p in meta["packages"] if p["id"] in set(meta["workspace_members"])}
+
+    for name in sorted(set(declared) - set(fp_crates)):
+        errors.append(f"{name}: [modules] entry for a crate that is not in [fp].crates")
+
+    for name in fp_crates:
+        pkg = packages.get(name)
+        if pkg is None:
+            continue
+        src = Path(pkg["manifest_path"]).parent / "src"
+        actual = {p.stem for p in src.glob("*.rs") if p.name != "lib.rs"}
+        actual |= {p.name for p in src.iterdir() if p.is_dir()}
+        rule: dict = declared.get(name, {})
+        for key in sorted(set(rule) - set(MODULE_KINDS)):
+            errors.append(f"{name}: [modules] has unknown kind '{key}'")
+        kind_of: dict[str, str] = {}
+        for kind in MODULE_KINDS:
+            for module in rule.get(kind, []):
+                if module in kind_of:
+                    errors.append(f"{name}: module '{module}' is listed under two kinds")
+                kind_of[module] = kind
+        for module in sorted(actual - set(kind_of)):
+            errors.append(
+                f"{name}: module '{module}' has no kind; list it under [modules.{name}] as"
+                " vocabulary, bounded or mediator"
+            )
+        for module in sorted(set(kind_of) - actual):
+            errors.append(f"{name}: [modules] lists '{module}', which is not a module of the crate")
+
+        vocabulary = {m for m, k in kind_of.items() if k == "vocabulary"}
+        for path in sorted(src.rglob("*.rs")):
+            parts = path.relative_to(src).with_suffix("").parts
+            if parts == ("lib",):
+                continue
+            module = parts[0]
+            kind = kind_of.get(module)
+            if kind is None or kind == "mediator":
+                continue
+            # `src/a.rs` and `src/a/mod.rs` are one module deep; `src/a/b.rs` is two.
+            depth = len(parts) - (1 if parts[-1] == "mod" else 0)
+            rel = path.relative_to(ROOT).as_posix()
+            text = strip_comments(path.read_text(encoding="utf-8"))
+            for line_no, target in crate_root_references(text, depth):
+                if target == module or target in vocabulary:
+                    continue
+                if target in kind_of:
+                    why = f"names sibling module '{target}' ({kind_of[target]})"
+                else:
+                    why = f"reaches for '{target}' through the crate root"
+                errors.append(
+                    f"{rel}:{line_no}: {kind} module '{module}' {why}; it may name only the"
+                    " crate's vocabulary modules (state the need as a value or trait and let a"
+                    " mediator fill it)"
+                )
+
+
+CRATE_KINDS = ("vocabulary", "domain", "mediator")
+
+
+def check_crate_kinds(policy: dict, errors: list[str]) -> None:
+    """The same taxonomy one level up: what each functional-core crate may depend on."""
+    fp: dict = policy.get("fp", {})
+    kinds: dict = fp.get("kinds", {})
+    declared: dict = policy["crates"]
+    kind_of: dict[str, str] = {}
+    for key in sorted(set(kinds) - set(CRATE_KINDS)):
+        errors.append(f"[fp.kinds] has unknown kind '{key}'")
+    for kind in CRATE_KINDS:
+        for name in kinds.get(kind, []):
+            if name in kind_of:
+                errors.append(f"{name}: listed under two kinds in [fp.kinds]")
+            kind_of[name] = kind
+    for name in sorted(set(fp.get("crates", [])) - set(kind_of)):
+        errors.append(f"{name}: functional-core crate has no kind in [fp.kinds]")
+    for name in sorted(set(kind_of) - set(fp.get("crates", []))):
+        errors.append(f"{name}: [fp.kinds] entry for a crate that is not in [fp].crates")
+    for name, kind in sorted(kind_of.items()):
+        if kind == "mediator":
+            continue
+        for dep in declared.get(name, {}).get("internal", []):
+            if kind_of.get(dep) != "vocabulary":
+                errors.append(
+                    f"{name}: {kind} crate depends on '{dep}' ({kind_of.get(dep, 'no kind')});"
+                    " it may depend only on vocabulary crates (state the need as a value or"
+                    " trait and let a mediator crate fill it)"
+                )
+
+
 def sync_fp_clippy(policy: dict, meta: dict) -> int:
     """Copies clippy-fp.toml into every functional-core crate as its clippy.toml."""
     packages = {p["name"]: p for p in meta["packages"]}
@@ -324,6 +473,8 @@ def main() -> int:
     resolved = cargo_metadata("--locked")
     check_graph(policy, manifests, resolved, errors)
     check_functional_core(policy, manifests, resolved, errors)
+    check_crate_kinds(policy, errors)
+    check_module_boundaries(policy, manifests, errors)
     check_file_sizes(policy, errors)
     if errors:
         print(f"architecture check failed ({len(errors)} violation(s)):", file=sys.stderr)
