@@ -1,0 +1,371 @@
+pub mod one_die_pond
+pub enum one_die_pond::CreatureKind
+pub one_die_pond::CreatureKind::Koi
+pub one_die_pond::CreatureKind::Lantern
+pub one_die_pond::CreatureKind::Leviathan
+pub one_die_pond::CreatureKind::Minnow
+pub one_die_pond::CreatureKind::Turtle
+pub enum one_die_pond::CreatureMood
+pub one_die_pond::CreatureMood::Basking
+pub one_die_pond::CreatureMood::Cruise
+pub one_die_pond::CreatureMood::Curious
+pub one_die_pond::CreatureMood::Feeding
+pub one_die_pond::CreatureMood::HappyWiggle
+pub one_die_pond::CreatureMood::Playful
+pub one_die_pond::CreatureMood::Reverence
+pub one_die_pond::CreatureMood::Scouting
+pub one_die_pond::CreatureMood::Sheltering
+pub one_die_pond::CreatureMood::Startled
+pub one_die_pond::CreatureMood::Summoned
+pub enum one_die_pond::EnvPropKind
+pub one_die_pond::EnvPropKind::GrottoArch
+pub one_die_pond::EnvPropKind::RiverBoulders
+pub one_die_pond::EnvPropKind::SteppedStones
+pub one_die_pond::EnvPropKind::SunkenDriftwood
+pub enum one_die_pond::FloraKind
+pub one_die_pond::FloraKind::Cattail
+pub one_die_pond::FloraKind::Eelgrass
+pub one_die_pond::FloraKind::Hornwort
+pub one_die_pond::FloraKind::Kelp
+pub one_die_pond::FloraKind::RiverFan
+pub one_die_pond::FloraKind::SporePod
+pub one_die_pond::FloraKind::WaterFern
+pub enum one_die_pond::MoteKind
+pub one_die_pond::MoteKind::BioSpore
+pub one_die_pond::MoteKind::PollenPetal
+pub one_die_pond::MoteKind::SiltSpeck
+pub enum one_die_pond::PondEvent
+pub one_die_pond::PondEvent::BasinAwakened
+pub one_die_pond::PondEvent::CreatureStartled
+pub one_die_pond::PondEvent::CreatureStartled::count: u8
+pub one_die_pond::PondEvent::DeepPresence
+pub one_die_pond::PondEvent::FoodEaten
+pub one_die_pond::PondEvent::FoodEaten::kind: one_die_pond::CreatureKind
+pub one_die_pond::PondEvent::FoodEaten::meals_eaten: u8
+pub one_die_pond::PondEvent::PondCallEcho
+pub one_die_pond::PondEvent::PondCallEcho::step: u8
+pub one_die_pond::PondEvent::RainDrop
+pub one_die_pond::PondEvent::RainDrop::pitch_norm: f32
+pub one_die_pond::PondEvent::RelicAwakened
+pub one_die_pond::PondEvent::RelicAwakened::total_awakened: u8
+pub one_die_pond::PondEvent::RelicSonarReply
+pub one_die_pond::PondEvent::RelicSonarReply::attuned_rite: one_die_pond::Rite
+pub one_die_pond::PondEvent::RitePerformed
+pub one_die_pond::PondEvent::RitePerformed::effect_count: u8
+pub one_die_pond::PondEvent::RitePerformed::rite: one_die_pond::Rite
+pub one_die_pond::PondEvent::UnderSurfaceNudge
+pub one_die_pond::PondEvent::UnderSurfaceNudge::is_leviathan: bool
+pub enum one_die_pond::RelicKind
+pub one_die_pond::RelicKind::SunkenGate
+pub one_die_pond::RelicKind::SunkenObelisk
+pub one_die_pond::RelicKind::TideDial
+pub enum one_die_pond::Rite
+pub one_die_pond::Rite::Current
+pub one_die_pond::Rite::DeepBell
+pub one_die_pond::Rite::Hearth
+pub one_die_pond::Rite::Offering
+pub one_die_pond::Rite::Rain
+pub one_die_pond::Rite::Window
+impl one_die_pond::Rite
+pub const one_die_pond::Rite::ALL: [Self; 6]
+pub struct one_die_pond::CreatureSnapshot
+pub one_die_pond::CreatureSnapshot::bank: f32
+pub one_die_pond::CreatureSnapshot::base_scale: f32
+pub one_die_pond::CreatureSnapshot::color_variant: f32
+pub one_die_pond::CreatureSnapshot::emerge: f32
+pub one_die_pond::CreatureSnapshot::growth: f32
+pub one_die_pond::CreatureSnapshot::heading: f32
+pub one_die_pond::CreatureSnapshot::id: u64
+pub one_die_pond::CreatureSnapshot::kind: one_die_pond::CreatureKind
+pub one_die_pond::CreatureSnapshot::mood: one_die_pond::CreatureMood
+pub one_die_pond::CreatureSnapshot::pitch: f32
+pub one_die_pond::CreatureSnapshot::pos: glam::f32::vec3::Vec3
+pub one_die_pond::CreatureSnapshot::pulse: f32
+pub one_die_pond::CreatureSnapshot::swim_phase: f32
+pub struct one_die_pond::DeepDrifter
+pub one_die_pond::DeepDrifter::active: bool
+pub one_die_pond::DeepDrifter::age: f32
+pub one_die_pond::DeepDrifter::announced: bool
+pub one_die_pond::DeepDrifter::cooldown: f32
+pub one_die_pond::DeepDrifter::heading: f32
+pub one_die_pond::DeepDrifter::max_age: f32
+pub one_die_pond::DeepDrifter::phase: f32
+pub one_die_pond::DeepDrifter::pos_xz: glam::f32::vec2::Vec2
+pub one_die_pond::DeepDrifter::presence: f32
+pub one_die_pond::DeepDrifter::reveal: f32
+pub one_die_pond::DeepDrifter::speed: f32
+impl core::default::Default for one_die_pond::DeepDrifter
+pub fn one_die_pond::DeepDrifter::default() -> Self
+pub struct one_die_pond::EnvProp
+pub one_die_pond::EnvProp::biome: one_die_terrain::BiomeKind
+pub one_die_pond::EnvProp::cell: (i32, i32)
+pub one_die_pond::EnvProp::kind: one_die_pond::EnvPropKind
+pub one_die_pond::EnvProp::pos_xz: glam::f32::vec2::Vec2
+pub one_die_pond::EnvProp::pulse: f32
+pub one_die_pond::EnvProp::scale: f32
+pub one_die_pond::EnvProp::yaw: f32
+pub struct one_die_pond::Floater
+pub one_die_pond::Floater::position: glam::f32::vec3::Vec3
+pub one_die_pond::Floater::resting: bool
+pub one_die_pond::Floater::speed: f32
+impl one_die_pond::Floater
+pub const fn one_die_pond::Floater::xz(self) -> glam::f32::vec2::Vec2
+pub struct one_die_pond::FoodPellet
+pub one_die_pond::FoodPellet::active: bool
+pub one_die_pond::FoodPellet::age: f32
+pub one_die_pond::FoodPellet::max_age: f32
+pub one_die_pond::FoodPellet::pos: glam::f32::vec3::Vec3
+pub one_die_pond::FoodPellet::pulse: f32
+pub one_die_pond::FoodPellet::spin_seed: f32
+pub one_die_pond::FoodPellet::target_depth: f32
+pub one_die_pond::FoodPellet::vel: glam::f32::vec3::Vec3
+impl core::default::Default for one_die_pond::FoodPellet
+pub fn one_die_pond::FoodPellet::default() -> Self
+pub struct one_die_pond::HabitatSnapshot
+pub one_die_pond::HabitatSnapshot::biome: one_die_terrain::BiomeKind
+pub one_die_pond::HabitatSnapshot::bloom: f32
+pub one_die_pond::HabitatSnapshot::bob: f32
+pub one_die_pond::HabitatSnapshot::current_boost: f32
+pub one_die_pond::HabitatSnapshot::flora: one_die_pond::FloraKind
+pub one_die_pond::HabitatSnapshot::has_duckweed: bool
+pub one_die_pond::HabitatSnapshot::has_lily_pad: bool
+pub one_die_pond::HabitatSnapshot::kelp_offset_xz: glam::f32::vec2::Vec2
+pub one_die_pond::HabitatSnapshot::pos_xz: glam::f32::vec2::Vec2
+pub one_die_pond::HabitatSnapshot::pulse: f32
+pub one_die_pond::HabitatSnapshot::rise: f32
+pub one_die_pond::HabitatSnapshot::scale: f32
+pub one_die_pond::HabitatSnapshot::yaw: f32
+pub struct one_die_pond::PassingWave
+pub one_die_pond::PassingWave::age: f32
+pub one_die_pond::PassingWave::origin_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PassingWave::speed: f32
+pub struct one_die_pond::PondBubble
+pub one_die_pond::PondBubble::active: bool
+pub one_die_pond::PondBubble::age: f32
+pub one_die_pond::PondBubble::glass_cling: f32
+pub one_die_pond::PondBubble::pos: glam::f32::vec3::Vec3
+pub one_die_pond::PondBubble::radius: f32
+pub one_die_pond::PondBubble::rise_speed: f32
+pub one_die_pond::PondBubble::wobble_seed: f32
+pub struct one_die_pond::PondCreature
+pub one_die_pond::PondCreature::age: f32
+pub one_die_pond::PondCreature::bank: f32
+pub one_die_pond::PondCreature::base_scale: f32
+pub one_die_pond::PondCreature::color_variant: f32
+pub one_die_pond::PondCreature::curiosity_cooldown: f32
+pub one_die_pond::PondCreature::curiosity_elapsed: f32
+pub one_die_pond::PondCreature::emerge: f32
+pub one_die_pond::PondCreature::floater_affinity: f32
+pub one_die_pond::PondCreature::growth: f32
+pub one_die_pond::PondCreature::heading: f32
+pub one_die_pond::PondCreature::home_cell: (i32, i32)
+pub one_die_pond::PondCreature::home_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondCreature::id: u64
+pub one_die_pond::PondCreature::kind: one_die_pond::CreatureKind
+pub one_die_pond::PondCreature::meals_eaten: u8
+pub one_die_pond::PondCreature::mood: one_die_pond::CreatureMood
+pub one_die_pond::PondCreature::mood_timer: f32
+pub one_die_pond::PondCreature::nudge_cooldown: f32
+pub one_die_pond::PondCreature::pitch: f32
+pub one_die_pond::PondCreature::pos: glam::f32::vec3::Vec3
+pub one_die_pond::PondCreature::preferred_depth: f32
+pub one_die_pond::PondCreature::pulse: f32
+pub one_die_pond::PondCreature::startle_cooldown: f32
+pub one_die_pond::PondCreature::steering: one_die_pond::SteeringIntent
+pub one_die_pond::PondCreature::swim_phase: f32
+pub one_die_pond::PondCreature::vel: glam::f32::vec3::Vec3
+pub one_die_pond::PondCreature::wander_seed: f32
+impl one_die_pond::PondCreature
+pub const fn one_die_pond::PondCreature::base_cruise_speed(&self) -> f32
+pub const fn one_die_pond::PondCreature::cruise_comfort_radius(&self) -> f32
+pub fn one_die_pond::PondCreature::curiosity_cooldown_duration(&self) -> f32
+pub fn one_die_pond::PondCreature::curious_visit_duration(&self) -> f32
+pub fn one_die_pond::PondCreature::eat_radius(&self) -> f32
+pub fn one_die_pond::PondCreature::forward_xz(&self) -> glam::f32::vec2::Vec2
+pub const fn one_die_pond::PondCreature::home_leash_weight(&self) -> f32
+pub const fn one_die_pond::PondCreature::min_stillness_for_curiosity(&self) -> f32
+pub const fn one_die_pond::PondCreature::personal_radius(&self) -> f32
+pub const fn one_die_pond::PondCreature::turn_rate(&self) -> f32
+pub struct one_die_pond::PondHabitat
+pub one_die_pond::PondHabitat::age: f32
+pub one_die_pond::PondHabitat::biome: one_die_terrain::BiomeKind
+pub one_die_pond::PondHabitat::bloom: f32
+pub one_die_pond::PondHabitat::bob: f32
+pub one_die_pond::PondHabitat::bob_vel: f32
+pub one_die_pond::PondHabitat::cell: (i32, i32)
+pub one_die_pond::PondHabitat::flora: one_die_pond::FloraKind
+pub one_die_pond::PondHabitat::has_duckweed: bool
+pub one_die_pond::PondHabitat::has_lily_pad: bool
+pub one_die_pond::PondHabitat::kelp_offset_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondHabitat::pos_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondHabitat::pulse: f32
+pub one_die_pond::PondHabitat::rise: f32
+pub one_die_pond::PondHabitat::scale: f32
+pub one_die_pond::PondHabitat::yaw: f32
+pub struct one_die_pond::PondRipple
+pub one_die_pond::PondRipple::active: bool
+pub one_die_pond::PondRipple::age: f32
+pub one_die_pond::PondRipple::echo_count: u8
+pub one_die_pond::PondRipple::kind: u8
+pub one_die_pond::PondRipple::max_age: f32
+pub one_die_pond::PondRipple::origin_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondRipple::prev_radius: f32
+pub one_die_pond::PondRipple::speed: f32
+pub one_die_pond::PondRipple::strength: f32
+pub struct one_die_pond::PondSnapshot
+pub one_die_pond::PondSnapshot::active_basin: one_die_terrain::SpiralBasin
+pub one_die_pond::PondSnapshot::awakened_relic_count: u8
+pub one_die_pond::PondSnapshot::awe: f32
+pub one_die_pond::PondSnapshot::basin_awakening_pulse: f32
+pub one_die_pond::PondSnapshot::basin_eye_charge: f32
+pub one_die_pond::PondSnapshot::bubbles: [one_die_pond::PondBubble; 56]
+pub one_die_pond::PondSnapshot::calmness: f32
+pub one_die_pond::PondSnapshot::clarity_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondSnapshot::clarity_window: f32
+pub one_die_pond::PondSnapshot::creatures: alloc::vec::Vec<one_die_pond::CreatureSnapshot>
+pub one_die_pond::PondSnapshot::current_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondSnapshot::current_dir: glam::f32::vec2::Vec2
+pub one_die_pond::PondSnapshot::current_strength: f32
+pub one_die_pond::PondSnapshot::drifter: one_die_pond::DeepDrifter
+pub one_die_pond::PondSnapshot::env_props: alloc::vec::Vec<one_die_pond::EnvProp>
+pub one_die_pond::PondSnapshot::feeding_excitement: f32
+pub one_die_pond::PondSnapshot::habitats: alloc::vec::Vec<one_die_pond::HabitatSnapshot>
+pub one_die_pond::PondSnapshot::hearth_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondSnapshot::hearth_glow: f32
+pub one_die_pond::PondSnapshot::local_richness_at_floater: f32
+pub one_die_pond::PondSnapshot::motes: [one_die_pond::WaterMote; 96]
+pub one_die_pond::PondSnapshot::mystery_resonance: f32
+pub one_die_pond::PondSnapshot::pellets: [one_die_pond::FoodPellet; 24]
+pub one_die_pond::PondSnapshot::pond_ripples: [one_die_pond::PondRipple; 16]
+pub one_die_pond::PondSnapshot::rain_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondSnapshot::rain_timer: f32
+pub one_die_pond::PondSnapshot::relics: alloc::vec::Vec<one_die_pond::SunkenRelic>
+pub one_die_pond::PondSnapshot::resonance_pulse: f32
+pub one_die_pond::PondSnapshot::total_creations: u64
+pub struct one_die_pond::PondState
+pub one_die_pond::PondState::active_basin: one_die_terrain::SpiralBasin
+pub one_die_pond::PondState::awakened_basins: alloc::vec::Vec<u64>
+pub one_die_pond::PondState::awakened_relic_count: u8
+pub one_die_pond::PondState::awakened_relics: alloc::vec::Vec<u64>
+pub one_die_pond::PondState::awe: f32
+pub one_die_pond::PondState::basin_awakening_pulse: f32
+pub one_die_pond::PondState::basin_bubble_timer: f32
+pub one_die_pond::PondState::basin_eye_charge: f32
+pub one_die_pond::PondState::behavior_dirty: bool
+pub one_die_pond::PondState::bubble_cursor: usize
+pub one_die_pond::PondState::bubbles: [one_die_pond::PondBubble; 56]
+pub one_die_pond::PondState::calmness: f32
+pub one_die_pond::PondState::clarity_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondState::clarity_window: f32
+pub one_die_pond::PondState::creatures: alloc::vec::Vec<one_die_pond::PondCreature>
+pub one_die_pond::PondState::current_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondState::current_dir: glam::f32::vec2::Vec2
+pub one_die_pond::PondState::current_strength: f32
+pub one_die_pond::PondState::drifter: one_die_pond::DeepDrifter
+pub one_die_pond::PondState::env_props: alloc::vec::Vec<one_die_pond::EnvProp>
+pub one_die_pond::PondState::feeding_excitement: f32
+pub one_die_pond::PondState::floater_still_time: f32
+pub one_die_pond::PondState::habitats: alloc::vec::Vec<one_die_pond::PondHabitat>
+pub one_die_pond::PondState::hearth_bubble_accum: f32
+pub one_die_pond::PondState::hearth_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondState::hearth_glow: f32
+pub one_die_pond::PondState::last_tap_time_sec: f64
+pub one_die_pond::PondState::motes: [one_die_pond::WaterMote; 96]
+pub one_die_pond::PondState::mystery_resonance: f32
+pub one_die_pond::PondState::next_creature_id: u64
+pub one_die_pond::PondState::pellet_cursor: usize
+pub one_die_pond::PondState::pellets: [one_die_pond::FoodPellet; 24]
+pub one_die_pond::PondState::pond_ripples: [one_die_pond::PondRipple; 16]
+pub one_die_pond::PondState::populated_cells: alloc::vec::Vec<(i32, i32)>
+pub one_die_pond::PondState::prng_state: u64
+pub one_die_pond::PondState::rain_center_xz: glam::f32::vec2::Vec2
+pub one_die_pond::PondState::rain_drop_accum: f32
+pub one_die_pond::PondState::rain_timer: f32
+pub one_die_pond::PondState::relic_bubble_timer: f32
+pub one_die_pond::PondState::relics: alloc::vec::Vec<one_die_pond::SunkenRelic>
+pub one_die_pond::PondState::resonance_pulse: f32
+pub one_die_pond::PondState::ripple_cursor: usize
+pub one_die_pond::PondState::total_creations: u64
+pub one_die_pond::PondState::under_nudge_tilt: glam::f32::vec2::Vec2
+pub one_die_pond::PondState::under_nudge_tilt_vel: glam::f32::vec2::Vec2
+pub one_die_pond::PondState::under_nudge_vel_y: f32
+pub one_die_pond::PondState::under_nudge_y: f32
+impl one_die_pond::PondState
+pub fn one_die_pond::PondState::active_pellet_count(&self) -> usize
+pub fn one_die_pond::PondState::barren(u64) -> Self
+pub const fn one_die_pond::PondState::calmness(&self) -> f32
+pub fn one_die_pond::PondState::floater_drift(&self, glam::f32::vec2::Vec2) -> glam::f32::vec2::Vec2
+pub fn one_die_pond::PondState::habitat_current_boost(&self, glam::f32::vec2::Vec2) -> f32
+pub fn one_die_pond::PondState::local_richness(&self, glam::f32::vec2::Vec2) -> f32
+pub fn one_die_pond::PondState::new() -> Self
+pub fn one_die_pond::PondState::on_tap(self, f64) -> Self
+pub fn one_die_pond::PondState::portal_current_flow(&self, glam::f32::vec2::Vec2) -> glam::f32::vec2::Vec2
+pub fn one_die_pond::PondState::step_under_nudge_spring(self, f32) -> Self
+pub fn one_die_pond::PondState::thermal_updraft_at(&self, glam::f32::vec2::Vec2) -> f32
+pub const fn one_die_pond::PondState::under_nudge_lift(&self) -> f32
+pub const fn one_die_pond::PondState::under_nudge_tilt(&self) -> glam::f32::vec2::Vec2
+pub fn one_die_pond::PondState::with_seed(u64) -> Self
+impl one_die_pond::PondState
+pub fn one_die_pond::PondState::on_surface_impact(self, glam::f32::vec3::Vec3, f32) -> (Self, alloc::vec::Vec<one_die_pond::PondEvent>)
+pub fn one_die_pond::PondState::perform_rite(self, one_die_pond::RiteCall, f32) -> (Self, alloc::vec::Vec<one_die_pond::PondEvent>)
+impl one_die_pond::PondState
+pub fn one_die_pond::PondState::snapshot(&self, glam::f32::vec2::Vec2) -> one_die_pond::PondSnapshot
+impl one_die_pond::PondState
+pub fn one_die_pond::PondState::step_behavior(self, one_die_pond::Floater, f32) -> Self
+impl one_die_pond::PondState
+pub fn one_die_pond::PondState::step_kinematics(self, f32, one_die_pond::Floater, f32, &[one_die_pond::PassingWave]) -> (Self, alloc::vec::Vec<one_die_pond::PondEvent>)
+impl one_die_pond::PondState
+pub fn one_die_pond::PondState::step_passes(self, one_die_kernel::time::SimTick, one_die_pond::Floater, &[one_die_pond::PassingWave]) -> (Self, alloc::vec::Vec<one_die_pond::PondEvent>)
+impl core::default::Default for one_die_pond::PondState
+pub fn one_die_pond::PondState::default() -> Self
+pub struct one_die_pond::RiteCall
+pub one_die_pond::RiteCall::at: glam::f32::vec3::Vec3
+pub one_die_pond::RiteCall::heading: glam::f32::vec2::Vec2
+pub one_die_pond::RiteCall::resonant: bool
+pub one_die_pond::RiteCall::rite: one_die_pond::Rite
+pub one_die_pond::RiteCall::yaw: f32
+pub struct one_die_pond::SteeringIntent
+pub one_die_pond::SteeringIntent::desired_dir: glam::f32::vec2::Vec2
+pub one_die_pond::SteeringIntent::desired_speed: f32
+pub one_die_pond::SteeringIntent::target_pellet: core::option::Option<usize>
+pub one_die_pond::SteeringIntent::target_y: f32
+pub struct one_die_pond::SunkenRelic
+pub one_die_pond::SunkenRelic::attuned_rite: one_die_pond::Rite
+pub one_die_pond::SunkenRelic::awake_glow: f32
+pub one_die_pond::SunkenRelic::awakened: bool
+pub one_die_pond::SunkenRelic::cell: (i32, i32)
+pub one_die_pond::SunkenRelic::id: u64
+pub one_die_pond::SunkenRelic::kind: one_die_pond::RelicKind
+pub one_die_pond::SunkenRelic::pos_xz: glam::f32::vec2::Vec2
+pub one_die_pond::SunkenRelic::pulse: f32
+pub one_die_pond::SunkenRelic::reveal: f32
+pub one_die_pond::SunkenRelic::scale: f32
+pub one_die_pond::SunkenRelic::stillness_charge: f32
+pub one_die_pond::SunkenRelic::yaw: f32
+pub struct one_die_pond::WaterMote
+pub one_die_pond::WaterMote::active: bool
+pub one_die_pond::WaterMote::age: f32
+pub one_die_pond::WaterMote::base_scale: f32
+pub one_die_pond::WaterMote::drift_seed: f32
+pub one_die_pond::WaterMote::kind: one_die_pond::MoteKind
+pub one_die_pond::WaterMote::max_age: f32
+pub one_die_pond::WaterMote::pos: glam::f32::vec3::Vec3
+pub one_die_pond::WaterMote::pulse: f32
+pub one_die_pond::WaterMote::vel: glam::f32::vec3::Vec3
+impl core::default::Default for one_die_pond::WaterMote
+pub fn one_die_pond::WaterMote::default() -> Self
+pub const one_die_pond::GLASS_PANE_Y: f32
+pub const one_die_pond::LILY_PAD_Y: f32
+pub const one_die_pond::MAX_BUBBLES: usize
+pub const one_die_pond::MAX_CREATURES: usize
+pub const one_die_pond::MAX_CURIOUS_VISITORS: usize
+pub const one_die_pond::MAX_ENV_PROPS: usize
+pub const one_die_pond::MAX_HABITATS: usize
+pub const one_die_pond::MAX_MOTES: usize
+pub const one_die_pond::MAX_PELLETS: usize
+pub const one_die_pond::MAX_POND_RIPPLES: usize
+pub const one_die_pond::MAX_RELICS: usize
+pub const one_die_pond::POND_BED_Y: f32
+pub const one_die_pond::POND_CALL_MAX_AGE: f32
+pub const one_die_pond::POND_CALL_SPEED: f32
+pub const one_die_pond::RAIN_DURATION: f32

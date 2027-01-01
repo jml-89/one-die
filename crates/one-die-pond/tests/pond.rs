@@ -752,3 +752,26 @@ fn deep_drifter_glides_beneath_calm_die_emits_presence_and_reveals_under_window(
         "Mirror Window should reveal the Deep Drifter's dorsal markings"
     );
 }
+
+#[test]
+fn a_barren_pond_is_a_blank_value_to_build_any_pond_from() {
+    // No stepping is needed to reach a state: write it down.
+    let pond = PondState {
+        calmness: 0.2,
+        hearth_glow: 1.0,
+        hearth_center_xz: Vec2::new(3.0, 0.0),
+        ..PondState::barren(1)
+    };
+    assert_eq!(pond.creatures.len(), 0);
+    assert!(pond.thermal_updraft_at(Vec2::new(3.0, 0.0)) > 0.95);
+
+    // The first behavior pass hydrates the native ecology around the floater.
+    let floater = Floater {
+        position: Vec3::new(0.0, 0.5, 0.0),
+        resting: true,
+        speed: 0.0,
+    };
+    let hydrated = pond.clone().step_behavior(floater, 0.0);
+    assert!(hydrated.creatures.len() > 3);
+    assert_eq!(hydrated, pond.step_behavior(floater, 0.0));
+}

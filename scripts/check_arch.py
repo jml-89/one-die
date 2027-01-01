@@ -225,11 +225,13 @@ def check_functional_core(
             )
 
         private_count = 0
+        private_sites: list[str] = []
         for path in sorted((crate_dir / "src").rglob("*.rs")):
             rel = path.relative_to(ROOT).as_posix()
             text = strip_comments(path.read_text(encoding="utf-8"))
             public, private = mut_signatures(text)
             private_count += len(private)
+            private_sites += [f"{rel}:{line_no} `{fn_name}`" for line_no, fn_name in private]
             for line_no, fn_name in public:
                 errors.append(
                     f"{rel}:{line_no}: public fn `{fn_name}` takes `&mut`"
@@ -248,7 +250,7 @@ def check_functional_core(
         if private_count > ceiling:
             errors.append(
                 f"{name}: {private_count} crate-private fn(s) take `&mut`, over its ceiling of"
-                f" {ceiling} (return the new value instead)"
+                f" {ceiling} (return the new value instead): " + ", ".join(private_sites)
             )
         elif private_count < ceiling:
             errors.append(

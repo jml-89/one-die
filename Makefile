@@ -1,12 +1,12 @@
-.PHONY: help setup ci check arch purity deny fp-sync golden fmt fmt-check test clippy clippy-native clippy-wasm doc build serve
+.PHONY: help setup ci check arch purity deny api api-update unsafe-report fp-sync golden fmt fmt-check test clippy clippy-native clippy-wasm doc build serve
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-15s %s\n", $$1, $$2}'
 
-setup: ## Install local CI prerequisites (rustfmt, clippy, targets, trunk, cargo-hack, cargo-deny)
+setup: ## Install local CI prerequisites (rustfmt, clippy, targets, trunk, cargo-hack, cargo-deny, cargo-public-api)
 	@./scripts/ci.sh setup
 
-ci: ## Run full remote CI suite locally (arch, purity, deny, fmt-check, test, clippy, doc, release build)
+ci: ## Run full remote CI suite locally (arch, purity, deny, api, fmt-check, test, clippy, doc, release build)
 	@./scripts/ci.sh all
 
 check: ## Run all format, test, Clippy, and rustdoc checks without the release WASM build
@@ -20,6 +20,15 @@ purity: ## Build each functional-core crate alone for a target without std (CI s
 
 deny: ## Check dependency features, sources and advisories with cargo-deny (CI step)
 	@./scripts/ci.sh deny
+
+api: ## Check each functional-core crate's public API against api/<crate>.txt (CI step)
+	@./scripts/ci.sh api
+
+api-update: ## Rewrite api/<crate>.txt from the current public API
+	@./scripts/ci.sh api-update
+
+unsafe-report: ## Report unsafe usage beneath the functional core (cargo-geiger; not part of CI)
+	@./scripts/ci.sh unsafe-report
 
 fp-sync: ## Copy clippy-fp.toml into every functional-core crate as its clippy.toml
 	@./scripts/ci.sh fp-sync

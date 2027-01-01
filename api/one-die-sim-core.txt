@@ -1,0 +1,100 @@
+pub mod one_die_sim_core
+pub use one_die_sim_core::BiomeKind
+pub use one_die_sim_core::CreatureKind
+pub use one_die_sim_core::CreatureMood
+pub use one_die_sim_core::CreatureSnapshot
+pub use one_die_sim_core::DIE_HALF_SIZE
+pub use one_die_sim_core::DeepDrifter
+pub use one_die_sim_core::DieSnapshot
+pub use one_die_sim_core::EnvProp
+pub use one_die_sim_core::EnvPropKind
+pub use one_die_sim_core::FixedStepDriver
+pub use one_die_sim_core::FloraKind
+pub use one_die_sim_core::FoodPellet
+pub use one_die_sim_core::HabitatSnapshot
+pub use one_die_sim_core::ImpactEvent
+pub use one_die_sim_core::InkRipple
+pub use one_die_sim_core::LILY_PAD_Y
+pub use one_die_sim_core::MAX_BUBBLES
+pub use one_die_sim_core::MAX_MOTES
+pub use one_die_sim_core::MAX_PELLETS
+pub use one_die_sim_core::MAX_POND_RIPPLES
+pub use one_die_sim_core::MAX_RIPPLES
+pub use one_die_sim_core::MAX_TAP_WAVES
+pub use one_die_sim_core::MoteKind
+pub use one_die_sim_core::PondBubble
+pub use one_die_sim_core::PondEvent
+pub use one_die_sim_core::PondRipple
+pub use one_die_sim_core::PondSnapshot
+pub use one_die_sim_core::RAIN_DURATION
+pub use one_die_sim_core::RelicKind
+pub use one_die_sim_core::RenderAlpha
+pub use one_die_sim_core::Rite
+pub use one_die_sim_core::SettleEvent
+pub use one_die_sim_core::SimTick
+pub use one_die_sim_core::SpiralBasin
+pub use one_die_sim_core::SunkenRelic
+pub use one_die_sim_core::TAP_WAVE_SPEED
+pub use one_die_sim_core::TapWave
+pub use one_die_sim_core::TossFeedback
+pub use one_die_sim_core::WaterMote
+pub use one_die_sim_core::WaterSkinSnapshot
+pub use one_die_sim_core::bed_gradient
+pub use one_die_sim_core::bed_y
+pub use one_die_sim_core::biome_climate
+pub use one_die_sim_core::depth_norm
+pub use one_die_sim_core::nearest_basin
+pub use one_die_sim_core::surface_height
+pub use one_die_sim_core::surface_height_with_basin
+pub enum one_die_sim_core::ResonanceAxis
+pub one_die_sim_core::ResonanceAxis::CurrentWindow
+pub one_die_sim_core::ResonanceAxis::OfferingDeepBell
+pub one_die_sim_core::ResonanceAxis::RainHearth
+pub enum one_die_sim_core::SimCommand
+pub one_die_sim_core::SimCommand::Roll
+pub one_die_sim_core::SimCommand::Roll::tap_world_dir: core::option::Option<glam::f32::vec2::Vec2>
+pub one_die_sim_core::SimCommand::TapDie
+pub one_die_sim_core::SimCommand::TapDie::world_normal: glam::f32::vec3::Vec3
+pub one_die_sim_core::SimCommand::TapDie::world_point: glam::f32::vec3::Vec3
+pub one_die_sim_core::SimCommand::TapWaterSkin
+pub one_die_sim_core::SimCommand::TapWaterSkin::world_xz: glam::f32::vec2::Vec2
+pub enum one_die_sim_core::SimEvent
+pub one_die_sim_core::SimEvent::Impact(one_die_die::types::ImpactEvent)
+pub one_die_sim_core::SimEvent::Pond(one_die_pond::events::PondEvent)
+pub one_die_sim_core::SimEvent::Resonance(one_die_sim_core::ResonanceAxis)
+pub one_die_sim_core::SimEvent::Settled(one_die_die::types::SettleEvent)
+pub one_die_sim_core::SimEvent::Toss(one_die_die::types::TossFeedback)
+pub one_die_sim_core::SimEvent::WaterSkinTap
+pub one_die_sim_core::SimEvent::WaterSkinTap::depth_norm: f32
+pub struct one_die_sim_core::Portal
+pub one_die_sim_core::Portal::last_rite: core::option::Option<one_die_pond::rite::Rite>
+impl one_die_sim_core::Portal
+pub const fn one_die_sim_core::Portal::snapshot(self) -> one_die_sim_core::PortalSnapshot
+pub fn one_die_sim_core::Portal::transmit(self, u8) -> (Self, core::option::Option<one_die_sim_core::Transmission>)
+pub struct one_die_sim_core::PortalSnapshot
+pub one_die_sim_core::PortalSnapshot::last_rite: core::option::Option<one_die_pond::rite::Rite>
+pub struct one_die_sim_core::SimSnapshot
+pub one_die_sim_core::SimSnapshot::die: one_die_die::snapshot::DieSnapshot
+pub one_die_sim_core::SimSnapshot::pond: one_die_pond::snapshot::PondSnapshot
+pub one_die_sim_core::SimSnapshot::portal: one_die_sim_core::PortalSnapshot
+pub one_die_sim_core::SimSnapshot::sim_time_sec: f64
+pub one_die_sim_core::SimSnapshot::surface: one_die_surface::skin::WaterSkinSnapshot
+pub one_die_sim_core::SimSnapshot::tick: one_die_kernel::time::SimTick
+pub struct one_die_sim_core::Transmission
+pub one_die_sim_core::Transmission::pushback_jolt: f32
+pub one_die_sim_core::Transmission::resonance: core::option::Option<one_die_sim_core::ResonanceAxis>
+pub one_die_sim_core::Transmission::rite: one_die_pond::rite::Rite
+pub struct one_die_sim_core::World
+pub one_die_sim_core::World::die: one_die_die::physics::DiePhysics
+pub one_die_sim_core::World::pond: one_die_pond::state::PondState
+pub one_die_sim_core::World::portal: one_die_sim_core::Portal
+pub one_die_sim_core::World::surface: one_die_surface::skin::WaterSkin
+pub one_die_sim_core::World::tick: one_die_kernel::time::SimTick
+impl one_die_sim_core::World
+pub fn one_die_sim_core::World::floater(&self) -> one_die_pond::rite::Floater
+pub fn one_die_sim_core::World::snapshot(&self) -> one_die_sim_core::SimSnapshot
+pub fn one_die_sim_core::World::step(self, &[one_die_sim_core::SimCommand]) -> (Self, alloc::vec::Vec<one_die_sim_core::SimEvent>)
+pub fn one_die_sim_core::World::with_seed(u64) -> Self
+pub fn one_die_sim_core::World::with_seeds(u64, u64) -> Self
+pub const fn one_die_sim_core::face_of_rite(one_die_pond::rite::Rite) -> u8
+pub const fn one_die_sim_core::rite_of_face(u8) -> core::option::Option<one_die_pond::rite::Rite>

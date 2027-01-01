@@ -11,10 +11,12 @@ Too many dice-based roguelikes bury the object itself under rules, pools, counte
 ## Architecture
 
 - **Zero TypeScript, zero hand-written JavaScript.** Built and bundled directly from Rust via [Trunk](https://trunkrs.dev/) (`wasm-bindgen` + `web-sys` + `glam` + `getrandom`).
-- **14-Crate Bounded-Context Workspace (Cargo-Enforced, CI-Checked).** The allowed dependency graph, layer rules, purity constraints, and a per-file line budget live in [`architecture.toml`](architecture.toml) and are enforced by `make arch` ([`scripts/check_arch.py`](scripts/check_arch.py)) on every CI run:
+- **15-Crate Bounded-Context Workspace (Cargo-Enforced, CI-Checked).** The allowed dependency graph, layer rules, purity constraints, and a per-file line budget live in [`architecture.toml`](architecture.toml) and are enforced by `make arch` ([`scripts/check_arch.py`](scripts/check_arch.py)) on every CI run:
   - *Shared kernel* — **[`one-die-kernel`](crates/one-die-kernel)** (multi-rate `120 / 60 / 15 Hz` time kernel, seeded RNG, canonical die geometry) and **[`one-die-terrain`](crates/one-die-terrain)** (stateless bathymetry, Spiral Basins, biomes, water-skin surface and flow fields).
-  - *Domain contexts* — **[`one-die-die`](crates/one-die-die)** (rigid-body die physics at 120 Hz with a fixed 3-substep / 360 Hz contact solver), **[`one-die-surface`](crates/one-die-surface)** (the water-skin between them: taps, travelling tap waves, ink ripples), and **[`one-die-pond`](crates/one-die-pond)** (autonomous ecology, rites, relics, and mystery). They never depend on each other, keep their live state private, and each publish an immutable snapshot plus events. The pond does not know what a die face is: it sees a floater on its water-skin and is asked to perform rites.
-  - *Simulation façade* — **[`one-die-sim`](crates/one-die-sim)** is the only crate where die, water-skin, and pond meet, and it owns the portal rule between them (which face calls for which rite, opposite-face resonance, pushback). World-space `SimCommand`s in; `SimEvent`s and double-buffered `SimSnapshot`s out; real-time `FixedStepDriver` accumulation or headless mock-clock time zooming (`advance_ticks` / `advance_seconds`).
+  - *Domain contexts* — **[`one-die-die`](crates/one-die-die)** (rigid-body die physics at 120 Hz with a fixed 3-substep / 360 Hz contact solver), **[`one-die-surface`](crates/one-die-surface)** (the water-skin between them: taps, travelling tap waves, ink ripples), and **[`one-die-pond`](crates/one-die-pond)** (autonomous ecology, rites, relics, and mystery). They never depend on each other. Each describes its context as a plain value and pure operations on it (state in, new state and events out), and publishes an immutable snapshot. The pond does not know what a die face is: it sees a floater on its water-skin and is asked to perform rites.
+  - *Pure mediator* — **[`one-die-sim-core`](crates/one-die-sim-core)** is the only crate where die, water-skin, and pond meet, and it owns the portal rule between them (which face calls for which rite, opposite-face resonance, pushback). The whole domain is one `World` value and one function, `World::step(commands) -> (World, events)`.
+  - *Functional core, hard-enforced* — the two kernel crates, the three contexts and the mediator are `#![no_std]`, forbid `unsafe`, expose no `&mut` in anything public, hold no statics or interior mutability, and keep their tests in `tests/` against the public API only. `make arch` checks those rules, `make purity` builds each crate alone for a target that has no `std`, and `make api` diffs each crate's public surface against a committed snapshot.
+  - *Simulation façade* — **[`one-die-sim`](crates/one-die-sim)** is the domain's one stateful shell and all that presentation may see. It holds the current `World`, queues world-space `SimCommand`s, calls the pure step, and hands out `SimEvent`s and double-buffered `SimSnapshot`s; real-time `FixedStepDriver` accumulation or headless mock-clock time zooming (`advance_ticks` / `advance_seconds`).
   - *Pure presentation contexts* (see the domain only through the façade) — **[`one-die-view`](crates/one-die-view)** (spring-damped cinema camera + screen-tap raycasting into commands), **[`one-die-scene`](crates/one-die-scene)** (snapshot interpolation into backend-agnostic `RenderFrame`s), **[`one-die-sound`](crates/one-die-sound)** (domain-event foley planning into `AudioCommand`s), and **[`one-die-meshes`](crates/one-die-meshes)** (procedural mesh authoring behind the `MeshKind` catalog).
   - *Headless application* — **[`one-die-app`](crates/one-die-app)** composes all of the above into one pure per-frame loop (`App::frame`: inputs + frame delta in, `RenderFrame` + `AudioCommand`s out), so the entire pipeline is natively testable, including a golden end-to-end trace.
   - *Browser adapters* (can never see the domain) — **[`one-die-render-webgl`](crates/one-die-render-webgl)** (3-pass WebGL2 living risograph renderer + GLSL shaders `shadow.*`, `scene.*`, `risograph.*`, with an independent wall-derived presentation clock for the ~7.5 fps paper/ink boil) and **[`one-die-audio-webaudio`](crates/one-die-audio-webaudio)** (thin `web_sys::AudioContext` executor, woken lazily after the first user gesture).
@@ -53,7 +55,7 @@ Then open `http://127.0.0.1:8080`. Tap or click anywhere (or press `Space` / `En
 
 ### Local CI, production build & tests
 
-Run the exact remote CI suite locally (formatting check, unit tests, strict native & wasm32 Clippy, rustdoc check, and release WASM build):
+Run the exact remote CI suite locally (architecture and purity checks, dependency policy, formatting check, tests, strict native & wasm32 Clippy, rustdoc check, and release WASM build):
 
 ```bash
 make ci      # or: ./scripts/ci.sh
@@ -62,7 +64,11 @@ make ci      # or: ./scripts/ci.sh
 You can also run individual steps (see `make help` or `./scripts/ci.sh --help`):
 
 ```bash
-make check   # arch, fmt-check, test, clippy (native + wasm32), doc
+make check   # arch, purity, deny, api, fmt-check, test, clippy (native + wasm32), doc
+make arch    # crate graph, layers, functional-core rules, file sizes
+make purity  # each pure crate alone, for a target with no std (cargo-hack)
+make deny    # dependency features, sources, advisories (cargo-deny)
+make api     # public API of each pure crate vs api/<crate>.txt (cargo-public-api)
 make fmt     # auto-format Rust code
 make test    # cargo test --locked
 make clippy  # native + wasm32 clippy (-D warnings)

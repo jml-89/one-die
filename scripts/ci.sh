@@ -15,13 +15,18 @@ Run remote CI suite operations locally (single source of truth shared with
 .github/workflows/ci.yml). With no arguments, runs the full CI suite (`all`).
 
 Commands:
-  all            Run full CI suite: arch, purity, deny, fmt-check, test, clippy-native,
+  all            Run full CI suite: arch, purity, deny, api, fmt-check, test, clippy-native,
                  clippy-wasm, doc, build
   check          Run fast checks (everything except release Trunk build)
   arch           Check crate boundaries, functional-core purity rules and file-size limits
                  against architecture.toml
   purity         Build each functional-core crate alone for a target without std (cargo-hack)
   deny           Check dependency features, sources and advisories (cargo-deny)
+  api            Check each functional-core crate's public API against api/<crate>.txt
+                 (cargo-public-api)
+  api-update     Rewrite api/<crate>.txt from the current public API
+  unsafe-report  Report which crates in the functional core's dependency tree forbid unsafe
+                 (cargo-geiger; informational, not part of CI)
   fp-sync        Copy clippy-fp.toml into every functional-core crate as its clippy.toml
   fmt            Format all Rust code with rustfmt
   fmt-check      Check formatting (cargo fmt --all -- --check)
@@ -31,7 +36,8 @@ Commands:
   clippy-wasm    Run Clippy for wasm32-unknown-unknown (--locked --all-features -D warnings)
   doc            Check rustdoc warnings on native and wasm32 targets
   build          Build release WASM bundle (trunk build --release)
-  setup          Install required Rust components, targets, trunk, cargo-hack and cargo-deny
+  setup          Install required Rust components, targets, trunk, cargo-hack, cargo-deny,
+                 cargo-public-api and the pinned nightly it reads rustdoc JSON with
   help           Show this help message
 EOF
 }
@@ -57,6 +63,11 @@ require_trunk() {
     exit 1
   fi
 }
+
+# cargo-public-api reads rustdoc's JSON output, which only a nightly toolchain emits and whose
+# format changes between nightlies. Pin one so the snapshots under api/ are reproducible; bump
+# it together with cargo-public-api and regenerate with `make api-update`.
+API_TOOLCHAIN="nightly-2027-01-01"
 
 # Target without `std` that the functional-core crates must build for ([fp] in architecture.toml).
 fp_target() {
@@ -138,6 +149,11 @@ run_setup() {
 
   install_cargo_tool hack
   install_cargo_tool deny
+  install_cargo_tool public-api
+  if command -v rustup >/dev/null 2>&1; then
+    step "Installing $API_TOOLCHAIN (rustdoc JSON for cargo-public-api)"
+    rustup toolchain install "$API_TOOLCHAIN" --profile minimal
+  fi
 }
 
 run_arch() {
@@ -169,6 +185,57 @@ run_deny() {
   require_cargo_tool deny
   step "Checking dependency features, sources and advisories (deny.toml)"
   cargo deny --locked check bans sources advisories
+}
+
+# Prints the public API of functional-core crate "$1", one item per line.
+public_api_of() {
+  cargo "+$API_TOOLCHAIN" public-api --package "$1" -sss
+}
+
+require_api_toolchain() {
+  require_cargo_tool public-api
+  if command -v rustup >/dev/null 2>&1; then
+    if ! rustup toolchain list | grep -q "^$API_TOOLCHAIN"; then
+      echo "error: toolchain '$API_TOOLCHAIN' is not installed." >&2
+      echo "hint: run './scripts/ci.sh setup' or 'rustup toolchain install $API_TOOLCHAIN --profile minimal'" >&2
+      exit 1
+    fi
+  fi
+}
+
+run_api() {
+  require_api_toolchain
+  step "Checking functional-core public APIs against api/"
+  local crate current status=0
+  current="$(mktemp)"
+  for crate in $(python3 scripts/check_arch.py --fp-crates); do
+    public_api_of "$crate" >"$current"
+    if ! diff -u "api/$crate.txt" "$current"; then
+      echo "error: the public API of $crate differs from api/$crate.txt." >&2
+      status=1
+    fi
+  done
+  rm -f "$current"
+  if [[ $status -ne 0 ]]; then
+    echo "hint: if the change above is intended, run 'make api-update' and commit the result." >&2
+    exit 1
+  fi
+}
+
+run_api_update() {
+  require_api_toolchain
+  step "Rewriting api/ from the current functional-core public APIs"
+  local crate
+  mkdir -p api
+  for crate in $(python3 scripts/check_arch.py --fp-crates); do
+    public_api_of "$crate" >"api/$crate.txt"
+  done
+}
+
+run_unsafe_report() {
+  require_cargo_tool geiger
+  step "Reporting unsafe usage beneath the functional core (informational)"
+  (cd crates/one-die-sim-core && cargo geiger --forbid-only)
 }
 
 run_fp_sync() {
@@ -222,6 +289,7 @@ run_command() {
       run_arch
       run_purity
       run_deny
+      run_api
       run_fmt_check
       run_test
       run_clippy_native
@@ -233,6 +301,7 @@ run_command() {
       run_arch
       run_purity
       run_deny
+      run_api
       run_fmt_check
       run_test
       run_clippy_native
@@ -247,6 +316,15 @@ run_command() {
       ;;
     deny)
       run_deny
+      ;;
+    api)
+      run_api
+      ;;
+    api-update)
+      run_api_update
+      ;;
+    unsafe-report)
+      run_unsafe_report
       ;;
     fp-sync)
       run_fp_sync
