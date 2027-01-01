@@ -7,7 +7,7 @@ description = "Web Audio procedural foley execution adapter for one-die."
 repository.workspace = true
 
 [dependencies]
-one-die-presentation = { path = "../one-die-presentation" }
+one-die-sound = { path = "../one-die-sound" }
 web-sys = { workspace = true, features = [
     "AudioContext",
     "AudioDestinationNode",

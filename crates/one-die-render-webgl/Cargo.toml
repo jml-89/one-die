@@ -7,7 +7,8 @@ description = "WebGL2 3-pass living risograph rendering adapter for one-die."
 repository.workspace = true
 
 [dependencies]
-one-die-presentation = { path = "../one-die-presentation" }
+one-die-meshes = { path = "../one-die-meshes" }
+one-die-scene = { path = "../one-die-scene" }
 wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
 web-sys = { workspace = true, features = [

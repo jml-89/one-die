@@ -1,0 +1,13 @@
+[package]
+name = "one-die-kernel"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Shared kernel for one-die: multi-rate time, deterministic RNG, canonical die geometry."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+
+[lints]
+workspace = true

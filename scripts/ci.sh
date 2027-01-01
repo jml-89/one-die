@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# The pure-Rust crates (no browser dependencies) are exactly the workspace `default-members`,
+# so plain `cargo test` / `cargo clippy` target them; scripts/check_arch.py keeps that list
+# equal to the pure layers declared in architecture.toml.
 usage() {
   cat <<'EOF'
 Usage: ./scripts/ci.sh [command ...]
@@ -12,8 +15,9 @@ Run remote CI suite operations locally (single source of truth shared with
 .github/workflows/ci.yml). With no arguments, runs the full CI suite (`all`).
 
 Commands:
-  all            Run full CI suite: fmt-check, test, clippy-native, clippy-wasm, doc, build
+  all            Run full CI suite: arch, fmt-check, test, clippy-native, clippy-wasm, doc, build
   check          Run fast checks (everything except release Trunk build)
+  arch           Check crate boundaries and file-size limits against architecture.toml
   fmt            Format all Rust code with rustfmt
   fmt-check      Check formatting (cargo fmt --all -- --check)
   test           Run unit tests (cargo test --locked)
@@ -103,6 +107,11 @@ run_setup() {
   fi
 }
 
+run_arch() {
+  step "Checking architecture policy (architecture.toml)"
+  python3 scripts/check_arch.py
+}
+
 run_fmt() {
   step "Formatting Rust code"
   cargo fmt --all
@@ -115,12 +124,12 @@ run_fmt_check() {
 
 run_test() {
   step "Running unit tests (pure-Rust crates)"
-  cargo test --locked -p one-die-sim -p one-die-presentation
+  cargo test --locked
 }
 
 run_clippy_native() {
-  step "Running Clippy (native: one-die-sim, one-die-presentation)"
-  cargo clippy --locked -p one-die-sim -p one-die-presentation --all-targets --all-features -- -D warnings
+  step "Running Clippy (native: pure-Rust crates)"
+  cargo clippy --locked --all-targets --all-features -- -D warnings
 }
 
 run_clippy_wasm() {
@@ -132,7 +141,7 @@ run_clippy_wasm() {
 run_doc() {
   require_wasm_target
   step "Checking rustdoc (native pure crates & wasm32 full workspace)"
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked -p one-die-sim -p one-die-presentation --no-deps --document-private-items
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
   RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items --target wasm32-unknown-unknown
 }
 
@@ -146,6 +155,7 @@ run_build() {
 run_command() {
   case "$1" in
     all|ci)
+      run_arch
       run_fmt_check
       run_test
       run_clippy_native
@@ -154,11 +164,15 @@ run_command() {
       run_build
       ;;
     check)
+      run_arch
       run_fmt_check
       run_test
       run_clippy_native
       run_clippy_wasm
       run_doc
+      ;;
+    arch)
+      run_arch
       ;;
     fmt)
       run_fmt

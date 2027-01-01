@@ -4,7 +4,7 @@ mod host;
 
 use wasm_bindgen::prelude::*;
 
-/// Initializes the WebGL2 canvas, Web Audio player, deterministic simulation, and
+/// Initializes the WebGL2 canvas, Web Audio player, headless application, and
 /// `requestAnimationFrame` loop.
 ///
 /// # Errors

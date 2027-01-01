@@ -3,11 +3,15 @@ name = "one-die-sim"
 version.workspace = true
 edition.workspace = true
 publish = false
-description = "Pure deterministic simulation domain and multi-rate time kernel for one-die."
+description = "Simulation session facade for one-die: commands in, events and snapshots out."
 repository.workspace = true
 
 [dependencies]
 glam = { workspace = true }
+one-die-kernel = { path = "../one-die-kernel" }
+one-die-terrain = { path = "../one-die-terrain" }
+one-die-die = { path = "../one-die-die" }
+one-die-pond = { path = "../one-die-pond" }
 
 [lints]
 workspace = true

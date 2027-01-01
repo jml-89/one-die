@@ -1,4 +1,4 @@
-.PHONY: help setup ci check fmt fmt-check test clippy clippy-native clippy-wasm doc build serve
+.PHONY: help setup ci check arch golden fmt fmt-check test clippy clippy-native clippy-wasm doc build serve
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -11,6 +11,12 @@ ci: ## Run full remote CI suite locally (fmt-check, test, clippy, doc, release b
 
 check: ## Run all format, test, Clippy, and rustdoc checks without the release WASM build
 	@./scripts/ci.sh check
+
+arch: ## Check crate boundaries and file-size limits against architecture.toml (CI step)
+	@./scripts/ci.sh arch
+
+golden: ## Prove a refactor is behavior-preserving vs a base ref (make golden BASE=origin/main)
+	@./scripts/golden.sh $(or $(BASE),origin/main)
 
 fmt: ## Auto-format all Rust code
 	@./scripts/ci.sh fmt

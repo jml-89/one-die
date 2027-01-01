@@ -1,0 +1,15 @@
+[package]
+name = "one-die-die"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Rigid-body die bounded context for one-die."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+one-die-kernel = { path = "../one-die-kernel" }
+one-die-terrain = { path = "../one-die-terrain" }
+
+[lints]
+workspace = true

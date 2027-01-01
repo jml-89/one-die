@@ -1,0 +1,117 @@
+# Enforced architecture policy for the `one-die` workspace.
+#
+# `scripts/check_arch.py` (run by `make arch` and CI) fails when reality drifts from this file:
+#
+# - every workspace crate must be declared here;
+# - a crate's direct dependencies must match its `internal` (workspace) and `external`
+#   (crates.io) lists exactly, so both new edges and stale allowances fail;
+# - no Rust source file may exceed `limits.max_lines` unless it is listed under
+#   `[limits.legacy]`, whose ceilings may only ever be lowered.
+#
+# Changing this file is changing the architecture: do it deliberately, in its own commit.
+
+# --- Shared kernel -------------------------------------------------------------------------
+[crates.one-die-kernel]
+layer = "domain"
+summary = "Multi-rate time kernel, deterministic RNG, canonical die geometry."
+internal = []
+external = ["glam"]
+
+[crates.one-die-terrain]
+layer = "domain"
+summary = "Stateless pond medium: bed, basins, biomes, water-skin surface and flow fields."
+internal = []
+external = ["glam"]
+
+# --- Bounded contexts (never depend on each other) -----------------------------------------
+[crates.one-die-die]
+layer = "domain"
+summary = "Rigid-body die physics, faces, toss/impact/settle, water-skin tap waves."
+internal = ["one-die-kernel", "one-die-terrain"]
+external = ["glam"]
+
+[crates.one-die-pond]
+layer = "domain"
+summary = "Pond ecology and portal/mystery rules beneath the water-skin."
+internal = ["one-die-kernel", "one-die-terrain"]
+external = ["glam"]
+
+# --- Application façade: the only crate allowed to mediate die <-> pond ---------------------
+[crates.one-die-sim]
+layer = "domain"
+summary = "Simulation session: commands, tick orchestration, events, snapshots."
+internal = ["one-die-kernel", "one-die-terrain", "one-die-die", "one-die-pond"]
+external = ["glam"]
+
+# --- Pure presentation contexts (see the domain only through `one-die-sim`) ------------------
+[crates.one-die-meshes]
+layer = "presentation"
+summary = "Procedural CPU mesh authoring and the mesh catalog."
+internal = ["one-die-kernel"]
+external = ["glam"]
+
+[crates.one-die-view]
+layer = "presentation"
+summary = "Camera, picking, and screen-tap -> SimCommand translation (inbound ACL)."
+internal = ["one-die-sim"]
+external = ["glam"]
+
+[crates.one-die-scene]
+layer = "presentation"
+summary = "Snapshot interpolation -> backend-agnostic RenderFrame (outbound render ACL)."
+internal = ["one-die-sim", "one-die-view", "one-die-meshes"]
+external = ["glam"]
+
+[crates.one-die-sound]
+layer = "presentation"
+summary = "SimEvent -> backend-agnostic AudioCommand planning (outbound audio ACL)."
+internal = ["one-die-sim"]
+external = ["glam"] # dev-dependency only: tests construct events carrying vectors
+
+# --- Headless application: the pure composition a host drives once per frame ---------------
+[crates.one-die-app]
+layer = "app"
+summary = "Inputs + frame delta -> RenderFrame + AudioCommands; no browser, fully testable."
+internal = ["one-die-sim", "one-die-view", "one-die-scene", "one-die-sound"]
+external = ["glam"]
+
+# --- Browser adapters (never see the domain) -------------------------------------------------
+[crates.one-die-render-webgl]
+layer = "adapter"
+summary = "WebGL2 risograph renderer executing RenderFrames."
+internal = ["one-die-scene", "one-die-meshes"]
+external = ["wasm-bindgen", "js-sys", "web-sys"]
+
+[crates.one-die-audio-webaudio]
+layer = "adapter"
+summary = "Web Audio executor for AudioCommands."
+internal = ["one-die-sound"]
+external = ["web-sys"]
+
+# --- Composition root ------------------------------------------------------------------------
+[crates.one-die-web]
+layer = "host"
+summary = "Trunk cdylib entrypoint: DOM, rAF clock, input queue, entropy seeding, wiring."
+internal = ["one-die-app", "one-die-render-webgl", "one-die-audio-webaudio"]
+external = ["glam", "getrandom", "wasm-bindgen", "js-sys", "web-sys", "console_error_panic_hook"]
+
+# Layers may only depend on layers listed here (in addition to the exact edges above), so a
+# future edit to the per-crate lists cannot quietly invert the architecture.
+[layers]
+domain = ["domain"]
+presentation = ["domain", "presentation"]
+app = ["domain", "presentation"]
+adapter = ["presentation"]
+host = ["app", "adapter"]
+
+# Crates that must stay free of any browser / host-entropy crate, even transitively.
+[purity]
+layers = ["domain", "presentation", "app"]
+forbidden = ["web-sys", "js-sys", "wasm-bindgen", "getrandom", "console_error_panic_hook"]
+
+[limits]
+# Hard ceiling for any `crates/**/*.rs` file (tests included).
+max_lines = 800
+
+# Grandfathered files with their current ceilings. Ratchet: lower or delete, never raise.
+[limits.legacy]

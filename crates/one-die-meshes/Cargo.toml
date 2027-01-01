@@ -1,0 +1,14 @@
+[package]
+name = "one-die-meshes"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Procedural CPU mesh authoring and mesh catalog for one-die."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+one-die-kernel = { path = "../one-die-kernel" }
+
+[lints]
+workspace = true

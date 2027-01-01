@@ -77,7 +77,7 @@ float organic_noise(vec2 p) {
     return n1 * 0.62 + n2 * 0.38;
 }
 
-// Exact match with `pond_field::bed_y_with_basin` for razor-sharp per-fragment terrace & channel normals.
+// Exact match with `one_die_terrain::bed_y_with_basin` for razor-sharp per-fragment terrace & channel normals.
 float eval_bed_y(vec2 wp, vec4 basin) {
     float warp_x = sin(wp.y * 0.125 + 0.6) * 1.85 + cos(wp.x * 0.082 - 1.3) * 1.15;
     float warp_z = cos(wp.x * 0.118 - 0.9) * 1.85 + sin(wp.y * 0.091 + 0.7) * 1.15;
@@ -137,7 +137,7 @@ vec3 eval_bed_normal(vec2 wp, vec4 basin) {
     return normalize(vec3(-(hx + rx), 1.0, -(hz + rz)));
 }
 
-// Exact match with `pond_field::biome_climate` so lakebed ground textures align with miniature biomes.
+// Exact match with `one_die_terrain::biome_climate` so lakebed ground textures align with miniature biomes.
 float eval_biome_climate(vec2 wp) {
     float wx = wp.x + sin(wp.y * 0.14 + 0.8) * 1.65;
     float wz = wp.y + cos(wp.x * 0.13 - 0.5) * 1.65;

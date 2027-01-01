@@ -5,3 +5,12 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-dbg-in-tests = true
 allow-print-in-tests = true
+
+# Determinism guard rails for the pure simulation: nothing may read a wall clock or iterate a
+# randomly seeded hash container. (No crate in this workspace needs either today.)
+disallowed-types = [
+    { path = "std::time::Instant", reason = "the domain runs on SimTick; hosts pass frame deltas in" },
+    { path = "std::time::SystemTime", reason = "the domain runs on SimTick; hosts pass frame deltas in" },
+    { path = "std::collections::HashMap", reason = "iteration order is randomized; use BTreeMap or a Vec to stay deterministic" },
+    { path = "std::collections::HashSet", reason = "iteration order is randomized; use BTreeSet or a Vec to stay deterministic" },
+]

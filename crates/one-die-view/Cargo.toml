@@ -1,0 +1,14 @@
+[package]
+name = "one-die-view"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Camera, picking, and tap-to-command translation for one-die (inbound ACL)."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+one-die-sim = { path = "../one-die-sim" }
+
+[lints]
+workspace = true

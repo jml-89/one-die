@@ -1,0 +1,16 @@
+[package]
+name = "one-die-scene"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Snapshot interpolation into backend-agnostic render frames for one-die (render ACL)."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+one-die-sim = { path = "../one-die-sim" }
+one-die-view = { path = "../one-die-view" }
+one-die-meshes = { path = "../one-die-meshes" }
+
+[lints]
+workspace = true

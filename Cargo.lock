@@ -86,19 +86,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
+name = "one-die-app"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-scene",
+ "one-die-sim",
+ "one-die-sound",
+ "one-die-view",
+]
+
+[[package]]
 name = "one-die-audio-webaudio"
 version = "0.1.0"
 dependencies = [
- "one-die-presentation",
+ "one-die-sound",
  "web-sys",
 ]
 
 [[package]]
-name = "one-die-presentation"
+name = "one-die-die"
 version = "0.1.0"
 dependencies = [
  "glam",
- "one-die-sim",
+ "one-die-kernel",
+ "one-die-terrain",
+]
+
+[[package]]
+name = "one-die-kernel"
+version = "0.1.0"
+dependencies = [
+ "glam",
+]
+
+[[package]]
+name = "one-die-meshes"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-kernel",
+]
+
+[[package]]
+name = "one-die-pond"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-kernel",
+ "one-die-terrain",
 ]
 
 [[package]]
@@ -106,9 +142,20 @@ name = "one-die-render-webgl"
 version = "0.1.0"
 dependencies = [
  "js-sys",
- "one-die-presentation",
+ "one-die-meshes",
+ "one-die-scene",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "one-die-scene"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-meshes",
+ "one-die-sim",
+ "one-die-view",
 ]
 
 [[package]]
@@ -116,6 +163,33 @@ name = "one-die-sim"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "one-die-die",
+ "one-die-kernel",
+ "one-die-pond",
+ "one-die-terrain",
+]
+
+[[package]]
+name = "one-die-sound"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-sim",
+]
+
+[[package]]
+name = "one-die-terrain"
+version = "0.1.0"
+dependencies = [
+ "glam",
+]
+
+[[package]]
+name = "one-die-view"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-sim",
 ]
 
 [[package]]
@@ -126,10 +200,9 @@ dependencies = [
  "getrandom",
  "glam",
  "js-sys",
+ "one-die-app",
  "one-die-audio-webaudio",
- "one-die-presentation",
  "one-die-render-webgl",
- "one-die-sim",
  "wasm-bindgen",
  "web-sys",
 ]

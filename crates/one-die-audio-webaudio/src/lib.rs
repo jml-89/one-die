@@ -1,13 +1,11 @@
 //! Web Audio execution adapter for `one-die`.
 //!
 //! Enforces the Sim <-> Audio ACL at the Cargo dependency level: this crate depends strictly on
-//! `one-die-presentation` and plays backend-agnostic [`AudioCommand`] batches on `AudioContext`.
+//! `one-die-sound` and plays backend-agnostic [`AudioCommand`] batches on `AudioContext`.
 
 use std::fmt;
 
-use one_die_presentation::{
-    AudioCommand, FilterKind, PitchSweepSpec, ToneSpec, WaterSwishSpec, Waveform,
-};
+use one_die_sound::{AudioCommand, FilterKind, PitchSweepSpec, ToneSpec, WaterSwishSpec, Waveform};
 use web_sys::{AudioContext, BiquadFilterType, OscillatorType};
 
 /// Thin `web_sys::AudioContext` executor for procedural foley batches.

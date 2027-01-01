@@ -1,14 +1,30 @@
 [workspace]
 members = [
+    "crates/one-die-kernel",
+    "crates/one-die-terrain",
+    "crates/one-die-die",
+    "crates/one-die-pond",
     "crates/one-die-sim",
-    "crates/one-die-presentation",
+    "crates/one-die-meshes",
+    "crates/one-die-view",
+    "crates/one-die-scene",
+    "crates/one-die-sound",
+    "crates/one-die-app",
     "crates/one-die-render-webgl",
     "crates/one-die-audio-webaudio",
     "crates/one-die-web",
 ]
 default-members = [
+    "crates/one-die-kernel",
+    "crates/one-die-terrain",
+    "crates/one-die-die",
+    "crates/one-die-pond",
     "crates/one-die-sim",
-    "crates/one-die-presentation",
+    "crates/one-die-meshes",
+    "crates/one-die-view",
+    "crates/one-die-scene",
+    "crates/one-die-sound",
+    "crates/one-die-app",
 ]
 resolver = "2"
 
