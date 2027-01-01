@@ -74,7 +74,7 @@ impl AudioPlanner {
             match event {
                 SimEvent::Toss(fb) => self.push_toss(fb.intensity, fb.spininess, &mut out),
                 SimEvent::WaterSkinTap { depth_norm } => {
-                    self.push_water_skin_tap(depth_norm, &mut out)
+                    self.push_water_skin_tap(depth_norm, &mut out);
                 }
                 SimEvent::Impact(ev) => self.push_impact(ev.intensity, ev.depth_norm, &mut out),
                 SimEvent::Settled(_) => {}
@@ -617,13 +617,13 @@ mod tests {
         })];
         let frame = 1.0 / 60.0;
 
-        assert!(!planner.plan_events(&nudge, frame).is_empty());
+        assert_eq!(planner.plan_events(&nudge, frame).len(), 1);
         // The creature keeps brushing the die every frame; the cue must not machine-gun.
         for _ in 0..60 {
             assert_eq!(planner.plan_events(&nudge, frame), []);
         }
         // After the spacing has elapsed it may sound again.
-        assert!(!planner.plan_events(&nudge, frame * 10.0).is_empty());
+        assert_eq!(planner.plan_events(&nudge, frame * 10.0).len(), 1);
 
         // Several meals inside one frame produce a single cue.
         let meals = [SimEvent::Pond(PondEvent::FoodEaten {

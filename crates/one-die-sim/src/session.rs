@@ -12,8 +12,8 @@ use std::collections::VecDeque;
 use glam::{Vec2, Vec3};
 
 use one_die_die::{
-    DiePhysics, DieSnapshot, ImpactEvent, SettleEvent, TossFeedback, WaterSkinEnv, WaveStrike,
-    DIE_FOOTPRINT_RADIUS,
+    DiePhysics, DieSnapshot, DieStepOutcome, ImpactEvent, SettleEvent, TossFeedback, WaterSkinEnv,
+    WaveStrike, DIE_FOOTPRINT_RADIUS,
 };
 use one_die_kernel::time::{
     FixedStepDriver, RenderAlpha, SimClock, SimTick, KINEMATICS_DT, PHYSICS_DT,
@@ -198,8 +198,32 @@ impl Simulation {
         let sim_time_f32 = tick.elapsed_sec_f32();
 
         // 1. Drain queued inbound domain commands deterministically at the start of the tick.
+        self.apply_commands(sim_time_f64, &mut events);
+
+        // 2. 120 Hz under-surface nudge spring, water-skin, and rigid-body die physics
+        //    (fixed 3 substeps = 360 Hz), then whatever the die's step sends through the portal.
+        let die_out = self.step_die_on_skin(sim_time_f32);
+        self.relay_die_outcome(die_out, sim_time_f32, &mut events);
+
+        // 3. 15 Hz AI behavior & ecology pass (or immediate refresh when a discrete event hit).
+        if tick.runs_behavior() || self.pond.take_behavior_dirty() {
+            self.pond.step_behavior(self.floater(), sim_time_f32);
+        }
+
+        // 4. 60 Hz continuous pond kinematics & timers pass.
+        if tick.runs_kinematics() {
+            self.step_pond_kinematics(sim_time_f32, &mut events);
+        }
+
+        self.curr_snapshot =
+            SimSnapshot::capture(tick, &self.die, &self.surface, self.portal, &self.pond);
+        events
+    }
+
+    /// Applies every queued command, in arrival order.
+    fn apply_commands(&mut self, sim_time_sec: f64, events: &mut Vec<SimEvent>) {
         while let Some(cmd) = self.pending_commands.pop_front() {
-            self.pond.on_tap(sim_time_f64);
+            self.pond.on_tap(sim_time_sec);
             match cmd {
                 SimCommand::Roll { tap_world_dir } => {
                     let launch = self.die.roll(tap_world_dir);
@@ -223,8 +247,10 @@ impl Simulation {
                 }
             }
         }
+    }
 
-        // 2. 120 Hz under-surface nudge spring + rigid-body die physics (fixed 3 substeps = 360 Hz).
+    /// Advances the water-skin and the die resting on it by one physics tick.
+    fn step_die_on_skin(&mut self, sim_time_f32: f32) -> DieStepOutcome {
         self.pond.step_under_nudge_spring(PHYSICS_DT);
         let die_pos = self.die.position();
         let die_xz = Vec2::new(die_pos.x, die_pos.z);
@@ -251,10 +277,19 @@ impl Simulation {
             })
             .collect();
         let die_out = self.die.step_fixed(PHYSICS_DT, env, &strikes);
-        for splash in die_out.splashes {
+        for &splash in &die_out.splashes {
             self.surface.splash(splash_on_skin(splash));
         }
+        die_out
+    }
 
+    /// Publishes what the die's step produced and carries it across the portal to the pond.
+    fn relay_die_outcome(
+        &mut self,
+        die_out: DieStepOutcome,
+        sim_time_f32: f32,
+        events: &mut Vec<SimEvent>,
+    ) {
         for toss in die_out.wave_tosses {
             events.push(SimEvent::Toss(toss));
         }
@@ -287,35 +322,26 @@ impl Simulation {
                 }
             }
         }
+    }
 
-        // 3. 15 Hz AI behavior & ecology pass (or immediate refresh when a discrete event hit).
-        if tick.runs_behavior() || self.pond.take_behavior_dirty() {
-            self.pond.step_behavior(self.floater(), sim_time_f32);
+    /// Runs the pond's `60 Hz` pass, showing it the tap waves travelling overhead.
+    fn step_pond_kinematics(&mut self, sim_time_f32: f32, events: &mut Vec<SimEvent>) {
+        self.passing_waves.clear();
+        self.passing_waves
+            .extend(self.surface.wave_fronts().iter().map(|front| PassingWave {
+                origin_xz: front.origin_xz,
+                age: front.age,
+                speed: front.speed,
+            }));
+        let w_evs = self.pond.step_kinematics(
+            KINEMATICS_DT,
+            self.floater(),
+            sim_time_f32,
+            &self.passing_waves,
+        );
+        for wev in w_evs {
+            events.push(SimEvent::Pond(wev));
         }
-
-        // 4. 60 Hz continuous pond kinematics & timers pass.
-        if tick.runs_kinematics() {
-            self.passing_waves.clear();
-            self.passing_waves
-                .extend(self.surface.wave_fronts().iter().map(|front| PassingWave {
-                    origin_xz: front.origin_xz,
-                    age: front.age,
-                    speed: front.speed,
-                }));
-            let w_evs = self.pond.step_kinematics(
-                KINEMATICS_DT,
-                self.floater(),
-                sim_time_f32,
-                &self.passing_waves,
-            );
-            for wev in w_evs {
-                events.push(SimEvent::Pond(wev));
-            }
-        }
-
-        self.curr_snapshot =
-            SimSnapshot::capture(tick, &self.die, &self.surface, self.portal, &self.pond);
-        events
     }
 
     /// The die as the pond sees it: something resting on, or tumbling over, its water-skin.

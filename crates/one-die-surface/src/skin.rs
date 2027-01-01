@@ -163,7 +163,7 @@ mod tests {
         for _ in 0..400 {
             assert_eq!(skin.step(DT, floater), []);
         }
-        assert!(skin.wave_fronts().is_empty());
+        assert_eq!(skin.wave_fronts(), []);
         assert!(skin.snapshot().tap_waves.iter().all(|w| !w.active));
     }
 
