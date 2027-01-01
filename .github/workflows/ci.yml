@@ -21,6 +21,9 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Check architecture policy
+        run: ./scripts/ci.sh arch
+
       - name: Check formatting
         run: ./scripts/ci.sh fmt-check
 

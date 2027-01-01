@@ -12,8 +12,9 @@ Run remote CI suite operations locally (single source of truth shared with
 .github/workflows/ci.yml). With no arguments, runs the full CI suite (`all`).
 
 Commands:
-  all            Run full CI suite: fmt-check, test, clippy-native, clippy-wasm, doc, build
+  all            Run full CI suite: arch, fmt-check, test, clippy-native, clippy-wasm, doc, build
   check          Run fast checks (everything except release Trunk build)
+  arch           Check crate boundaries and file-size limits against architecture.toml
   fmt            Format all Rust code with rustfmt
   fmt-check      Check formatting (cargo fmt --all -- --check)
   test           Run unit tests (cargo test --locked)
@@ -103,6 +104,11 @@ run_setup() {
   fi
 }
 
+run_arch() {
+  step "Checking architecture policy (architecture.toml)"
+  python3 scripts/check_arch.py
+}
+
 run_fmt() {
   step "Formatting Rust code"
   cargo fmt --all
@@ -146,6 +152,7 @@ run_build() {
 run_command() {
   case "$1" in
     all|ci)
+      run_arch
       run_fmt_check
       run_test
       run_clippy_native
@@ -154,11 +161,15 @@ run_command() {
       run_build
       ;;
     check)
+      run_arch
       run_fmt_check
       run_test
       run_clippy_native
       run_clippy_wasm
       run_doc
+      ;;
+    arch)
+      run_arch
       ;;
     fmt)
       run_fmt
