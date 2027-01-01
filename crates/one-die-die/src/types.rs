@@ -88,7 +88,7 @@ pub struct Launch {
 }
 
 /// Everything one fixed rigid-body physics step produced.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DieStepOutcome {
     pub impacts: Vec<ImpactEvent>,
     /// One entry per [`WaveStrike`] applied this step, in the order given.

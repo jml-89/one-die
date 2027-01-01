@@ -18,25 +18,39 @@ const FRICTION_MU: f32 = 0.54;
 const AIR_LINEAR_DAMP: f32 = 0.12;
 const AIR_ANGULAR_DAMP: f32 = 0.18;
 
+/// Draws a float in `[min, max)` from the generator a die value carries, leaving the advanced
+/// generator in that same local value.
+macro_rules! draw {
+    ($die:ident, $min:expr, $max:expr) => {{
+        let (value, rng) = $die.rng.range($min, $max);
+        $die.rng = rng;
+        value
+    }};
+}
+
 /// Rigid-body 3D die resting on and tumbling over the living water-skin.
-#[derive(Clone, Debug)]
+///
+/// This is the die's whole state as a plain value, generator included. Every operation
+/// consumes a die and returns the die that results, so the same die and the same inputs
+/// always produce the same outcome.
+#[derive(Clone, Debug, PartialEq)]
 pub struct DiePhysics {
-    pub(crate) position: Vec3,
-    pub(crate) velocity: Vec3,
-    pub(crate) orientation: Quat,
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub orientation: Quat,
     /// Flat settled orientation before living water-skin swell tilt is layered on top.
-    pub(crate) rest_base_orientation: Quat,
-    pub(crate) angular_velocity: Vec3,
-    pub(crate) is_resting: bool,
-    pub(crate) rest_timer: f32,
-    pub(crate) roll_count: u64,
+    pub rest_base_orientation: Quat,
+    pub angular_velocity: Vec3,
+    pub is_resting: bool,
+    pub rest_timer: f32,
+    pub roll_count: u64,
     /// Decaying 0..1 impact energy consumed by presentation (ink misregistration & camera tremor).
-    pub(crate) impact_jolt: f32,
+    pub impact_jolt: f32,
     /// Decaying 0..1 settle glow right after a roll finishes.
-    pub(crate) settle_pulse: f32,
+    pub settle_pulse: f32,
     /// Last significant horizontal heading of the die, used to orient directional pond effects.
-    pub(crate) last_travel_dir: Vec2,
-    pub(crate) rng: Rng,
+    pub last_travel_dir: Vec2,
+    pub rng: Rng,
 }
 
 impl DiePhysics {
@@ -87,24 +101,28 @@ impl DiePhysics {
 
     /// Launches the die with an energetic, unpredictable 3D tumble (used for keyboard Space/Enter).
     /// `tap_world_dir` optionally nudges the horizontal throw direction away from where the user tapped.
-    pub fn roll(&mut self, tap_world_dir: Option<Vec2>) -> Launch {
+    #[must_use]
+    pub fn roll(mut self, tap_world_dir: Option<Vec2>) -> (Self, Launch) {
         self.roll_count += 1;
         self.is_resting = false;
         self.rest_timer = 0.0;
         self.settle_pulse = 0.0;
 
-        let splash = self.make_splash(Vec2::new(self.position.x, self.position.z), 0.45);
+        let (splash, rng) =
+            make_splash(self.rng, Vec2::new(self.position.x, self.position.z), 0.45);
+        self.rng = rng;
         self.impact_jolt = (self.impact_jolt + 0.35).min(1.0);
 
-        let vy = self.rng.range(7.4, 9.6);
-        let rand_dir = self.random_unit_xz();
+        let vy = draw!(self, 7.4, 9.6);
+        let (rand_dir, rng) = random_unit_xz(self.rng);
+        self.rng = rng;
         let dir = match tap_world_dir {
             Some(d) if d.length_squared() > 0.02 => {
                 (d.normalize() * 0.65 + rand_dir * 0.35).normalize_or_zero()
             }
             _ => rand_dir,
         };
-        let horiz_speed = self.rng.range(2.1, 4.3);
+        let horiz_speed = draw!(self, 2.1, 4.3);
 
         self.velocity = Vec3::new(dir.x * horiz_speed, vy, dir.y * horiz_speed);
 
@@ -112,17 +130,21 @@ impl DiePhysics {
             self.position.y = DIE_HALF_SIZE + 0.02;
         }
 
-        let spin_axis = self.random_spin_axis();
-        let spin_speed = self.rng.range(12.5, 20.5);
+        let (spin_axis, rng) = random_spin_axis(self.rng);
+        self.rng = rng;
+        let spin_speed = draw!(self, 12.5, 20.5);
         self.angular_velocity = spin_axis * spin_speed;
 
-        Launch {
-            feedback: TossFeedback {
-                intensity: 0.72,
-                spininess: 0.5,
+        (
+            self,
+            Launch {
+                feedback: TossFeedback {
+                    intensity: 0.72,
+                    spininess: 0.5,
+                },
+                splash,
             },
-            splash,
-        }
+        )
     }
 
     /// Applies a physical, hit-point-sensitive impulse directly to the 3D die.
@@ -130,7 +152,8 @@ impl DiePhysics {
         clippy::too_many_lines,
         reason = "hit-zone impulse decomposition across top-face and side-face branches"
     )]
-    pub fn tap_die(&mut self, world_point: Vec3, world_normal: Vec3) -> Launch {
+    #[must_use]
+    pub fn tap_die(mut self, world_point: Vec3, world_normal: Vec3) -> (Self, Launch) {
         let was_resting = self.is_resting;
         self.roll_count += 1;
         self.is_resting = false;
@@ -143,11 +166,12 @@ impl DiePhysics {
         let eccentricity =
             (r_tan.length() / (DIE_HALF_SIZE * std::f32::consts::SQRT_2)).clamp(0.0, 1.0);
 
-        let rand_xz = self.random_unit_xz();
+        let (rand_xz, rng) = random_unit_xz(self.rng);
+        self.rng = rng;
         let rand_3d = Vec3::new(
-            self.rng.range(-1.0, 1.0),
-            self.rng.range(-0.7, 0.7),
-            self.rng.range(-1.0, 1.0),
+            draw!(self, -1.0, 1.0),
+            draw!(self, -0.7, 0.7),
+            draw!(self, -1.0, 1.0),
         )
         .normalize_or(Vec3::new(0.6, 0.3, 0.7).normalize());
 
@@ -162,8 +186,8 @@ impl DiePhysics {
             let user_weight = 0.25 + 0.65 * eccentricity;
             let horiz_dir =
                 (away_xz * user_weight + rand_xz * (1.0 - user_weight)).normalize_or(rand_xz);
-            let horiz_speed = (1.1 + 3.6 * eccentricity) * self.rng.range(0.90, 1.12);
-            let vy = (9.4 - 2.1 * eccentricity) * self.rng.range(0.94, 1.07);
+            let horiz_speed = (1.1 + 3.6 * eccentricity) * draw!(self, 0.90, 1.12);
+            let vy = (9.4 - 2.1 * eccentricity) * draw!(self, 0.94, 1.07);
 
             let roll_axis = Vec3::Y
                 .cross(Vec3::new(horiz_dir.x, 0.0, horiz_dir.y))
@@ -174,7 +198,7 @@ impl DiePhysics {
                 + rand_3d * (0.75 - 0.45 * eccentricity))
                 .normalize_or(roll_axis);
 
-            let spin_speed = (11.5 + 10.5 * eccentricity) * self.rng.range(0.92, 1.08);
+            let spin_speed = (11.5 + 10.5 * eccentricity) * draw!(self, 0.92, 1.08);
             let vel = Vec3::new(horiz_dir.x * horiz_speed, vy, horiz_dir.y * horiz_speed);
             let ang = spin_dir * spin_speed;
             let intensity = (0.68 + 0.24 * (1.0 - eccentricity * 0.4)).clamp(0.4, 1.0);
@@ -188,10 +212,10 @@ impl DiePhysics {
                 rand_xz
             };
             let horiz_dir = (push_xz * 0.86 + rand_xz * 0.14).normalize_or(push_xz);
-            let horiz_speed = (4.1 + 1.8 * eccentricity) * self.rng.range(0.92, 1.10);
+            let horiz_speed = (4.1 + 1.8 * eccentricity) * draw!(self, 0.92, 1.10);
 
             let low_scoop = (-r.y / DIE_HALF_SIZE).clamp(-1.0, 1.0) * 0.5 + 0.5;
-            let vy = (5.8 + 2.7 * low_scoop) * self.rng.range(0.93, 1.07);
+            let vy = (5.8 + 2.7 * low_scoop) * draw!(self, 0.93, 1.07);
 
             let impulse_dir = Vec3::new(horiz_dir.x, 0.30, horiz_dir.y).normalize();
             let lever_torque = r.cross(impulse_dir);
@@ -201,7 +225,7 @@ impl DiePhysics {
 
             let spin_dir =
                 (lever_torque * 1.95 + roll_axis * 0.55 + rand_3d * 0.24).normalize_or(roll_axis);
-            let spin_speed = (14.5 + 9.0 * eccentricity) * self.rng.range(0.92, 1.08);
+            let spin_speed = (14.5 + 9.0 * eccentricity) * draw!(self, 0.92, 1.08);
 
             let vel = Vec3::new(horiz_dir.x * horiz_speed, vy, horiz_dir.y * horiz_speed);
             let ang = spin_dir * spin_speed;
@@ -240,25 +264,31 @@ impl DiePhysics {
         }
 
         let stamp_xz = Vec2::new(self.position.x + r.x * 0.35, self.position.z + r.z * 0.35);
-        let splash = self.make_splash(stamp_xz, 0.38 + intensity * 0.35);
+        let (splash, rng) = make_splash(self.rng, stamp_xz, 0.38 + intensity * 0.35);
+        self.rng = rng;
         self.impact_jolt = (self.impact_jolt + 0.28 + intensity * 0.24).min(1.0);
 
-        Launch {
-            feedback: TossFeedback {
-                intensity,
-                spininess,
+        (
+            self,
+            Launch {
+                feedback: TossFeedback {
+                    intensity,
+                    spininess,
+                },
+                splash,
             },
-            splash,
-        }
+        )
     }
 
-    /// Adds a momentary impact jolt (for example when a settled portal face resonates).
-    pub fn add_impact_jolt(&mut self, amount: f32) {
+    /// The die after a momentary impact jolt (for example when a settled portal face resonates).
+    #[must_use]
+    pub fn with_impact_jolt(mut self, amount: f32) -> Self {
         self.impact_jolt = (self.impact_jolt + amount).min(1.0);
+        self
     }
 
     /// Applies the physical crest of an arriving tap wave to the die.
-    fn apply_wave_strike(&mut self, strike: WaveStrike) -> (TossFeedback, Splash) {
+    fn apply_wave_strike(mut self, strike: WaveStrike) -> (Self, TossFeedback, Splash) {
         let WaveStrike {
             origin_xz,
             strength,
@@ -272,7 +302,8 @@ impl DiePhysics {
         let die_xz = Vec2::new(self.position.x, self.position.z);
         let to_die = die_xz - origin_xz;
         let dist = to_die.length();
-        let rand_xz = self.random_unit_xz();
+        let (rand_xz, rng) = random_unit_xz(self.rng);
+        self.rng = rng;
         let away = if dist > 1e-3 { to_die / dist } else { rand_xz };
 
         let dist_factor = (1.16 / (1.0 + (dist - 0.5).max(0.0) * 0.24)).clamp(0.64, 1.15);
@@ -281,19 +312,19 @@ impl DiePhysics {
         let power = (dist_factor * height_factor * strength).clamp(0.32, 1.18);
 
         let dir = (away * 0.86 + rand_xz * 0.14).normalize_or(away);
-        let horiz_speed = (2.5 + 2.5 * power) * self.rng.range(0.92, 1.08);
-        let vy = (5.4 + 3.6 * power) * self.rng.range(0.93, 1.07);
+        let horiz_speed = (2.5 + 2.5 * power) * draw!(self, 0.92, 1.08);
+        let vy = (5.4 + 3.6 * power) * draw!(self, 0.93, 1.07);
 
         let roll_axis = Vec3::Y
             .cross(Vec3::new(dir.x, 0.0, dir.y))
             .normalize_or(Vec3::X);
         let jitter = Vec3::new(
-            self.rng.range(-0.42, 0.42),
-            self.rng.range(-0.55, 0.55),
-            self.rng.range(-0.42, 0.42),
+            draw!(self, -0.42, 0.42),
+            draw!(self, -0.55, 0.55),
+            draw!(self, -0.42, 0.42),
         );
         let spin_axis = (roll_axis * 1.18 + jitter).normalize_or(roll_axis);
-        let spin_speed = (10.5 + 8.2 * power) * self.rng.range(0.92, 1.08);
+        let spin_speed = (10.5 + 8.2 * power) * draw!(self, 0.92, 1.08);
 
         let wave_vel = Vec3::new(dir.x * horiz_speed, vy, dir.y * horiz_speed);
         let wave_ang = spin_axis * spin_speed;
@@ -328,10 +359,13 @@ impl DiePhysics {
         }
 
         let strike_xz = die_xz - away * 0.30;
-        let splash = self.make_splash(strike_xz, (0.35 + power * 0.45).clamp(0.25, 0.95));
+        let (splash, rng) =
+            make_splash(self.rng, strike_xz, (0.35 + power * 0.45).clamp(0.25, 0.95));
+        self.rng = rng;
         self.impact_jolt = (self.impact_jolt + 0.22 + power * 0.30).min(1.0);
 
         (
+            self,
             TossFeedback {
                 intensity: (power * 0.82).clamp(0.30, 1.0),
                 spininess: (0.30 + power * 0.28).clamp(0.2, 0.85),
@@ -347,17 +381,19 @@ impl DiePhysics {
         clippy::too_many_lines,
         reason = "fixed-substep Minkowski rounded-cube contact solver and settling step"
     )]
+    #[must_use]
     pub fn step_fixed(
-        &mut self,
+        mut self,
         dt: f32,
         env: WaterSkinEnv,
         strikes: &[WaveStrike],
-    ) -> DieStepOutcome {
+    ) -> (Self, DieStepOutcome) {
         let mut outcome = DieStepOutcome::default();
 
         // A wave crest arriving this step rolls the die before anything else moves.
         for &strike in strikes {
-            let (feedback, splash) = self.apply_wave_strike(strike);
+            let (die, feedback, splash) = self.apply_wave_strike(strike);
+            self = die;
             outcome.wave_tosses.push(feedback);
             outcome.splashes.push(splash);
         }
@@ -398,7 +434,7 @@ impl DiePhysics {
             let target_orient = (tilt_q * self.rest_base_orientation).normalize();
             let rot_blend = 1.0 - (-7.0 * dt).exp();
             self.orientation = self.orientation.slerp(target_orient, rot_blend);
-            return outcome;
+            return (self, outcome);
         }
 
         // Fixed deterministic substeps: 3 substeps per 120 Hz tick = exact 360 Hz contact solver.
@@ -547,7 +583,12 @@ impl DiePhysics {
 
         if let Some(ev) = strongest_impact {
             self.impact_jolt = (self.impact_jolt + ev.intensity * 0.85).min(1.0);
-            let splash = self.make_splash(Vec2::new(ev.position.x, ev.position.z), ev.intensity);
+            let (splash, rng) = make_splash(
+                self.rng,
+                Vec2::new(ev.position.x, ev.position.z),
+                ev.intensity,
+            );
+            self.rng = rng;
             outcome.splashes.push(splash);
             outcome.impacts.push(ev);
         }
@@ -559,8 +600,7 @@ impl DiePhysics {
         let rest_y = DIE_HALF_SIZE + local_surface_y;
 
         if self.position.y > rest_y + 0.03 && lin_speed < 0.08 && ang_speed < 0.15 {
-            self.angular_velocity +=
-                Vec3::new(self.rng.range(-0.9, 0.9), 0.0, self.rng.range(-0.9, 0.9));
+            self.angular_velocity += Vec3::new(draw!(self, -0.9, 0.9), 0.0, draw!(self, -0.9, 0.9));
         }
 
         if self.position.y <= rest_y + 0.032
@@ -596,37 +636,7 @@ impl DiePhysics {
             self.rest_timer = 0.0;
         }
 
-        outcome
-    }
-
-    fn random_unit_xz(&mut self) -> Vec2 {
-        let angle = self.rng.range(0.0, std::f32::consts::TAU);
-        Vec2::new(angle.cos(), angle.sin())
-    }
-
-    fn random_spin_axis(&mut self) -> Vec3 {
-        let axis = Vec3::new(
-            self.rng.range(-1.0, 1.0),
-            self.rng.range(-0.65, 0.65),
-            self.rng.range(-1.0, 1.0),
-        )
-        .normalize_or_zero();
-        if axis.length_squared() < 1e-4 {
-            Vec3::new(1.0, 0.3, 0.5).normalize()
-        } else {
-            axis
-        }
-    }
-
-    /// Describes the mark left on the water-skin at `pos_xz`, drawing its variation seed from
-    /// the die's RNG.
-    fn make_splash(&mut self, pos_xz: Vec2, strength: f32) -> Splash {
-        let seed = self.rng.next_f32() * 100.0;
-        Splash {
-            pos_xz,
-            strength,
-            seed,
-        }
+        (self, outcome)
     }
 
     /// Returns the face value (`1..=6`) currently pointing most upward.
@@ -680,4 +690,36 @@ impl DiePhysics {
         let correction = Quat::from_rotation_arc(best_n.normalize(), Vec3::Y);
         (correction * self.orientation).normalize()
     }
+}
+
+/// Draws a uniformly random horizontal unit direction.
+fn random_unit_xz(rng: Rng) -> (Vec2, Rng) {
+    let (angle, rng) = rng.range(0.0, std::f32::consts::TAU);
+    (Vec2::new(angle.cos(), angle.sin()), rng)
+}
+
+/// Draws a random spin axis biased towards the horizontal plane.
+fn random_spin_axis(rng: Rng) -> (Vec3, Rng) {
+    let (x, rng) = rng.range(-1.0, 1.0);
+    let (y, rng) = rng.range(-0.65, 0.65);
+    let (z, rng) = rng.range(-1.0, 1.0);
+    let axis = Vec3::new(x, y, z).normalize_or_zero();
+    if axis.length_squared() < 1e-4 {
+        (Vec3::new(1.0, 0.3, 0.5).normalize(), rng)
+    } else {
+        (axis, rng)
+    }
+}
+
+/// Describes the mark left on the water-skin at `pos_xz`, drawing its variation seed from `rng`.
+fn make_splash(rng: Rng, pos_xz: Vec2, strength: f32) -> (Splash, Rng) {
+    let (unit, rng) = rng.next_f32();
+    (
+        Splash {
+            pos_xz,
+            strength,
+            seed: unit * 100.0,
+        },
+        rng,
+    )
 }

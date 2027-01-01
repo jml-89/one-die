@@ -193,7 +193,8 @@ impl Simulation {
         let mut events = Vec::new();
 
         // Advance the canonical tick clock first so all timestamps inside this tick share one value.
-        let tick = self.clock.advance_tick();
+        self.clock = self.clock.advanced();
+        let tick = self.clock.tick();
         let sim_time_f64 = tick.elapsed_sec_f64();
         let sim_time_f32 = tick.elapsed_sec_f32();
 
@@ -226,7 +227,8 @@ impl Simulation {
             self.pond.on_tap(sim_time_sec);
             match cmd {
                 SimCommand::Roll { tap_world_dir } => {
-                    let launch = self.die.roll(tap_world_dir);
+                    let (die, launch) = self.die.clone().roll(tap_world_dir);
+                    self.die = die;
                     self.surface.splash(splash_on_skin(launch.splash));
                     events.push(SimEvent::Toss(launch.feedback));
                 }
@@ -234,13 +236,14 @@ impl Simulation {
                     world_point,
                     world_normal,
                 } => {
-                    let launch = self.die.tap_die(world_point, world_normal);
+                    let (die, launch) = self.die.clone().tap_die(world_point, world_normal);
+                    self.die = die;
                     self.surface.splash(splash_on_skin(launch.splash));
                     events.push(SimEvent::Toss(launch.feedback));
                 }
                 SimCommand::TapWaterSkin { world_xz } => {
                     self.surface.tap(world_xz);
-                    self.die.add_impact_jolt(TAP_JOLT);
+                    self.die = self.die.clone().with_impact_jolt(TAP_JOLT);
                     events.push(SimEvent::WaterSkinTap {
                         depth_norm: depth_norm(world_xz),
                     });
@@ -276,7 +279,8 @@ impl Simulation {
                 strength: arrival.strength,
             })
             .collect();
-        let die_out = self.die.step_fixed(PHYSICS_DT, env, &strikes);
+        let (die, die_out) = self.die.clone().step_fixed(PHYSICS_DT, env, &strikes);
+        self.die = die;
         for &splash in &die_out.splashes {
             self.surface.splash(splash_on_skin(splash));
         }
@@ -316,7 +320,7 @@ impl Simulation {
                     heading: settled.travel_dir,
                 };
                 let w_evs = self.pond.perform_rite(call, sim_time_f32);
-                self.die.add_impact_jolt(sent.pushback_jolt);
+                self.die = self.die.clone().with_impact_jolt(sent.pushback_jolt);
                 for wev in w_evs {
                     events.push(SimEvent::Pond(wev));
                 }
@@ -369,7 +373,8 @@ impl Simulation {
 
     /// Drives the simulation for one host render frame using a [`FixedStepDriver`] accumulator.
     pub fn step_realtime(&mut self, driver: &mut FixedStepDriver, raw_dt_sec: f64) -> RealtimeStep {
-        let plan = driver.consume_frame(raw_dt_sec);
+        let (next_driver, plan) = driver.consume_frame(raw_dt_sec);
+        *driver = next_driver;
         let mut events = Vec::new();
         for _ in 0..plan.ticks_to_run {
             events.extend(self.step_tick());
