@@ -1,0 +1,36 @@
+# Clippy configuration for the functional-core crates listed under `[fp]` in architecture.toml.
+#
+# Clippy reads the `clippy.toml` nearest a crate's manifest and does not merge it with the
+# workspace one, so each functional-core crate carries a byte-identical copy of this file as
+# its own `clippy.toml`. `scripts/check_arch.py` fails when a copy is missing or has drifted;
+# edit this file, then run `make fp-sync`.
+
+# Test modules may use unwrap/expect/panic/dbg freely while production code forbids them.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+
+# `#![no_std]` already rules out clocks, I/O and hash containers with random state. What it
+# still leaves is interior mutability: a value that changes behind a shared reference makes a
+# function's result depend on something other than its arguments.
+disallowed-types = [
+    { path = "core::cell::Cell", reason = "interior mutability: pass the value in and return the new one" },
+    { path = "core::cell::RefCell", reason = "interior mutability: pass the value in and return the new one" },
+    { path = "core::cell::UnsafeCell", reason = "interior mutability: pass the value in and return the new one" },
+    { path = "core::cell::OnceCell", reason = "hidden one-time state: compute the value and pass it in" },
+    { path = "core::cell::LazyCell", reason = "hidden one-time state: compute the value and pass it in" },
+    { path = "core::sync::atomic::AtomicBool", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicI8", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicI16", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicI32", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicI64", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicIsize", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicU8", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicU16", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicU32", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicU64", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicUsize", reason = "shared mutable state: thread it through as a value" },
+    { path = "core::sync::atomic::AtomicPtr", reason = "shared mutable state: thread it through as a value" },
+]

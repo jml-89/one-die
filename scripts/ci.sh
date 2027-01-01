@@ -15,9 +15,14 @@ Run remote CI suite operations locally (single source of truth shared with
 .github/workflows/ci.yml). With no arguments, runs the full CI suite (`all`).
 
 Commands:
-  all            Run full CI suite: arch, fmt-check, test, clippy-native, clippy-wasm, doc, build
+  all            Run full CI suite: arch, purity, deny, fmt-check, test, clippy-native,
+                 clippy-wasm, doc, build
   check          Run fast checks (everything except release Trunk build)
-  arch           Check crate boundaries and file-size limits against architecture.toml
+  arch           Check crate boundaries, functional-core purity rules and file-size limits
+                 against architecture.toml
+  purity         Build each functional-core crate alone for a target without std (cargo-hack)
+  deny           Check dependency features, sources and advisories (cargo-deny)
+  fp-sync        Copy clippy-fp.toml into every functional-core crate as its clippy.toml
   fmt            Format all Rust code with rustfmt
   fmt-check      Check formatting (cargo fmt --all -- --check)
   test           Run unit tests (cargo test --locked)
@@ -26,7 +31,7 @@ Commands:
   clippy-wasm    Run Clippy for wasm32-unknown-unknown (--locked --all-features -D warnings)
   doc            Check rustdoc warnings on native and wasm32 targets
   build          Build release WASM bundle (trunk build --release)
-  setup          Install required Rust components, wasm32 target, and trunk
+  setup          Install required Rust components, targets, trunk, cargo-hack and cargo-deny
   help           Show this help message
 EOF
 }
@@ -50,6 +55,31 @@ require_trunk() {
     echo "error: 'trunk' is not installed or not on PATH." >&2
     echo "hint: run './scripts/ci.sh setup' or 'cargo install --locked trunk'" >&2
     exit 1
+  fi
+}
+
+# Target without `std` that the functional-core crates must build for ([fp] in architecture.toml).
+fp_target() {
+  python3 scripts/check_arch.py --fp-target
+}
+
+require_cargo_tool() {
+  if ! command -v "cargo-$1" >/dev/null 2>&1; then
+    echo "error: 'cargo $1' is not installed or not on PATH." >&2
+    echo "hint: run './scripts/ci.sh setup' or 'cargo install --locked cargo-$1'" >&2
+    exit 1
+  fi
+}
+
+install_cargo_tool() {
+  if command -v "cargo-$1" >/dev/null 2>&1; then
+    step "cargo-$1 already installed"
+  elif command -v cargo-binstall >/dev/null 2>&1; then
+    step "Installing cargo-$1"
+    cargo binstall -y "cargo-$1"
+  else
+    step "Installing cargo-$1"
+    cargo install --locked "cargo-$1"
   fi
 }
 
@@ -85,10 +115,10 @@ install_trunk_prebuilt() {
 }
 
 run_setup() {
-  step "Installing Rust components (rustfmt, clippy) and wasm32-unknown-unknown target"
+  step "Installing Rust components (rustfmt, clippy) and the wasm32 and no-std targets"
   if command -v rustup >/dev/null 2>&1; then
     rustup component add rustfmt clippy
-    rustup target add wasm32-unknown-unknown
+    rustup target add wasm32-unknown-unknown "$(fp_target)"
   else
     echo "warning: 'rustup' not found; skipping component/target installation." >&2
   fi
@@ -105,11 +135,45 @@ run_setup() {
       cargo install --locked trunk
     fi
   fi
+
+  install_cargo_tool hack
+  install_cargo_tool deny
 }
 
 run_arch() {
   step "Checking architecture policy (architecture.toml)"
   python3 scripts/check_arch.py
+}
+
+run_purity() {
+  require_cargo_tool hack
+  local target crate packages=()
+  target="$(fp_target)"
+  if command -v rustup >/dev/null 2>&1; then
+    if ! rustup target list --installed | grep -qx "$target"; then
+      echo "error: rust target '$target' is not installed." >&2
+      echo "hint: run './scripts/ci.sh setup' or 'rustup target add $target'" >&2
+      exit 1
+    fi
+  fi
+  for crate in $(python3 scripts/check_arch.py --fp-crates); do
+    packages+=(-p "$crate")
+  done
+  step "Building each functional-core crate alone for $target (a target with no std)"
+  # cargo-hack builds one package per invocation, so no crate can lean on a feature that only a
+  # sibling switches on; the target has no std, so nothing can reach a clock, a file or a thread.
+  cargo hack check --locked --each-feature --target "$target" "${packages[@]}"
+}
+
+run_deny() {
+  require_cargo_tool deny
+  step "Checking dependency features, sources and advisories (deny.toml)"
+  cargo deny --locked check bans sources advisories
+}
+
+run_fp_sync() {
+  step "Syncing clippy-fp.toml into the functional-core crates"
+  python3 scripts/check_arch.py --sync-fp-clippy
 }
 
 run_fmt() {
@@ -156,6 +220,8 @@ run_command() {
   case "$1" in
     all|ci)
       run_arch
+      run_purity
+      run_deny
       run_fmt_check
       run_test
       run_clippy_native
@@ -165,6 +231,8 @@ run_command() {
       ;;
     check)
       run_arch
+      run_purity
+      run_deny
       run_fmt_check
       run_test
       run_clippy_native
@@ -173,6 +241,15 @@ run_command() {
       ;;
     arch)
       run_arch
+      ;;
+    purity)
+      run_purity
+      ;;
+    deny)
+      run_deny
+      ;;
+    fp-sync)
+      run_fp_sync
       ;;
     fmt)
       run_fmt

@@ -11,6 +11,7 @@
 //! `one-die-sim` shell) owns those concerns.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

@@ -14,6 +14,7 @@
 //! shared vocabulary and lives in `one-die-terrain`.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

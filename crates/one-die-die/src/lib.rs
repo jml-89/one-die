@@ -9,6 +9,7 @@
 //! together with what it produced. Nothing here holds state between calls.
 
 #![no_std]
+#![forbid(unsafe_code)]
 // `cargo clippy --all-targets` also builds this crate under the unit-test harness, which links
 // `std`; its inherent float methods then shadow the `num_traits` ones imported for `no_std`.
 #![cfg_attr(
