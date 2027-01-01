@@ -1,21 +1,28 @@
 //! Golden end-to-end trace: a characterization falsifier for behavior-preserving refactors.
 //!
 //! Drives the headless [`App`] exactly as the browser host does (scripted inputs -> fixed-step
-//! sim -> audio plan + camera + render-frame extraction) and hashes every observable output.
+//! sim -> audio plan + camera + render-frame extraction) and hashes every observable output:
+//! sim events and snapshots, planned audio commands, and extracted render frames.
 //!
-//! - A pure refactor (moving code between modules or crates) must leave every hash untouched.
-//! - An intentional behavior change must re-bless the constants in the same commit: run
-//!   `cargo test -p one-die-app --test golden_trace -- --nocapture` and copy the
-//!   printed values, so the diff records that observable behavior moved on purpose.
+//! The simulation is deterministic on a given machine and toolchain, but its floats are not
+//! bit-identical across platforms (`sin`/`cos` come from the host libm), so the trace is not a
+//! hard-coded constant. Instead:
+//!
+//! - this test always asserts that two runs in one process agree (determinism), and prints
+//!   `GOLDEN_TRACE=<sim>:<audio>:<frames>`;
+//! - when `ONE_DIE_GOLDEN_TRACE` is set it additionally asserts the trace equals that value.
+//!
+//! `make golden BASE=<git-ref>` (`scripts/golden.sh`) records the trace of `BASE` on this
+//! machine and then requires the working tree to reproduce it. A pure refactor must pass;
+//! a change that is meant to alter behavior will, and should, fail it.
 
 use std::fmt::Debug;
 
 use glam::Vec2;
 use one_die_app::{App, HostInput};
 
-const GOLDEN_SIM: u64 = 0xd7c2_619d_c328_e96c;
-const GOLDEN_AUDIO: u64 = 0x9ea3_82a0_1cbc_385f;
-const GOLDEN_FRAMES: u64 = 0xa3d4_2990_a242_5a6f;
+/// Environment variable carrying the expected trace recorded from a baseline commit.
+const EXPECTED_ENV: &str = "ONE_DIE_GOLDEN_TRACE";
 
 const FRAMES: u32 = 60 * 45;
 const FRAME_DT: f64 = 1.0 / 60.0;
@@ -60,8 +67,8 @@ const fn scripted_input(frame: u32) -> Option<HostInput> {
     }
 }
 
-#[test]
-fn scripted_session_matches_golden_hashes() {
+/// Runs the scripted session and returns its `sim:audio:frames` trace.
+fn run_session() -> String {
     let mut app = App::with_seeds(0x00D1_E5EE_D001, 0x0000_90D0_5EED);
     let (mut h_sim, mut h_audio, mut h_frames) = (Fnv::new(), Fnv::new(), Fnv::new());
 
@@ -76,13 +83,24 @@ fn scripted_session_matches_golden_hashes() {
         h_frames.feed(&out.render);
     }
 
-    println!("const GOLDEN_SIM: u64 = {:#018x};", h_sim.0);
-    println!("const GOLDEN_AUDIO: u64 = {:#018x};", h_audio.0);
-    println!("const GOLDEN_FRAMES: u64 = {:#018x};", h_frames.0);
-    assert_eq!(h_sim.0, GOLDEN_SIM, "simulation events/snapshots diverged");
-    assert_eq!(h_audio.0, GOLDEN_AUDIO, "planned audio commands diverged");
+    format!("{:016x}:{:016x}:{:016x}", h_sim.0, h_audio.0, h_frames.0)
+}
+
+#[test]
+fn scripted_session_is_deterministic_and_matches_recorded_baseline() {
+    let trace = run_session();
+    println!("GOLDEN_TRACE={trace}");
+
     assert_eq!(
-        h_frames.0, GOLDEN_FRAMES,
-        "extracted render frames diverged"
+        trace,
+        run_session(),
+        "two identical scripted sessions diverged: the pipeline is not deterministic"
     );
+
+    if let Ok(expected) = std::env::var(EXPECTED_ENV) {
+        assert_eq!(
+            trace, expected,
+            "sim:audio:frames trace differs from the recorded baseline: observable behavior changed"
+        );
+    }
 }
