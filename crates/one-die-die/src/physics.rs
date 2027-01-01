@@ -5,10 +5,9 @@ use num_traits::Float;
 use glam::{Quat, Vec2, Vec3};
 use one_die_kernel::time::PHYSICS_SUBSTEPS;
 use one_die_kernel::{Rng, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
-use one_die_terrain::{attractor_flow, depth_norm, surface_height, surface_normal};
 
 use crate::types::{
-    DieStepOutcome, ImpactEvent, Launch, SettleEvent, Splash, TossFeedback, WaterSkinEnv,
+    DieStepOutcome, Footing, ImpactEvent, Launch, SettleEvent, Splash, TossFeedback, WaterSkinEnv,
     WaveStrike,
 };
 
@@ -377,17 +376,18 @@ impl DiePhysics {
     }
 
     /// Advances rigid-body physics by one deterministic fixed timestep `dt` (typically [`one_die_kernel::time::PHYSICS_DT`])
-    /// using fixed [`PHYSICS_SUBSTEPS`] (`360 Hz` internal solver) against `env`, after applying
-    /// any wave `strikes` arriving this step.
+    /// using fixed [`PHYSICS_SUBSTEPS`] (`360 Hz` internal solver) on `footing` under `env`, after
+    /// applying any wave `strikes` arriving this step.
     #[expect(
         clippy::too_many_lines,
         reason = "fixed-substep Minkowski rounded-cube contact solver and settling step"
     )]
     #[must_use]
-    pub fn step_fixed(
+    pub fn step_fixed<F: Footing>(
         mut self,
         dt: f32,
         env: WaterSkinEnv,
+        footing: &F,
         strikes: &[WaveStrike],
     ) -> (Self, DieStepOutcome) {
         let mut outcome = DieStepOutcome::default();
@@ -412,15 +412,14 @@ impl DiePhysics {
 
         if self.is_resting {
             let cur_xz = Vec2::new(self.position.x, self.position.z);
-            let attr = attractor_flow(cur_xz, env.sim_time_sec);
+            let attr = footing.current(cur_xz);
             let drift = attr.flow_xz * (0.048 * (0.45 + env.calmness * 0.55)) + env.portal_drift_xz;
             self.position.x += drift.x * dt;
             self.position.z += drift.y * dt;
 
             let new_xz = Vec2::new(self.position.x, self.position.z);
-            let swell_y =
-                surface_height(new_xz, env.sim_time_sec, env.calmness) + env.under_nudge_lift;
-            let base_n = surface_normal(new_xz, env.sim_time_sec, env.calmness);
+            let swell_y = footing.height(new_xz) + env.under_nudge_lift;
+            let base_n = footing.normal(new_xz);
             let swell_n = Vec3::new(
                 base_n.x + env.under_nudge_tilt.x,
                 base_n.y,
@@ -445,9 +444,9 @@ impl DiePhysics {
         let mut strongest_impact: Option<ImpactEvent> = None;
 
         let frame_xz = Vec2::new(self.position.x, self.position.z);
-        let local_depth = depth_norm(frame_xz);
-        let attr = attractor_flow(frame_xz, env.sim_time_sec);
-        let local_surface_y = surface_height(frame_xz, env.sim_time_sec, env.calmness);
+        let local_depth = footing.softness(frame_xz);
+        let attr = footing.current(frame_xz);
+        let local_surface_y = footing.height(frame_xz);
         let base_restitution = 0.45 - local_depth * 0.10;
 
         for _ in 0..PHYSICS_SUBSTEPS {
@@ -457,11 +456,11 @@ impl DiePhysics {
             let h_speed = h_vel.length();
             let mut flow_accel = attr.flow_xz * (0.95 + env.calmness * 0.65);
             if attr.rim_push > 0.05 {
-                let to_center = (attr.basin.center - Vec2::new(self.position.x, self.position.z))
+                let to_center = (attr.whirl_center - Vec2::new(self.position.x, self.position.z))
                     .normalize_or_zero();
                 let inward_speed = h_vel.dot(to_center).max(0.0);
                 let impatience = (1.0 - env.calmness * 0.65) * (inward_speed / 3.2).clamp(0.0, 1.3);
-                let tangent = Vec2::new(-to_center.y, to_center.x) * attr.basin.spin;
+                let tangent = Vec2::new(-to_center.y, to_center.x) * attr.whirl_spin;
                 flow_accel += (-to_center * 1.45 + tangent * 1.15) * (attr.rim_push * impatience);
             }
             if attr.in_eye > 0.25 && h_speed < 2.2 {

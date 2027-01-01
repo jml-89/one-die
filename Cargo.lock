@@ -136,7 +136,6 @@ dependencies = [
  "glam",
  "num-traits",
  "one-die-kernel",
- "one-die-terrain",
 ]
 
 [[package]]

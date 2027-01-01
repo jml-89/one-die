@@ -33,11 +33,41 @@ pub struct TossFeedback {
     pub spininess: f32,
 }
 
-/// Environment couplings sampled from the pond below for a single physics step.
+/// What the die needs to know about whatever it rests on and tumbles over.
+///
+/// The die states this need and nothing more: it does not know that a pond, a water-skin or a
+/// basin exists. Whoever steps the die supplies something that can answer these four questions
+/// for the step being taken.
+pub trait Footing {
+    /// Height of the supporting surface at `xz`.
+    fn height(&self, xz: Vec2) -> f32;
+    /// Upward unit normal of the supporting surface at `xz`.
+    fn normal(&self, xz: Vec2) -> Vec3;
+    /// How much the footing gives at `xz` (`0.0` firm .. `1.0` soft): softer footing returns less
+    /// bounce and grips less.
+    fn softness(&self, xz: Vec2) -> f32;
+    /// The current carrying the die at `xz`.
+    fn current(&self, xz: Vec2) -> Current;
+}
+
+/// The horizontal current acting on the die at one point of its [`Footing`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Current {
+    /// Carrying flow in world units per second.
+    pub flow_xz: Vec2,
+    /// Center of the whirl this point belongs to.
+    pub whirl_center: Vec2,
+    /// Chirality of that whirl (`+1.0` or `-1.0`).
+    pub whirl_spin: f32,
+    /// How strongly the whirl's rim deflects a die rushing inward (`0..1`).
+    pub rim_push: f32,
+    /// How far inside the whirl's still center this point lies (`0..1`).
+    pub in_eye: f32,
+}
+
+/// Scalar couplings from the world around the die for a single physics step.
 #[derive(Clone, Copy, Debug)]
 pub struct WaterSkinEnv {
-    /// Canonical simulation clock in seconds (`f32` narrowed from `SimTick`).
-    pub sim_time_sec: f32,
     /// Water stillness (`0.0` agitated .. `1.0` crystal calm).
     pub calmness: f32,
     /// Additional horizontal resting drift imparted by active portal currents (e.g. Face 2).
@@ -51,7 +81,6 @@ pub struct WaterSkinEnv {
 impl Default for WaterSkinEnv {
     fn default() -> Self {
         Self {
-            sim_time_sec: 0.0,
             calmness: 0.65,
             portal_drift_xz: Vec2::ZERO,
             under_nudge_lift: 0.0,

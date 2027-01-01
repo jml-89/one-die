@@ -10,12 +10,14 @@
 
 use alloc::vec::Vec;
 
-use glam::Vec2;
-use one_die_die::{DiePhysics, DieStepOutcome, WaterSkinEnv, WaveStrike, DIE_FOOTPRINT_RADIUS};
+use glam::{Vec2, Vec3};
+use one_die_die::{
+    Current, DiePhysics, DieStepOutcome, Footing, WaterSkinEnv, WaveStrike, DIE_FOOTPRINT_RADIUS,
+};
 use one_die_kernel::time::{SimTick, PHYSICS_DT};
 use one_die_pond::{Floater, PassingWave, PondState, RiteCall};
 use one_die_surface::{Footprint, Splash, WaterSkin};
-use one_die_terrain::depth_norm;
+use one_die_terrain::{attractor_flow, depth_norm, surface_height, surface_normal};
 
 use crate::language::{SimCommand, SimEvent, SimSnapshot};
 use crate::portal::Portal;
@@ -99,6 +101,41 @@ impl World {
     }
 }
 
+/// The living water-skin over the pond bed at one instant, as the footing the die asks for.
+///
+/// The die declares [`Footing`] without knowing what fills it; this is where the terrain's
+/// swell, depth and basin flow are fitted to that shape.
+#[derive(Clone, Copy)]
+struct SkinBeneathDie {
+    sim_time_sec: f32,
+    calmness: f32,
+}
+
+impl Footing for SkinBeneathDie {
+    fn height(&self, xz: Vec2) -> f32 {
+        surface_height(xz, self.sim_time_sec, self.calmness)
+    }
+
+    fn normal(&self, xz: Vec2) -> Vec3 {
+        surface_normal(xz, self.sim_time_sec, self.calmness)
+    }
+
+    fn softness(&self, xz: Vec2) -> f32 {
+        depth_norm(xz)
+    }
+
+    fn current(&self, xz: Vec2) -> Current {
+        let flow = attractor_flow(xz, self.sim_time_sec);
+        Current {
+            flow_xz: flow.flow_xz,
+            whirl_center: flow.basin.center,
+            whirl_spin: flow.basin.spin,
+            rim_push: flow.rim_push,
+            in_eye: flow.in_eye,
+        }
+    }
+}
+
 /// Translates a mark the die reports into the water-skin's own vocabulary.
 const fn splash_on_skin(splash: one_die_die::Splash) -> Splash {
     Splash {
@@ -169,8 +206,11 @@ fn step_die_on_skin(world: World) -> (World, DieStepOutcome) {
     } = world;
     let pond = pond.step_under_nudge_spring(PHYSICS_DT);
     let die_xz = Vec2::new(die.position.x, die.position.z);
-    let env = WaterSkinEnv {
+    let footing = SkinBeneathDie {
         sim_time_sec: tick.elapsed_sec_f32(),
+        calmness: pond.calmness(),
+    };
+    let env = WaterSkinEnv {
         calmness: pond.calmness(),
         portal_drift_xz: pond.floater_drift(die_xz),
         under_nudge_lift: pond.under_nudge_lift(),
@@ -190,7 +230,7 @@ fn step_die_on_skin(world: World) -> (World, DieStepOutcome) {
             strength: arrival.strength,
         })
         .collect();
-    let (die, die_out) = die.step_fixed(PHYSICS_DT, env, &strikes);
+    let (die, die_out) = die.step_fixed(PHYSICS_DT, env, &footing, &strikes);
     let surface = die_out
         .splashes
         .iter()
