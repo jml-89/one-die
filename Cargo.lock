@@ -142,7 +142,6 @@ dependencies = [
 name = "one-die-kernel"
 version = "0.1.0"
 dependencies = [
- "glam",
  "num-traits",
 ]
 
@@ -151,7 +150,7 @@ name = "one-die-meshes"
 version = "0.1.0"
 dependencies = [
  "glam",
- "one-die-kernel",
+ "one-die-sim",
 ]
 
 [[package]]

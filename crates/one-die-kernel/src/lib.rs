@@ -2,10 +2,9 @@
 //!
 //! - [`time`]: the deterministic multi-rate tick clock and fixed-step driver.
 //! - [`Rng`]: the explicitly seeded PRNG (host entropy never enters the domain).
-//! - Canonical die geometry ([`FACES`], [`DIE_HALF_SIZE`], [`DIE_BEVEL_RADIUS`]) shared by
-//!   physics, picking, and mesh authoring.
 //!
-//! Keep this crate tiny: anything with behavior belongs in a bounded context instead.
+//! Keep this crate tiny: it is vocabulary, visible to every domain and seeing none. Anything
+//! that belongs to one domain (the die's geometry, say) lives in that domain instead.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -19,9 +18,7 @@
     )
 )]
 
-mod die_geometry;
 mod rng;
 pub mod time;
 
-pub use die_geometry::{FaceSpec, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
 pub use rng::Rng;

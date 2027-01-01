@@ -4,8 +4,9 @@ use num_traits::Float;
 
 use glam::{Quat, Vec2, Vec3};
 use one_die_kernel::time::PHYSICS_SUBSTEPS;
-use one_die_kernel::{Rng, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
+use one_die_kernel::Rng;
 
+use crate::geometry::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
 use crate::types::{
     DieStepOutcome, Footing, ImpactEvent, Launch, SettleEvent, Splash, TossFeedback, WaterSkinEnv,
     WaveStrike,

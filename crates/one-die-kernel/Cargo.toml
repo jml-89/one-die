@@ -11,7 +11,6 @@ repository.workspace = true
 test = false
 
 [dependencies]
-glam = { workspace = true }
 num-traits = { workspace = true }
 
 [lints]

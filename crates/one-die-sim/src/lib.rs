@@ -18,11 +18,12 @@ mod session;
 pub use one_die_sim_core::{
     bed_gradient, bed_y, biome_climate, depth_norm, face_of_rite, nearest_basin, rite_of_face,
     surface_height, surface_height_with_basin, BiomeKind, CreatureKind, CreatureMood,
-    CreatureSnapshot, DeepDrifter, DieSnapshot, EnvProp, EnvPropKind, FixedStepDriver, FloraKind,
-    FoodPellet, HabitatSnapshot, ImpactEvent, InkRipple, MoteKind, PondBubble, PondEvent,
-    PondRipple, PondSnapshot, PortalSnapshot, RelicKind, RenderAlpha, ResonanceAxis, Rite,
-    SettleEvent, SimCommand, SimEvent, SimSnapshot, SimTick, SpiralBasin, SunkenRelic, TapWave,
-    TossFeedback, WaterMote, WaterSkinSnapshot, DIE_HALF_SIZE, LILY_PAD_Y, MAX_BUBBLES, MAX_MOTES,
-    MAX_PELLETS, MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TAP_WAVES, RAIN_DURATION, TAP_WAVE_SPEED,
+    CreatureSnapshot, DeepDrifter, DieSnapshot, EnvProp, EnvPropKind, FaceSpec, FixedStepDriver,
+    FloraKind, FoodPellet, HabitatSnapshot, ImpactEvent, InkRipple, MoteKind, PondBubble,
+    PondEvent, PondRipple, PondSnapshot, PortalSnapshot, RelicKind, RenderAlpha, ResonanceAxis,
+    Rite, SettleEvent, SimCommand, SimEvent, SimSnapshot, SimTick, SpiralBasin, SunkenRelic,
+    TapWave, TossFeedback, WaterMote, WaterSkinSnapshot, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES,
+    LILY_PAD_Y, MAX_BUBBLES, MAX_MOTES, MAX_PELLETS, MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TAP_WAVES,
+    RAIN_DURATION, TAP_WAVE_SPEED,
 };
 pub use session::{RealtimeStep, Simulation};

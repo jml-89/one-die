@@ -1,9 +1,10 @@
 //! The die as a value: every test builds a die, applies pure operations, and reads the result.
 
 use glam::{Vec2, Vec3};
-use one_die_die::{Current, DiePhysics, DieStepOutcome, Footing, WaterSkinEnv, WaveStrike};
+use one_die_die::{
+    Current, DiePhysics, DieStepOutcome, Footing, WaterSkinEnv, WaveStrike, DIE_HALF_SIZE,
+};
 use one_die_kernel::time::PHYSICS_DT;
-use one_die_kernel::DIE_HALF_SIZE;
 
 /// The simplest thing a die can stand on: a firm, level, currentless table at height zero.
 ///

@@ -5,7 +5,7 @@
 //! stay private so adding an asset is a one-crate change that no backend can forget.
 //!
 //! This crate knows nothing about the simulation beyond the canonical die geometry in
-//! `one-die-kernel`.
+//! `one-die-sim` publishes.
 
 mod builder;
 mod catalog;

@@ -23,10 +23,12 @@
 
 extern crate alloc;
 
+mod geometry;
 mod physics;
 mod snapshot;
 mod types;
 
+pub use geometry::{FaceSpec, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
 pub use physics::DiePhysics;
 pub use snapshot::DieSnapshot;
 pub use types::{

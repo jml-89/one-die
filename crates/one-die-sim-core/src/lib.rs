@@ -24,10 +24,11 @@ mod world;
 
 // Time kernel: what a host needs to drive and interpolate the fixed-step clock.
 pub use one_die_kernel::time::{FixedStepDriver, RenderAlpha, SimTick};
-// Canonical die geometry needed for picking.
-pub use one_die_kernel::DIE_HALF_SIZE;
-// Die context: snapshot + events.
-pub use one_die_die::{DieSnapshot, ImpactEvent, SettleEvent, TossFeedback};
+// Die context: snapshot + events, and the canonical geometry picking and mesh authoring need.
+pub use one_die_die::{
+    DieSnapshot, FaceSpec, ImpactEvent, SettleEvent, TossFeedback, DIE_BEVEL_RADIUS, DIE_HALF_SIZE,
+    FACES,
+};
 // Water-skin context: snapshot + the value records and limits it carries.
 pub use one_die_surface::{
     InkRipple, TapWave, WaterSkinSnapshot, MAX_RIPPLES, MAX_TAP_WAVES, TAP_WAVE_SPEED,
