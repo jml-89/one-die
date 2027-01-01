@@ -8,6 +8,19 @@
 //! with public fields, and every operation consumes a die and returns the resulting die
 //! together with what it produced. Nothing here holds state between calls.
 
+#![no_std]
+// `cargo clippy --all-targets` also builds this crate under the unit-test harness, which links
+// `std`; its inherent float methods then shadow the `num_traits` ones imported for `no_std`.
+#![cfg_attr(
+    test,
+    expect(
+        unused_imports,
+        reason = "std's inherent float methods shadow num_traits under the test harness"
+    )
+)]
+
+extern crate alloc;
+
 mod physics;
 mod snapshot;
 mod types;

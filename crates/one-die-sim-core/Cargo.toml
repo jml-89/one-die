@@ -6,6 +6,10 @@ publish = false
 description = "Pure simulation core for one-die: a world value, and the step that mediates die, water-skin and pond."
 repository.workspace = true
 
+[lib]
+# Pure crate: it is built `no_std`, so its tests live in `tests/` and use only the public API.
+test = false
+
 [dependencies]
 glam = { workspace = true }
 one-die-kernel = { path = "../one-die-kernel" }

@@ -10,6 +10,8 @@
 //! clock, and never mutates anything it was lent. Whoever keeps a world across frames (the
 //! `one-die-sim` shell) owns those concerns.
 
+#![no_std]
+
 extern crate alloc;
 
 mod language;

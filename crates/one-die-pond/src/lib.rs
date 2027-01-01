@@ -14,6 +14,19 @@
 //! (`15 Hz` decisions), `kinematics` (`60 Hz` integration), `tick` (which passes are due on a
 //! given tick), `creatures`, `ambient`, and `population` (macro-cell streaming).
 
+#![no_std]
+// `cargo clippy --all-targets` also builds this crate under the unit-test harness, which links
+// `std`; its inherent float methods then shadow the `num_traits` ones imported for `no_std`.
+#![cfg_attr(
+    test,
+    expect(
+        unused_imports,
+        reason = "std's inherent float methods shadow num_traits under the test harness"
+    )
+)]
+
+extern crate alloc;
+
 mod ambient;
 mod behavior;
 mod creatures;

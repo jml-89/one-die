@@ -1,5 +1,9 @@
 //! The pond aggregate: its private live state, construction, and cheap field queries.
 
+use alloc::vec::Vec;
+use num_traits::Euclid;
+use num_traits::Float;
+
 use glam::Vec2;
 use one_die_terrain::{nearest_basin, SpiralBasin};
 
@@ -322,5 +326,6 @@ impl Default for PondState {
 }
 
 pub(crate) fn wrap_angle(a: f32) -> f32 {
-    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+    Euclid::rem_euclid(&(a + core::f32::consts::PI), &core::f32::consts::TAU)
+        - core::f32::consts::PI
 }

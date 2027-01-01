@@ -4,6 +4,19 @@
 //! re-derive it: `one-die-scene` samples these functions onto grids and hands backends the
 //! samples, so a change here reaches the screen without touching a shader.
 
+#![no_std]
+// `cargo clippy --all-targets` also builds this crate under the unit-test harness, which links
+// `std`; its inherent float methods then shadow the `num_traits` ones imported for `no_std`.
+#![cfg_attr(
+    test,
+    expect(
+        unused_imports,
+        reason = "std's inherent float methods shadow num_traits under the test harness"
+    )
+)]
+
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 
 /// Nominal shallow floor depth near the starting sunlit shoal.

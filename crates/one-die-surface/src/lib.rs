@@ -13,6 +13,10 @@
 //! `one-die-sim` mediates. The *shape* of the skin (its swell height and normal) is stateless
 //! shared vocabulary and lives in `one-die-terrain`.
 
+#![no_std]
+
+extern crate alloc;
+
 mod skin;
 mod types;
 

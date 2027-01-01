@@ -1,5 +1,7 @@
 //! Fixed-step rigid-body physics of the die on the living water-skin.
 
+use num_traits::Float;
+
 use glam::{Quat, Vec2, Vec3};
 use one_die_kernel::time::PHYSICS_SUBSTEPS;
 use one_die_kernel::{Rng, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
@@ -164,7 +166,7 @@ impl DiePhysics {
         let r = world_point - self.position;
         let r_tan = r - n * r.dot(n);
         let eccentricity =
-            (r_tan.length() / (DIE_HALF_SIZE * std::f32::consts::SQRT_2)).clamp(0.0, 1.0);
+            (r_tan.length() / (DIE_HALF_SIZE * core::f32::consts::SQRT_2)).clamp(0.0, 1.0);
 
         let (rand_xz, rng) = random_unit_xz(self.rng);
         self.rng = rng;
@@ -694,7 +696,7 @@ impl DiePhysics {
 
 /// Draws a uniformly random horizontal unit direction.
 fn random_unit_xz(rng: Rng) -> (Vec2, Rng) {
-    let (angle, rng) = rng.range(0.0, std::f32::consts::TAU);
+    let (angle, rng) = rng.range(0.0, core::f32::consts::TAU);
     (Vec2::new(angle.cos(), angle.sin()), rng)
 }
 

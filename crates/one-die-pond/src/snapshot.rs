@@ -1,5 +1,7 @@
 //! Immutable published view of the pond: the only pond state other contexts may read.
 
+use alloc::vec::Vec;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::{BiomeKind, SpiralBasin};
 

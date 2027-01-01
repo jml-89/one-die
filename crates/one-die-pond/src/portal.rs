@@ -1,5 +1,8 @@
 //! Portal reactions: what a surface impact and each performed rite do beneath the water-skin.
 
+use alloc::vec::Vec;
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::{attractor_flow, bed_y, depth_norm};
 
@@ -190,7 +193,7 @@ impl PondState {
             }
 
             Rite::Current => {
-                let diag = yaw + std::f32::consts::FRAC_PI_4;
+                let diag = yaw + core::f32::consts::FRAC_PI_4;
                 let diag_dir = Vec2::new(diag.cos(), -diag.sin());
                 let stream_dir = if travel_dir.length_squared() > 0.04 {
                     (diag_dir * 0.62 + travel_dir.normalize() * 0.38).normalize_or(diag_dir)
@@ -206,7 +209,7 @@ impl PondState {
                     self.spawn_pond_ripple(pos_xz + off, 0, 2.9, 1.75, 0.92);
                 }
                 for i in 0..6 {
-                    let a = diag + (i as f32) * (std::f32::consts::TAU / 6.0);
+                    let a = diag + (i as f32) * (core::f32::consts::TAU / 6.0);
                     let r_off = 0.35 + (i as f32) * 0.08;
                     let r = self.rand_range(0.038, 0.068);
                     self.spawn_bubble(
@@ -246,7 +249,7 @@ impl PondState {
                 self.rain_center_xz = pos_xz;
                 self.rain_timer = RAIN_DURATION;
                 self.rain_drop_accum = 0.0;
-                let diag = yaw + std::f32::consts::FRAC_PI_4;
+                let diag = yaw + core::f32::consts::FRAC_PI_4;
                 let diag_dir = Vec2::new(diag.cos(), -diag.sin());
                 for step in [-1.0_f32, 0.0, 1.0] {
                     let drop_xz = pos_xz + diag_dir * (step * 0.62);
@@ -338,7 +341,7 @@ impl PondState {
                 let plume_base_y = (bed_y(pos_xz) + 0.32).clamp(-3.10, -0.58);
                 let plume_count = if resonant { 6 } else { 4 };
                 for i in 0..plume_count {
-                    let a = yaw + (i as f32) * (std::f32::consts::TAU / plume_count as f32);
+                    let a = yaw + (i as f32) * (core::f32::consts::TAU / plume_count as f32);
                     let rad = 0.24 + (i as f32) * 0.14;
                     let y = self.rand_range(plume_base_y, -0.45);
                     let r = self.rand_range(0.028, 0.048);
@@ -391,7 +394,7 @@ impl PondState {
                 }
 
                 for i in 0..5 {
-                    let a = yaw + (i as f32) * (std::f32::consts::TAU / 5.0);
+                    let a = yaw + (i as f32) * (core::f32::consts::TAU / 5.0);
                     let r = self.rand_range(0.042, 0.066);
                     self.spawn_bubble(
                         Vec3::new(pos_xz.x + a.cos() * 0.55, -0.78, pos_xz.y - a.sin() * 0.55),
@@ -548,7 +551,7 @@ impl PondState {
         // Helical column of fine air pearls ascending from the awakened relic.
         let base_y = (bed_y(spot) + 0.35).clamp(-5.8, -0.75);
         for k in 0..8u32 {
-            let a = (k as f32 / 8.0) * std::f32::consts::TAU;
+            let a = (k as f32 / 8.0) * core::f32::consts::TAU;
             let rad = 0.25 + (k as f32) * 0.045;
             let y = (base_y + (k as f32) * 0.16).min(-0.26);
             let r = self.rand_range(0.036, 0.062);
@@ -591,7 +594,7 @@ impl PondState {
         for i in 0..count {
             let slot = self.alloc_pellet_slot();
             let ang = yaw
-                + (i as f32) * (std::f32::consts::TAU / count.max(1) as f32)
+                + (i as f32) * (core::f32::consts::TAU / count.max(1) as f32)
                 + self.rand_range(-0.28, 0.28);
             let spread = if i == 0 {
                 self.rand_range(0.05, 0.18)

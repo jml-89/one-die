@@ -1,5 +1,7 @@
 //! Value types, limits, and events published by the die context.
 
+use alloc::vec::Vec;
+
 use glam::{Vec2, Vec3};
 
 /// Horizontal radius from the die's center at which an approaching wave crest first touches it.

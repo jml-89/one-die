@@ -6,6 +6,10 @@ publish = false
 description = "Water-skin bounded context for one-die: taps, travelling tap waves, and ink ripples."
 repository.workspace = true
 
+[lib]
+# Pure crate: it is built `no_std`, so its tests live in `tests/` and use only the public API.
+test = false
+
 [dependencies]
 glam = { workspace = true }
 

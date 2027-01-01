@@ -1,5 +1,7 @@
 //! `15 Hz` ecology and creature decision pass: moods, steering intent, region streaming.
 
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::{attractor_flow, bed_gradient, bed_y};
 
@@ -462,7 +464,7 @@ impl PondState {
                 CreatureMood::Cruise => {
                     let t = elapsed * 0.42 + c.wander_seed * 17.3;
                     let wander_angle =
-                        c.wander_seed * std::f32::consts::TAU + (t * 0.7).sin() * 1.6 + t * 0.28;
+                        c.wander_seed * core::f32::consts::TAU + (t * 0.7).sin() * 1.6 + t * 0.28;
                     steer_xz += Vec2::new(wander_angle.cos(), wander_angle.sin()) * 0.95;
 
                     let local_flow = attractor_flow(c_xz, elapsed);

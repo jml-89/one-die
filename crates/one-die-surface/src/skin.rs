@@ -1,5 +1,7 @@
 //! The live water-skin: tap waves in flight and ink ripples fading.
 
+use alloc::vec::Vec;
+
 use glam::Vec2;
 
 use crate::types::{

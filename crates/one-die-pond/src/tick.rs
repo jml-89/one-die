@@ -1,5 +1,7 @@
 //! The pond's own multi-rate schedule: which of its passes run on a given `120 Hz` tick.
 
+use alloc::vec::Vec;
+
 use one_die_kernel::time::{SimTick, KINEMATICS_DT};
 
 use crate::events::PondEvent;

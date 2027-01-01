@@ -6,8 +6,13 @@ publish = false
 description = "Rigid-body die bounded context for one-die."
 repository.workspace = true
 
+[lib]
+# Pure crate: it is built `no_std`, so its tests live in `tests/` and use only the public API.
+test = false
+
 [dependencies]
 glam = { workspace = true }
+num-traits = { workspace = true }
 one-die-kernel = { path = "../one-die-kernel" }
 one-die-terrain = { path = "../one-die-terrain" }
 

@@ -11,6 +11,8 @@
 //! Headless tests can step or fast-forward [`SimClock`] directly without any wall clock or
 //! presentation involvement; interactive hosts drive the simulation through [`FixedStepDriver`].
 
+use num_traits::Float;
+
 /// Base simulation tick rate in Hertz (rigid-body die physics and water-skin contact).
 pub const PHYSICS_HZ: u32 = 120;
 

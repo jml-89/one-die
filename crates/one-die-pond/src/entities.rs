@@ -1,5 +1,7 @@
 //! Pond vocabulary: limits, kinds, and the value records that live beneath the water-skin.
 
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::BiomeKind;
 

@@ -1,5 +1,8 @@
 //! `60 Hz` continuous pass: portal fields, timers, habitats, ripples, bubbles.
 
+use alloc::vec::Vec;
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::{attractor_flow, bed_y};
 
@@ -72,7 +75,7 @@ impl PondState {
                     break;
                 }
                 self.rain_drop_accum -= drop_interval;
-                let ang = self.rand_range(0.0, std::f32::consts::TAU);
+                let ang = self.rand_range(0.0, core::f32::consts::TAU);
                 let rad = self.rand_range(0.45, 3.6);
                 let drop_xz = self.rain_center_xz + Vec2::new(ang.cos(), -ang.sin()) * rad;
                 self.spawn_pond_ripple(drop_xz, 0, 2.15, 0.78, 0.56);
@@ -99,7 +102,7 @@ impl PondState {
                 self.hearth_bubble_accum -= pearl_interval;
 
                 // Fine thermal bubble rising from the warmed bed / midwater beneath the lantern cone.
-                let ang = self.rand_range(0.0, std::f32::consts::TAU);
+                let ang = self.rand_range(0.0, core::f32::consts::TAU);
                 let rad = self.rand_range(0.18, 2.05);
                 let thermal_xz = self.hearth_center_xz + Vec2::new(ang.cos(), -ang.sin()) * rad;
                 let bed = bed_y(thermal_xz);
@@ -151,7 +154,7 @@ impl PondState {
                     0.95
                 };
                 self.basin_bubble_timer = rate + self.next_rand() * 0.45;
-                let ang = self.next_rand() * std::f32::consts::TAU;
+                let ang = self.next_rand() * core::f32::consts::TAU;
                 let ring_r = self.active_basin.eye_radius * (0.55 + self.next_rand() * 0.35);
                 let bx = self.active_basin.center.x + ang.cos() * ring_r;
                 let bz = self.active_basin.center.y + ang.sin() * ring_r;
@@ -187,7 +190,7 @@ impl PondState {
 
                 let ring_y = bed_y(self.active_basin.center) + 0.30;
                 for k in 0..10 {
-                    let a = (k as f32 / 10.0) * std::f32::consts::TAU;
+                    let a = (k as f32 / 10.0) * core::f32::consts::TAU;
                     let r = self.active_basin.eye_radius * 0.72;
                     let bpos = Vec3::new(
                         self.active_basin.center.x + a.cos() * r,
