@@ -6,9 +6,10 @@
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use one_die_sim::{
-    bed_y, CreatureKind, CreatureMood, CreatureSnapshot, FloraKind, FoodPellet, HabitatSnapshot,
-    PondBubble, RenderAlpha, SimSnapshot, LILY_PAD_Y, MAX_POND_RIPPLES, MAX_RIPPLES,
-    MAX_TABLE_WAVES, RAIN_DURATION,
+    bed_gradient, bed_y, BiomeKind, CreatureKind, CreatureMood, CreatureSnapshot, EnvProp,
+    EnvPropKind, FloraKind, FoodPellet, HabitatSnapshot, MoteKind, PondBubble, RenderAlpha,
+    SimSnapshot, WaterMote, LILY_PAD_Y, MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TABLE_WAVES,
+    RAIN_DURATION,
 };
 
 use crate::camera::DieCamera;
@@ -47,9 +48,19 @@ pub enum MeshKind {
     Eelgrass,
     Hornwort,
     Cattail,
+    WaterFern,
+    RiverFan,
+    SporePod,
     Duckweed,
+    RiverBoulders,
+    SunkenDriftwood,
+    SteppedStones,
+    GrottoArch,
     Pellet,
     Bubble,
+    MoteSpeck,
+    MotePetal,
+    MoteSpore,
 }
 
 /// Vertex-shader procedural deformation mode (replaces raw magic floats in domain types).
@@ -228,8 +239,10 @@ pub struct RenderFrame {
     pub water_skin_model: Mat4,
     /// Instances drawn into Pass 1 (shadow map), including the hero die and nearby underwater life.
     pub shadow_casters: Vec<DrawInstance>,
-    /// Instances drawn into Pass 2 beneath the water-skin (stone ring, flora, creatures, pellets, bubbles).
+    /// Instances drawn into Pass 2 beneath the water-skin (stone ring, landmarks, flora, creatures, pellets, bubbles).
     pub underwater_draws: Vec<DrawInstance>,
+    /// Suspended 3D water motes drawn into Pass 2D.5 (ink-only, depth-tested without heavy Sobel outlines).
+    pub mote_draws: Vec<DrawInstance>,
 }
 
 /// Interpolated pose of the hero die for camera framing and tap raycasting.
@@ -338,8 +351,9 @@ impl SceneExtractor {
         );
         let basin_near = basin.center.distance_squared(focus_xz) < 320.0;
 
-        let mut shadow_casters = Vec::with_capacity(64);
-        let mut underwater_draws = Vec::with_capacity(96);
+        let mut shadow_casters = Vec::with_capacity(80);
+        let mut underwater_draws = Vec::with_capacity(140);
+        let mut mote_draws = Vec::with_capacity(96);
 
         // Hero die casts shadow in Pass 1 (drawn separately in Pass 2E above the water-skin).
         shadow_casters.push(DrawInstance {
@@ -361,7 +375,32 @@ impl SceneExtractor {
             underwater_draws.push(ring_inst);
         }
 
-        // Habitats (stratified freshwater flora, floating lotus pads, and duckweed drifts).
+        // Grounded miniature-biome landmarks (river boulders, driftwood arches, stepped stones, grotto arches).
+        for (idx, p_curr) in curr.world.env_props.iter().enumerate() {
+            let p_pulse = prev
+                .world
+                .env_props
+                .get(idx)
+                .filter(|p_prev| p_prev.pos_xz == p_curr.pos_xz)
+                .map_or(p_curr.pulse, |p_prev| lerp(p_prev.pulse, p_curr.pulse, a));
+            let dist_sq = p_curr.pos_xz.distance_squared(focus_xz);
+            if dist_sq > 280.0 {
+                continue;
+            }
+            let prop_inst = DrawInstance {
+                mesh: env_prop_mesh_kind(p_curr.kind),
+                model: env_prop_model_matrix(p_curr),
+                anim: AnimParams::RIGID,
+                prop_fx: [p_pulse, biome_color_variant(p_curr.biome)],
+            };
+            if dist_sq <= 132.0 {
+                shadow_casters.push(prop_inst);
+            }
+            underwater_draws.push(prop_inst);
+        }
+
+        // Habitats (stratified miniature-biome flora, floating lotus pads, and duckweed drifts).
+        let mut spore_light_candidates: Vec<(f32, LanternLight)> = Vec::new();
         for (idx, h_curr) in curr.world.habitats.iter().enumerate() {
             let h_interp = prev
                 .world
@@ -376,24 +415,46 @@ impl SceneExtractor {
             }
             let in_shadow = dist_sq <= 132.0;
             let hab_glow = h_interp.pulse.max((h_interp.bloom - 0.30).max(0.0) * 0.55);
+            let variant = biome_color_variant(h_interp.biome);
 
             let flora_inst = DrawInstance {
                 mesh: flora_mesh_kind(h_interp.flora),
                 model: flora_model_matrix(&h_interp),
                 anim: flora_anim_params(&h_interp, sim_time_sec),
-                prop_fx: [hab_glow, 0.2],
+                prop_fx: [hab_glow, variant],
             };
             if in_shadow {
                 shadow_casters.push(flora_inst);
             }
             underwater_draws.push(flora_inst);
 
+            if h_interp.flora == FloraKind::SporePod && dist_sq <= 160.0 {
+                let floor_y = bed_y(h_interp.pos_xz);
+                let breath = 0.84
+                    + 0.16 * (sim_time_sec * 1.9 + h_interp.yaw * 2.7 + h_interp.pos_xz.x).sin();
+                let intensity =
+                    ((0.38 + hab_glow * 0.36) * breath * h_interp.rise).clamp(0.0, 0.72);
+                if intensity > 0.05 {
+                    spore_light_candidates.push((
+                        dist_sq,
+                        LanternLight {
+                            pos: Vec3::new(
+                                h_interp.pos_xz.x,
+                                (floor_y + 1.25 * h_interp.scale).min(-0.45),
+                                h_interp.pos_xz.y,
+                            ),
+                            intensity,
+                        },
+                    ));
+                }
+            }
+
             if h_interp.has_lily_pad {
                 let lily_inst = DrawInstance {
                     mesh: MeshKind::LilyPad,
                     model: lily_model_matrix(&h_interp, sim_time_sec),
                     anim: AnimParams::RIGID,
-                    prop_fx: [hab_glow, 0.2],
+                    prop_fx: [hab_glow, variant],
                 };
                 if in_shadow {
                     shadow_casters.push(lily_inst);
@@ -477,14 +538,23 @@ impl SceneExtractor {
             surface_dimples[slot] = item;
         }
 
+        // Prioritize luminous Lantern fish first; fill any spare light slots with nearby SporePod groves.
         lantern_candidates.sort_by(|lhs, rhs| lhs.0.total_cmp(&rhs.0));
+        spore_light_candidates.sort_by(|lhs, rhs| lhs.0.total_cmp(&rhs.0));
         let mut lantern_lights = [LanternLight::default(); MAX_LANTERN_LIGHTS];
-        for (slot, (_, item)) in lantern_candidates
-            .into_iter()
-            .take(MAX_LANTERN_LIGHTS)
-            .enumerate()
-        {
-            lantern_lights[slot] = item;
+        let mut light_slot = 0usize;
+        for (_, item) in lantern_candidates.into_iter().take(MAX_LANTERN_LIGHTS) {
+            lantern_lights[light_slot] = item;
+            light_slot += 1;
+        }
+        if light_slot < MAX_LANTERN_LIGHTS {
+            for (_, item) in spore_light_candidates
+                .into_iter()
+                .take(MAX_LANTERN_LIGHTS - light_slot)
+            {
+                lantern_lights[light_slot] = item;
+                light_slot += 1;
+            }
         }
 
         // Floating vermilion food pellets.
@@ -548,6 +618,38 @@ impl SceneExtractor {
                 anim: AnimParams::RIGID,
                 prop_fx: [0.1, 0.0],
             });
+        }
+
+        // Suspended 3D underwater motes (drawn borderless in Pass 2D.5 without Sobel outline weight).
+        for (i, m_curr) in curr.world.motes.iter().enumerate() {
+            if !m_curr.active {
+                continue;
+            }
+            let m_prev = &prev.world.motes[i];
+            let m = if m_prev.active && m_curr.age >= m_prev.age {
+                WaterMote {
+                    pos: m_prev.pos.lerp(m_curr.pos, a),
+                    age: lerp(m_prev.age, m_curr.age, a),
+                    pulse: lerp(m_prev.pulse, m_curr.pulse, a),
+                    ..*m_curr
+                }
+            } else {
+                *m_curr
+            };
+
+            let mxz = Vec2::new(m.pos.x, m.pos.z);
+            let dist_sq = mxz.distance_squared(focus_xz);
+            if dist_sq > 125.0 {
+                continue;
+            }
+            if let Some(model) = mote_model_matrix(&m, dist_sq, sim_time_sec) {
+                mote_draws.push(DrawInstance {
+                    mesh: mote_mesh_kind(m.kind),
+                    model,
+                    anim: AnimParams::RIGID,
+                    prop_fx: [m.pulse, m.drift_seed],
+                });
+            }
         }
 
         // Surface ink ripples.
@@ -667,6 +769,7 @@ impl SceneExtractor {
             water_skin_model,
             shadow_casters,
             underwater_draws,
+            mote_draws,
         }
     }
 }
@@ -733,7 +836,96 @@ const fn flora_mesh_kind(flora: FloraKind) -> MeshKind {
         FloraKind::Eelgrass => MeshKind::Eelgrass,
         FloraKind::Hornwort => MeshKind::Hornwort,
         FloraKind::Cattail => MeshKind::Cattail,
+        FloraKind::WaterFern => MeshKind::WaterFern,
+        FloraKind::RiverFan => MeshKind::RiverFan,
+        FloraKind::SporePod => MeshKind::SporePod,
     }
+}
+
+const fn env_prop_mesh_kind(kind: EnvPropKind) -> MeshKind {
+    match kind {
+        EnvPropKind::RiverBoulders => MeshKind::RiverBoulders,
+        EnvPropKind::SunkenDriftwood => MeshKind::SunkenDriftwood,
+        EnvPropKind::SteppedStones => MeshKind::SteppedStones,
+        EnvPropKind::GrottoArch => MeshKind::GrottoArch,
+    }
+}
+
+const fn mote_mesh_kind(kind: MoteKind) -> MeshKind {
+    match kind {
+        MoteKind::SiltSpeck => MeshKind::MoteSpeck,
+        MoteKind::PollenPetal => MeshKind::MotePetal,
+        MoteKind::BioSpore => MeshKind::MoteSpore,
+    }
+}
+
+const fn biome_color_variant(biome: BiomeKind) -> f32 {
+    match biome {
+        BiomeKind::LotusShallows => 0.14,
+        BiomeKind::ReedMeadow => 0.30,
+        BiomeKind::EelgrassTerrace => 0.48,
+        BiomeKind::LanternGrotto => 0.72,
+        BiomeKind::BasinSanctuary => 0.88,
+    }
+}
+
+fn env_prop_model_matrix(p: &EnvProp) -> Mat4 {
+    let floor_y = bed_y(p.pos_xz);
+    // Gently nestle boulders and stepped shelves into local bed slopes while keeping arches upright.
+    let slope_follow = match p.kind {
+        EnvPropKind::RiverBoulders | EnvPropKind::SteppedStones => 0.42,
+        EnvPropKind::SunkenDriftwood => 0.28,
+        EnvPropKind::GrottoArch => 0.12,
+    };
+    let grad = bed_gradient(p.pos_xz);
+    let pitch = (grad.y * slope_follow).clamp(-0.28, 0.28);
+    let roll = (-grad.x * slope_follow).clamp(-0.28, 0.28);
+    let rot =
+        Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll) * Quat::from_rotation_y(p.yaw);
+    let y_scale = match p.kind {
+        EnvPropKind::GrottoArch => p.scale * 1.12,
+        EnvPropKind::SteppedStones => p.scale * 1.05,
+        EnvPropKind::RiverBoulders | EnvPropKind::SunkenDriftwood => p.scale,
+    };
+    Mat4::from_scale_rotation_translation(
+        Vec3::new(p.scale, y_scale, p.scale),
+        rot,
+        Vec3::new(p.pos_xz.x, floor_y, p.pos_xz.y),
+    )
+}
+
+fn mote_model_matrix(m: &WaterMote, dist_sq: f32, time: f32) -> Option<Mat4> {
+    let appear = (m.age / 0.95).clamp(0.0, 1.0);
+    let fade_out = ((m.max_age - m.age) / 1.35).clamp(0.0, 1.0);
+    let dist_fade = (1.0 - (dist_sq / 125.0)).clamp(0.0, 1.0);
+    let pulse_mul = 1.0 + m.pulse * 0.45;
+    let twinkle = match m.kind {
+        MoteKind::BioSpore => {
+            0.78 + 0.28 * (time * 2.6 + m.drift_seed * std::f32::consts::TAU).sin()
+        }
+        MoteKind::PollenPetal | MoteKind::SiltSpeck => 1.0,
+    };
+    let s = m.base_scale * appear * fade_out * dist_fade.sqrt() * pulse_mul * twinkle;
+    if s < 0.004 {
+        return None;
+    }
+    let phase = m.drift_seed * std::f32::consts::TAU;
+    let rot = match m.kind {
+        MoteKind::PollenPetal => {
+            Quat::from_rotation_y(time * 0.55 + phase)
+                * Quat::from_rotation_x((time * 1.15 + phase).sin() * 0.65)
+                * Quat::from_rotation_z((time * 0.85 + phase * 1.3).cos() * 0.48)
+        }
+        MoteKind::SiltSpeck | MoteKind::BioSpore => {
+            Quat::from_rotation_y(time * 0.72 + phase)
+                * Quat::from_rotation_x((time * 0.62 + phase).sin() * 0.45)
+        }
+    };
+    Some(Mat4::from_scale_rotation_translation(
+        Vec3::splat(s),
+        rot,
+        m.pos,
+    ))
 }
 
 fn creature_model_matrix(c: &CreatureSnapshot) -> Mat4 {
@@ -885,6 +1077,9 @@ fn flora_model_matrix(h: &HabitatSnapshot) -> Mat4 {
         FloraKind::Eelgrass => (water_depth / 3.45).clamp(0.95, 1.72),
         FloraKind::Hornwort => (water_depth / 2.55).clamp(0.82, 1.50),
         FloraKind::Cattail => ((water_depth - 0.14) / 1.76).clamp(0.76, 1.38),
+        FloraKind::WaterFern => (water_depth / 2.10).clamp(0.85, 1.18),
+        FloraKind::RiverFan => (water_depth / 2.65).clamp(0.85, 1.55),
+        FloraKind::SporePod => (water_depth / 2.85).clamp(0.90, 1.52),
     };
     let y_scale = s * depth_stretch * (0.35 + 0.65 * h.rise);
     Mat4::from_scale_rotation_translation(
@@ -902,6 +1097,9 @@ fn flora_anim_params(h: &HabitatSnapshot, time: f32) -> AnimParams {
         FloraKind::Eelgrass => (0.052, 1.65),
         FloraKind::Hornwort => (0.058, 2.5),
         FloraKind::Cattail => (0.032, 1.4),
+        FloraKind::WaterFern => (0.040, 2.8),
+        FloraKind::RiverFan => (0.068, 1.95),
+        FloraKind::SporePod => (0.056, 2.1),
     };
     let amp = base_amp + h.pulse * 0.048 + extra_current * 0.082;
     AnimParams {
@@ -1017,12 +1215,24 @@ mod tests {
             MeshKind::Eelgrass,
             MeshKind::Hornwort,
             MeshKind::Cattail,
+            MeshKind::WaterFern,
+            MeshKind::RiverFan,
+            MeshKind::SporePod,
             MeshKind::Duckweed,
+            MeshKind::RiverBoulders,
+            MeshKind::SunkenDriftwood,
+            MeshKind::SteppedStones,
+            MeshKind::GrottoArch,
         ] {
             assert!(
                 frame.underwater_draws.iter().any(|d| d.mesh == expected),
                 "expected {expected:?} in underwater draw list"
             );
         }
+        assert!(
+            frame.mote_draws.len() >= 20,
+            "expected active suspended water motes in mote_draws, found {}",
+            frame.mote_draws.len()
+        );
     }
 }

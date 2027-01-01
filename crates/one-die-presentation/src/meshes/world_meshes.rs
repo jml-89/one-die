@@ -1105,6 +1105,566 @@ pub fn build_duckweed_mesh() -> DieMesh {
     b.build()
 }
 
+/// Miniature Biome Groundcover: Pleated Rosette Water Fern (`Anubias` / Java Fern) hugging river stones (`y = 0`).
+#[must_use]
+pub fn build_water_fern_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Grounded cobble anchor stones.
+    b.frustum(6, -0.06, 0.28, 0.09, 0.19, 0.3, true, true, MAT_CHARCOAL);
+    b.frustum(5, -0.05, 0.18, 0.07, 0.11, 1.4, true, true, MAT_STOCK);
+
+    // Outer ring of 7 broad, pleated diamond origami fern leaves fanning low over the bed.
+    let outer_leaves = 7usize;
+    for i in 0..outer_leaves {
+        let a = (i as f32) * (std::f32::consts::TAU / outer_leaves as f32) + 0.18;
+        let dir = Vec3::new(a.cos(), 0.0, -a.sin());
+        let perp = Vec3::new(a.sin(), 0.0, a.cos());
+        let len = 0.48 + ((i as f32 * 2.1).sin() * 0.07);
+        let rise = 0.26 + ((i as f32 * 1.7).cos() * 0.05);
+        let w = 0.125;
+
+        let base = dir * 0.07 + Vec3::new(0.0, 0.08, 0.0);
+        let mid_c = dir * (len * 0.56) + Vec3::new(0.0, rise + 0.04, 0.0);
+        let mid_l = dir * (len * 0.52) + perp * w + Vec3::new(0.0, rise - 0.01, 0.0);
+        let mid_r = dir * (len * 0.52) - perp * w + Vec3::new(0.0, rise - 0.01, 0.0);
+        let tip = dir * len + Vec3::new(0.0, rise * 0.72, 0.0);
+
+        let top_mat = if i % 3 == 0 { MAT_STOCK } else { MAT_COBALT };
+        b.fin_tri(base, mid_r, mid_c, top_mat, MAT_STOCK);
+        b.fin_tri(base, mid_c, mid_l, top_mat, MAT_STOCK);
+        b.fin_tri(mid_c, mid_r, tip, MAT_COBALT, MAT_STOCK);
+        b.fin_tri(mid_c, tip, mid_l, MAT_COBALT, MAT_STOCK);
+    }
+
+    // 3 upright young inner shoots accented with warm vermilion tips.
+    for i in 0..3usize {
+        let a = (i as f32) * (std::f32::consts::TAU / 3.0) + 0.65;
+        let dir = Vec3::new(a.cos(), 0.0, -a.sin());
+        let perp = Vec3::new(a.sin(), 0.0, a.cos());
+        let base = dir * 0.03 + Vec3::new(0.0, 0.09, 0.0);
+        let mid_l = dir * 0.16 + perp * 0.068 + Vec3::new(0.0, 0.30, 0.0);
+        let mid_r = dir * 0.16 - perp * 0.068 + Vec3::new(0.0, 0.30, 0.0);
+        let tip = dir * 0.25 + Vec3::new(0.0, 0.44, 0.0);
+        let mat = if i == 0 { MAT_VERMILION } else { MAT_STOCK };
+        b.fin_quad(base, mid_r, tip, mid_l, mat, MAT_COBALT);
+    }
+
+    b.build()
+}
+
+/// Drop-Off Terrace Flora: Lacy Branching Aquatic River-Fan (`Cabomba` / gorgonian lattice, rooted at `y = 0`).
+#[must_use]
+pub fn build_river_fan_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Dark shelf cobble anchor.
+    b.frustum(6, -0.06, 0.26, 0.10, 0.18, 0.25, true, true, MAT_CHARCOAL);
+
+    // Two crossed delicate fan planes (rotated ~70 deg) so the lacy silhouette reads richly from all angles.
+    for &(plane_yaw, height_mul) in &[(0.0_f32, 1.0_f32), (1.18, 0.84)] {
+        let right = Vec3::new(plane_yaw.cos(), 0.0, -plane_yaw.sin());
+        let fwd = Vec3::new(plane_yaw.sin(), 0.0, plane_yaw.cos());
+
+        // Primary trunk rising from the anchor stone.
+        let root = Vec3::new(0.0, 0.08, 0.0);
+        let fork0 = Vec3::new(0.0, 0.44 * height_mul, 0.0);
+        b.fin_quad(
+            root + right * 0.032,
+            root - right * 0.032,
+            fork0 - right * 0.024,
+            fork0 + right * 0.024,
+            MAT_CHARCOAL,
+            MAT_COBALT,
+        );
+
+        // 5 dichotomous fan ribs spreading outward like folded Japanese fan lace.
+        let ribs: &[(f32, f32, f32)] = &[
+            (-0.72, 1.15, 0.048),
+            (-0.36, 1.48, 0.052),
+            (0.00, 1.62, 0.054),
+            (0.36, 1.45, 0.052),
+            (0.72, 1.12, 0.048),
+        ];
+
+        for &(spread, h_raw, w) in ribs {
+            let h = h_raw * height_mul;
+            let p1 = fork0 + right * (spread * 0.48) + Vec3::new(0.0, (h - 0.44) * 0.48, 0.0);
+            let p2 = fork0
+                + right * (spread * 0.92)
+                + fwd * (spread.abs() * 0.08)
+                + Vec3::new(0.0, h - 0.44, 0.0);
+
+            // Lower branch segment
+            b.fin_quad(
+                fork0 + right * 0.020,
+                fork0 - right * 0.020,
+                p1 - right * 0.018,
+                p1 + right * 0.018,
+                MAT_COBALT,
+                MAT_CHARCOAL,
+            );
+            // Upper feathered lattice frond diamond
+            let mid = p1.lerp(p2, 0.52);
+            let ml = mid + right * w + fwd * 0.025;
+            let mr = mid - right * w - fwd * 0.025;
+            let top_mat = if spread.abs() < 0.4 {
+                MAT_STOCK
+            } else {
+                MAT_COBALT
+            };
+            b.fin_tri(p1, mr, p2, top_mat, MAT_COBALT);
+            b.fin_tri(p1, p2, ml, top_mat, MAT_COBALT);
+
+            // Delicate vermilion tip floret on upper crown
+            let tip = p2 + right * (spread * 0.14) + Vec3::new(0.0, 0.14 * height_mul, 0.0);
+            b.fin_tri(
+                p2 + right * 0.028,
+                p2 - right * 0.028,
+                tip,
+                MAT_VERMILION,
+                MAT_STOCK,
+            );
+        }
+    }
+
+    b.build()
+}
+
+/// Deep `LanternGrotto` & `BasinSanctuary` Flora: Arching Stalked Bio-Luminous Spore Pods (`y = 0` at bed).
+#[must_use]
+pub fn build_spore_pod_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Dark mossy silt base stone + small basal rosette blades.
+    b.frustum(6, -0.08, 0.28, 0.10, 0.19, 0.15, true, true, MAT_CHARCOAL);
+    for i in 0..4usize {
+        let a = (i as f32) * std::f32::consts::FRAC_PI_2 + 0.42;
+        let dir = Vec3::new(a.cos(), 0.0, -a.sin());
+        let perp = Vec3::new(a.sin(), 0.0, a.cos());
+        let base = dir * 0.08 + Vec3::new(0.0, 0.08, 0.0);
+        let tip = dir * 0.36 + Vec3::new(0.0, 0.24, 0.0);
+        b.fin_tri(
+            base + perp * 0.055,
+            base - perp * 0.055,
+            tip,
+            MAT_COBALT,
+            MAT_CHARCOAL,
+        );
+    }
+
+    // 4 gracefully arching lantern-stalks crowned with faceted MAT_LUMINOUS glowing spore orbs!
+    let stalks: &[(f32, f32, f32, f32)] = &[
+        (0.25, 1.52, 0.28, 0.072),
+        (1.85, 1.18, 0.24, 0.062),
+        (3.40, 1.36, 0.26, 0.068),
+        (4.95, 0.96, 0.22, 0.056),
+    ];
+
+    for &(ang, height, arch, orb_r) in stalks {
+        let dir = Vec3::new(ang.cos(), 0.0, -ang.sin());
+        let perp = Vec3::new(ang.sin(), 0.0, ang.cos());
+
+        let segs = 5usize;
+        let mut prev = dir * 0.05 + Vec3::new(0.0, 0.07, 0.0);
+        for s in 1..=segs {
+            let t = s as f32 / segs as f32;
+            let curve = (t * std::f32::consts::FRAC_PI_2).sin() * arch;
+            let cur = dir * (0.05 + curve) + Vec3::new(0.0, 0.07 + t * height, 0.0);
+            let w0 = 0.026 * (1.0 - (t - 0.2).max(0.0) * 0.45);
+            let w1 = 0.022 * (1.0 - t * 0.45);
+            b.fin_quad(
+                prev + perp * w0,
+                prev - perp * w0,
+                cur - perp * w1,
+                cur + perp * w1,
+                MAT_CHARCOAL,
+                MAT_COBALT,
+            );
+            prev = cur;
+        }
+
+        // Cupped origami calyx cradling the glowing bio-spore orb.
+        let calyx_c = prev;
+        for petal in 0..4usize {
+            let pa = ang + (petal as f32) * std::f32::consts::FRAC_PI_2 + 0.35;
+            let pd = Vec3::new(pa.cos(), 0.0, -pa.sin());
+            let pp = Vec3::new(pa.sin(), 0.0, pa.cos());
+            let p_tip = calyx_c + pd * (orb_r * 1.45) + Vec3::new(0.0, orb_r * 0.55, 0.0);
+            b.fin_tri(
+                calyx_c + pp * (orb_r * 0.45),
+                calyx_c - pp * (orb_r * 0.45),
+                p_tip,
+                MAT_STOCK,
+                MAT_COBALT,
+            );
+        }
+        b.tiny_octa(
+            calyx_c + Vec3::new(0.0, orb_r * 0.95, 0.0),
+            orb_r,
+            MAT_LUMINOUS,
+        );
+    }
+
+    b.build()
+}
+
+/// Benthic Landmark: Clustered Smooth River Boulders & Moss Cushions (`y = 0` at pond bed).
+#[must_use]
+pub fn build_river_boulders_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Helper closure for a grounded multi-tier faceted river boulder at `(ox, oz)`.
+    let mut add_boulder = |ox: f32, oz: f32, rx: f32, rz: f32, h: f32, yaw: f32, cap_mat: f32| {
+        let sides = 6usize;
+        let step = std::f32::consts::TAU / sides as f32;
+        let c = Vec3::new(ox, 0.0, oz);
+        let ring = |i: usize, sx: f32, sz: f32, y: f32| {
+            let a = yaw + (i as f32) * step;
+            let lx = a.cos() * sx;
+            let lz = -a.sin() * sz;
+            c + Vec3::new(lx, y, lz)
+        };
+        let top_c = c + Vec3::new(0.0, h, 0.0);
+        for i in 0..sides {
+            let next = (i + 1) % sides;
+            let b0 = ring(i, rx, rz, -0.14);
+            let b1 = ring(next, rx, rz, -0.14);
+            let m0 = ring(i, rx * 0.88, rz * 0.88, h * 0.56);
+            let m1 = ring(next, rx * 0.88, rz * 0.88, h * 0.56);
+            let t0 = ring(i, rx * 0.54, rz * 0.54, h * 0.92);
+            let t1 = ring(next, rx * 0.54, rz * 0.54, h * 0.92);
+            let side_mat = if i % 2 == 0 { MAT_COBALT } else { MAT_CHARCOAL };
+            b.quad(b0, b1, m1, m0, side_mat);
+            b.quad(m0, m1, t1, t0, MAT_COBALT);
+            b.tri(t0, t1, top_c, cap_mat);
+        }
+    };
+
+    // Main basking river stone + nested companion cobbles.
+    add_boulder(0.00, 0.00, 0.56, 0.44, 0.34, 0.25, MAT_STOCK);
+    add_boulder(0.46, 0.26, 0.32, 0.26, 0.22, 1.30, MAT_COBALT);
+    add_boulder(-0.42, 0.22, 0.28, 0.24, 0.19, 2.40, MAT_STOCK);
+    add_boulder(-0.18, -0.38, 0.24, 0.20, 0.14, 0.90, MAT_CHARCOAL);
+
+    // Delicate faceted river-moss tufts nestled in the warm stone crevices.
+    b.tiny_octa(Vec3::new(0.24, 0.24, 0.14), 0.075, MAT_VERMILION);
+    b.tiny_octa(Vec3::new(-0.22, 0.22, 0.12), 0.062, MAT_COBALT);
+
+    b.build()
+}
+
+/// Benthic Landmark: Gnarled Arching Sunken Driftwood Branch (`y = 0` at pond bed).
+#[must_use]
+pub fn build_sunken_driftwood_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Anchor river stones at both ends of the arching driftwood bough.
+    b.frustum(6, -0.14, 0.28, 0.10, 0.19, 0.4, false, true, MAT_CHARCOAL);
+
+    // 6-ring arching weathered trunk creating a graceful miniature underwater tunnel!
+    let spine: &[(Vec3, f32, f32)] = &[
+        (Vec3::new(-0.82, -0.08, -0.16), 0.135, 0.120),
+        (Vec3::new(-0.48, 0.16, -0.05), 0.125, 0.112),
+        (Vec3::new(-0.10, 0.34, 0.06), 0.112, 0.102),
+        (Vec3::new(0.28, 0.30, 0.12), 0.098, 0.088),
+        (Vec3::new(0.60, 0.10, 0.04), 0.082, 0.074),
+        (Vec3::new(0.86, -0.08, -0.06), 0.058, 0.052),
+    ];
+
+    let mut rings: Vec<[Vec3; 4]> = Vec::with_capacity(spine.len());
+    for &(c, ry, rz) in spine {
+        rings.push([
+            c + Vec3::new(0.0, ry, 0.0),
+            c + Vec3::new(0.0, 0.0, rz),
+            c + Vec3::new(0.0, -ry, 0.0),
+            c + Vec3::new(0.0, 0.0, -rz),
+        ]);
+    }
+    let top_mats = [MAT_STOCK, MAT_COBALT, MAT_STOCK, MAT_CHARCOAL, MAT_COBALT];
+    let bot_mats = [
+        MAT_CHARCOAL,
+        MAT_CHARCOAL,
+        MAT_COBALT,
+        MAT_CHARCOAL,
+        MAT_CHARCOAL,
+    ];
+    // Loft from +X to -X order so outward normals face outward (`loft_x_rings` expects front=+X -> back=-X).
+    let rev_rings: Vec<[Vec3; 4]> = rings.into_iter().rev().collect();
+    b.loft_x_rings(&rev_rings, &top_mats, &bot_mats);
+    b.cap_x_ring(
+        rev_rings[0],
+        Vec3::new(0.95, -0.10, -0.08),
+        true,
+        MAT_CHARCOAL,
+        MAT_CHARCOAL,
+    );
+    b.cap_x_ring(
+        rev_rings[rev_rings.len() - 1],
+        Vec3::new(-0.92, -0.12, -0.20),
+        false,
+        MAT_CHARCOAL,
+        MAT_CHARCOAL,
+    );
+
+    // Forked upward broken snag branch for distinctive organic silhouette.
+    let snag_base = Vec3::new(-0.18, 0.34, 0.04);
+    let snag_tip = Vec3::new(-0.34, 0.64, 0.28);
+    let s_off = Vec3::new(0.045, 0.0, -0.035);
+    b.fin_tri(
+        snag_base + s_off,
+        snag_base - s_off,
+        snag_tip,
+        MAT_STOCK,
+        MAT_CHARCOAL,
+    );
+
+    // Tiny shelf-lichen & aquatic moss accents clinging to the sunlit upper bark.
+    b.tiny_octa(Vec3::new(0.06, 0.44, 0.09), 0.056, MAT_VERMILION);
+    b.tiny_octa(Vec3::new(0.24, 0.39, 0.14), 0.046, MAT_STOCK);
+    b.tiny_octa(Vec3::new(-0.28, 0.28, -0.02), 0.052, MAT_VERMILION);
+
+    b.build()
+}
+
+/// Benthic Landmark: Terraced Flat Shale / Limestone Ledges (`y = 0` at pond bed).
+#[must_use]
+pub fn build_stepped_stones_mesh() -> DieMesh {
+    struct Slab {
+        ox: f32,
+        oz: f32,
+        y0: f32,
+        y1: f32,
+        rx: f32,
+        rz: f32,
+        yaw: f32,
+        top_mat: f32,
+    }
+
+    let mut b = MeshBuilder::new();
+
+    // 3 overlapping flat hexagonal stone ledges stepped upward like natural river-cut strata.
+    let slabs = [
+        Slab {
+            ox: 0.00,
+            oz: 0.00,
+            y0: -0.16,
+            y1: 0.14,
+            rx: 0.66,
+            rz: 0.50,
+            yaw: 0.15,
+            top_mat: MAT_COBALT,
+        },
+        Slab {
+            ox: -0.20,
+            oz: -0.14,
+            y0: 0.10,
+            y1: 0.32,
+            rx: 0.48,
+            rz: 0.38,
+            yaw: 0.85,
+            top_mat: MAT_STOCK,
+        },
+        Slab {
+            ox: 0.18,
+            oz: -0.18,
+            y0: 0.28,
+            y1: 0.48,
+            rx: 0.32,
+            rz: 0.26,
+            yaw: 1.65,
+            top_mat: MAT_STOCK,
+        },
+    ];
+
+    for slab in slabs {
+        let sides = 6usize;
+        let step = std::f32::consts::TAU / sides as f32;
+        let ring = |i: usize, sx: f32, sz: f32, y: f32| {
+            let a = slab.yaw + (i as f32) * step;
+            Vec3::new(slab.ox + a.cos() * sx, y, slab.oz - a.sin() * sz)
+        };
+        let top_c = Vec3::new(slab.ox, slab.y1 + 0.02, slab.oz);
+        for i in 0..sides {
+            let next = (i + 1) % sides;
+            let b0 = ring(i, slab.rx * 1.04, slab.rz * 1.04, slab.y0);
+            let b1 = ring(next, slab.rx * 1.04, slab.rz * 1.04, slab.y0);
+            let t0 = ring(i, slab.rx * 0.92, slab.rz * 0.92, slab.y1);
+            let t1 = ring(next, slab.rx * 0.92, slab.rz * 0.92, slab.y1);
+            let wall_mat = if i % 2 == 0 { MAT_CHARCOAL } else { MAT_COBALT };
+            b.quad(b0, b1, t1, t0, wall_mat);
+            b.tri(t0, t1, top_c, slab.top_mat);
+        }
+    }
+
+    // Small vermilion river-lichen accent resting on the upper ledge.
+    b.tiny_octa(Vec3::new(0.16, 0.52, -0.14), 0.055, MAT_VERMILION);
+
+    b.build()
+}
+
+/// Benthic Landmark: Mossy Sunken Grotto Stone Arch with Luminous Spore-Lichen (`y = 0` at pond bed).
+#[must_use]
+pub fn build_grotto_arch_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+
+    // Helper for a tapered 4-sided stone monolith pillar.
+    let mut add_pillar = |cx: f32, cz: f32, lean_x: f32, h: f32, hw: f32, hd: f32| {
+        let b0 = Vec3::new(cx - hw, -0.20, cz - hd);
+        let b1 = Vec3::new(cx + hw, -0.20, cz - hd);
+        let b2 = Vec3::new(cx + hw, -0.20, cz + hd);
+        let b3 = Vec3::new(cx - hw, -0.20, cz + hd);
+
+        let tw = hw * 0.78;
+        let td = hd * 0.80;
+        let tx = cx + lean_x;
+        let t0 = Vec3::new(tx - tw, h, cz - td);
+        let t1 = Vec3::new(tx + tw, h, cz - td);
+        let t2 = Vec3::new(tx + tw, h, cz + td);
+        let t3 = Vec3::new(tx - tw, h, cz + td);
+
+        b.quad(b0, b1, t1, t0, MAT_CHARCOAL);
+        b.quad(b1, b2, t2, t1, MAT_COBALT);
+        b.quad(b2, b3, t3, t2, MAT_CHARCOAL);
+        b.quad(b3, b0, t0, t3, MAT_COBALT);
+        b.quad(t0, t1, t2, t3, MAT_STOCK);
+    };
+
+    // Twin weathered stone pillars leaning gently inward.
+    add_pillar(-0.50, 0.02, 0.09, 0.66, 0.21, 0.20);
+    add_pillar(0.50, -0.02, -0.08, 0.62, 0.20, 0.19);
+
+    // Broad faceted stone lintel bridging the two pillars.
+    let lintel_bot = [
+        Vec3::new(-0.74, 0.58, -0.22),
+        Vec3::new(0.74, 0.55, -0.21),
+        Vec3::new(0.74, 0.55, 0.21),
+        Vec3::new(-0.74, 0.58, 0.22),
+    ];
+    let lintel_top = [
+        Vec3::new(-0.62, 0.82, -0.17),
+        Vec3::new(0.64, 0.78, -0.16),
+        Vec3::new(0.64, 0.78, 0.16),
+        Vec3::new(-0.62, 0.82, 0.17),
+    ];
+
+    b.quad(
+        lintel_bot[0],
+        lintel_bot[1],
+        lintel_top[1],
+        lintel_top[0],
+        MAT_COBALT,
+    );
+    b.quad(
+        lintel_bot[1],
+        lintel_bot[2],
+        lintel_top[2],
+        lintel_top[1],
+        MAT_CHARCOAL,
+    );
+    b.quad(
+        lintel_bot[2],
+        lintel_bot[3],
+        lintel_top[3],
+        lintel_top[2],
+        MAT_COBALT,
+    );
+    b.quad(
+        lintel_bot[3],
+        lintel_bot[0],
+        lintel_top[0],
+        lintel_top[3],
+        MAT_CHARCOAL,
+    );
+    b.quad(
+        lintel_top[0],
+        lintel_top[1],
+        lintel_top[2],
+        lintel_top[3],
+        MAT_STOCK,
+    );
+    b.quad(
+        lintel_bot[3],
+        lintel_bot[2],
+        lintel_bot[1],
+        lintel_bot[0],
+        MAT_CHARCOAL,
+    );
+
+    // Glowing bio-luminous spore-lichen clusters tucked under the arch & atop the weathered crown.
+    b.tiny_octa(Vec3::new(-0.22, 0.55, 0.08), 0.058, MAT_LUMINOUS);
+    b.tiny_octa(Vec3::new(0.18, 0.53, -0.06), 0.052, MAT_LUMINOUS);
+    b.tiny_octa(Vec3::new(-0.04, 0.84, 0.02), 0.064, MAT_LUMINOUS);
+
+    b.build()
+}
+
+/// Suspended Water Mote: Tiny Faceted Silt / Plankton Speck (unit radius ~1.0, scaled very small).
+#[must_use]
+pub fn build_mote_speck_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+    let top = Vec3::new(0.0, 0.82, 0.0);
+    let bot = Vec3::new(0.0, -0.82, 0.0);
+    let r0 = Vec3::new(1.0, 0.0, 0.0);
+    let r1 = Vec3::new(0.0, 0.0, -1.0);
+    let r2 = Vec3::new(-1.0, 0.0, 0.0);
+    let r3 = Vec3::new(0.0, 0.0, 1.0);
+
+    b.tri(r0, r1, top, MAT_STOCK);
+    b.tri(r1, r2, top, MAT_STOCK);
+    b.tri(r2, r3, top, MAT_STOCK);
+    b.tri(r3, r0, top, MAT_STOCK);
+
+    b.tri(bot, r1, r0, MAT_COBALT);
+    b.tri(bot, r2, r1, MAT_COBALT);
+    b.tri(bot, r3, r2, MAT_COBALT);
+    b.tri(bot, r0, r3, MAT_COBALT);
+
+    b.build()
+}
+
+/// Suspended Water Mote: Delicate Cupped Drifting Blossom Petal / Pollen Fleck (unit radius ~1.0).
+#[must_use]
+pub fn build_mote_petal_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+    let p_front = Vec3::new(1.15, 0.16, 0.0);
+    let p_back = Vec3::new(-0.95, 0.10, 0.0);
+    let p_left = Vec3::new(0.05, -0.14, 0.72);
+    let p_right = Vec3::new(0.05, -0.14, -0.72);
+    let p_mid = Vec3::new(0.05, 0.18, 0.0);
+
+    b.fin_tri(p_mid, p_right, p_front, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(p_mid, p_front, p_left, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(p_mid, p_back, p_right, MAT_VERMILION, MAT_STOCK);
+    b.fin_tri(p_mid, p_left, p_back, MAT_VERMILION, MAT_STOCK);
+
+    b.build()
+}
+
+/// Suspended Water Mote: Softly Glowing Bioluminescent Micro-Spore Diamond (unit radius ~1.0).
+#[must_use]
+pub fn build_mote_spore_mesh() -> DieMesh {
+    let mut b = MeshBuilder::new();
+    let top = Vec3::new(0.0, 1.15, 0.0);
+    let bot = Vec3::new(0.0, -1.15, 0.0);
+    let r0 = Vec3::new(0.85, 0.0, 0.0);
+    let r1 = Vec3::new(0.0, 0.0, -0.85);
+    let r2 = Vec3::new(-0.85, 0.0, 0.0);
+    let r3 = Vec3::new(0.0, 0.0, 0.85);
+
+    b.tri(r0, r1, top, MAT_LUMINOUS);
+    b.tri(r1, r2, top, MAT_LUMINOUS);
+    b.tri(r2, r3, top, MAT_LUMINOUS);
+    b.tri(r3, r0, top, MAT_LUMINOUS);
+
+    b.tri(bot, r1, r0, MAT_LUMINOUS);
+    b.tri(bot, r2, r1, MAT_LUMINOUS);
+    b.tri(bot, r3, r2, MAT_LUMINOUS);
+    b.tri(bot, r0, r3, MAT_LUMINOUS);
+
+    b.build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1149,8 +1709,18 @@ mod tests {
         assert_valid_mesh("eelgrass", &build_eelgrass_mesh(), false);
         assert_valid_mesh("hornwort", &build_hornwort_mesh(), false);
         assert_valid_mesh("cattail", &build_cattail_mesh(), false);
+        assert_valid_mesh("water_fern", &build_water_fern_mesh(), false);
+        assert_valid_mesh("river_fan", &build_river_fan_mesh(), false);
+        assert_valid_mesh("spore_pod", &build_spore_pod_mesh(), false);
         assert_valid_mesh("duckweed", &build_duckweed_mesh(), false);
+        assert_valid_mesh("river_boulders", &build_river_boulders_mesh(), false);
+        assert_valid_mesh("sunken_driftwood", &build_sunken_driftwood_mesh(), false);
+        assert_valid_mesh("stepped_stones", &build_stepped_stones_mesh(), false);
+        assert_valid_mesh("grotto_arch", &build_grotto_arch_mesh(), false);
         assert_valid_mesh("pellet", &build_pellet_mesh(), false);
         assert_valid_mesh("bubble", &build_bubble_mesh(), false);
+        assert_valid_mesh("mote_speck", &build_mote_speck_mesh(), false);
+        assert_valid_mesh("mote_petal", &build_mote_petal_mesh(), false);
+        assert_valid_mesh("mote_spore", &build_mote_spore_mesh(), false);
     }
 }
