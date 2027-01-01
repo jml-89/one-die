@@ -3,7 +3,7 @@
 use glam::{Vec2, Vec3};
 use one_die_terrain::BiomeKind;
 
-/// Nominal shallow pond floor depth constant (actual depth varies continuously via `pond_field::bed_y`).
+/// Nominal shallow pond floor depth constant (actual depth varies continuously via `one_die_terrain::bed_y`).
 pub const POND_BED_Y: f32 = -2.4;
 /// Vertical placement of the living water-skin plane just beneath the die's resting contact.
 pub const GLASS_PANE_Y: f32 = -0.002;

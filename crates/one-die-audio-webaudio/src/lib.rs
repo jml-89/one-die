@@ -1,7 +1,7 @@
 //! Web Audio execution adapter for `one-die`.
 //!
 //! Enforces the Sim <-> Audio ACL at the Cargo dependency level: this crate depends strictly on
-//! `one-die-presentation` and plays backend-agnostic [`AudioCommand`] batches on `AudioContext`.
+//! `one-die-sound` and plays backend-agnostic [`AudioCommand`] batches on `AudioContext`.
 
 use std::fmt;
 

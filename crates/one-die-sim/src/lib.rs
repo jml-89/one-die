@@ -7,14 +7,14 @@
 
 mod session;
 
-// Time kernel.
-pub use one_die_kernel::time::{
-    FixedStepConfig, FixedStepDriver, FrameStepPlan, RenderAlpha, SimClock, SimTick,
-    BEHAVIOR_DIVIDER, BEHAVIOR_DT, KINEMATICS_DIVIDER, KINEMATICS_DT, PHYSICS_DT, PHYSICS_DT_F64,
-    PHYSICS_HZ, PHYSICS_SUBSTEPS,
-};
-// Canonical die geometry.
-pub use one_die_kernel::{FaceSpec, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
+// The façade is deliberately narrow: it re-exports only what presentation crates consume or
+// need in order to name the fields of a snapshot or event. Widen it one item at a time, when
+// an adapter has a concrete need, rather than mirroring the context crates wholesale.
+
+// Time kernel: what a host needs to drive and interpolate the fixed-step clock.
+pub use one_die_kernel::time::{FixedStepDriver, RenderAlpha, SimTick};
+// Canonical die geometry needed for picking.
+pub use one_die_kernel::DIE_HALF_SIZE;
 // Die context: snapshot + events.
 pub use one_die_die::{
     DieSnapshot, ImpactEvent, InkRipple, SettleEvent, TableWave, TossFeedback, MAX_RIPPLES,
@@ -24,16 +24,9 @@ pub use one_die_die::{
 pub use one_die_pond::{
     CreatureKind, CreatureMood, CreatureSnapshot, DeepDrifter, EnvProp, EnvPropKind, FloraKind,
     FoodPellet, HabitatSnapshot, MoteKind, PondBubble, PondRipple, RelicKind, SunkenRelic,
-    WaterMote, WorldEvent, WorldSnapshot, GLASS_PANE_Y, LILY_PAD_Y, MAX_BUBBLES, MAX_CREATURES,
-    MAX_ENV_PROPS, MAX_HABITATS, MAX_MOTES, MAX_PELLETS, MAX_POND_RIPPLES, MAX_RELICS, POND_BED_Y,
-    POND_CALL_MAX_AGE, POND_CALL_SPEED, RAIN_DURATION,
+    WaterMote, WorldEvent, WorldSnapshot, LILY_PAD_Y, MAX_BUBBLES, MAX_MOTES, MAX_PELLETS,
+    MAX_POND_RIPPLES, RAIN_DURATION,
 };
-// Stateless terrain fields.
-pub use one_die_terrain::{
-    attractor_flow, basin_in_cell, bed_gradient, bed_y, bed_y_with_basin, biome_at,
-    biome_at_with_basin, biome_climate, cell_coords, depth_norm, nearest_basin,
-    organic_field_noise, region_hash, surface_height, surface_normal, AttractorSample, BiomeKind,
-    SpiralBasin, BASIN_CELL_SIZE, DEEP_BASIN_BED_Y, SHALLOW_BED_Y, TABLE_WAVE_MAX_AGE,
-    TABLE_WAVE_SPEED,
-};
+// Stateless terrain queries used to place the camera and scenery.
+pub use one_die_terrain::{bed_gradient, bed_y, depth_norm, nearest_basin, BiomeKind, SpiralBasin};
 pub use session::{RealtimeStep, SimCommand, SimEvent, SimSnapshot, Simulation};

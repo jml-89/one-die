@@ -27,7 +27,7 @@ out vec3 v_local_pos;
 out float v_face_id;
 out vec4 v_light_space_pos;
 
-// Exact match with `pond_field::bed_y_with_basin` so flora, stone ring, and floor align seamlessly.
+// Exact match with `one_die_terrain::bed_y_with_basin` so flora, stone ring, and floor align seamlessly.
 float eval_bed_y(vec2 wp, vec4 basin) {
     float warp_x = sin(wp.y * 0.125 + 0.6) * 1.85 + cos(wp.x * 0.082 - 1.3) * 1.15;
     float warp_z = cos(wp.x * 0.118 - 0.9) * 1.85 + sin(wp.y * 0.091 + 0.7) * 1.15;
@@ -76,7 +76,7 @@ float eval_bed_y(vec2 wp, vec4 basin) {
     return clamp(y + mound + ripple, -8.60, -1.45);
 }
 
-// Exact match with `pond_field::surface_height` for living surface-tension swells.
+// Exact match with `one_die_terrain::surface_height` for living surface-tension swells.
 float eval_surface_y(vec2 wp, vec4 basin, float t, float calmness) {
     float bd = length(wp - basin.xy);
     float in_eye = 1.0 - smoothstep(basin.z * 0.45, basin.z * 1.15, bd);

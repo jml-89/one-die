@@ -1,6 +1,6 @@
 //! Intimate spring-damped cinema camera and screen-to-world tap raycasting ACL.
 //!
-//! Lives in `one-die-presentation` so the simulation crate stays completely oblivious to
+//! Lives in `one-die-view` so the simulation crate stays completely oblivious to
 //! viewports, aspect ratios, NDC coordinates, and projection matrices.
 
 use glam::{Mat4, Quat, Vec2, Vec3};
