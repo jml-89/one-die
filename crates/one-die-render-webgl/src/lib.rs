@@ -13,7 +13,8 @@ use one_die_presentation::{
     build_minnow_mesh, build_mote_petal_mesh, build_mote_speck_mesh, build_mote_spore_mesh,
     build_pellet_mesh, build_pond_bed_mesh, build_river_boulders_mesh, build_river_fan_mesh,
     build_spore_pod_mesh, build_stepped_stones_mesh, build_stone_ring_mesh,
-    build_sunken_driftwood_mesh, build_turtle_mesh, build_water_fern_mesh, build_water_skin_mesh,
+    build_sunken_driftwood_mesh, build_sunken_gate_mesh, build_sunken_obelisk_mesh,
+    build_tide_dial_mesh, build_turtle_mesh, build_water_fern_mesh, build_water_skin_mesh,
     AnimKind, DieMesh, MeshKind, RenderFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES,
     POND_BED_HALF_EXTENT, POND_BED_SEGMENTS, RENDER_MAX_POND_RIPPLES, RENDER_MAX_RIPPLES,
     RENDER_MAX_TABLE_WAVES, VERTEX_STRIDE_FLOATS, WATER_SKIN_HALF_EXTENT, WATER_SKIN_SEGMENTS,
@@ -57,6 +58,10 @@ struct SceneUniforms {
     portal_clarity: Option<WebGlUniformLocation>,
     portal_hearth: Option<WebGlUniformLocation>,
     portal_current: Option<WebGlUniformLocation>,
+    drifter_a: Option<WebGlUniformLocation>,
+    drifter_b: Option<WebGlUniformLocation>,
+    relic_seal_a: Option<WebGlUniformLocation>,
+    relic_seal_b: Option<WebGlUniformLocation>,
     surface_dimples: Option<WebGlUniformLocation>,
     lantern_lights: Option<WebGlUniformLocation>,
     shadow_map: Option<WebGlUniformLocation>,
@@ -126,6 +131,9 @@ pub struct RisographRenderer {
     sunken_driftwood_mesh: MeshGpu,
     stepped_stones_mesh: MeshGpu,
     grotto_arch_mesh: MeshGpu,
+    sunken_obelisk_mesh: MeshGpu,
+    sunken_gate_mesh: MeshGpu,
+    tide_dial_mesh: MeshGpu,
     pellet_mesh: MeshGpu,
     bubble_mesh: MeshGpu,
     mote_speck_mesh: MeshGpu,
@@ -178,6 +186,10 @@ impl RisographRenderer {
             portal_clarity: gl.get_uniform_location(&scene_program, "u_portal_clarity"),
             portal_hearth: gl.get_uniform_location(&scene_program, "u_portal_hearth"),
             portal_current: gl.get_uniform_location(&scene_program, "u_portal_current"),
+            drifter_a: gl.get_uniform_location(&scene_program, "u_drifter_a"),
+            drifter_b: gl.get_uniform_location(&scene_program, "u_drifter_b"),
+            relic_seal_a: gl.get_uniform_location(&scene_program, "u_relic_seal_a"),
+            relic_seal_b: gl.get_uniform_location(&scene_program, "u_relic_seal_b"),
             surface_dimples: gl.get_uniform_location(&scene_program, "u_surface_dimples[0]"),
             lantern_lights: gl.get_uniform_location(&scene_program, "u_lantern_lights[0]"),
             shadow_map: gl.get_uniform_location(&scene_program, "u_shadow_map"),
@@ -297,6 +309,9 @@ impl RisographRenderer {
         let sunken_driftwood_mesh = upload_mesh(&gl, &build_sunken_driftwood_mesh())?;
         let stepped_stones_mesh = upload_mesh(&gl, &build_stepped_stones_mesh())?;
         let grotto_arch_mesh = upload_mesh(&gl, &build_grotto_arch_mesh())?;
+        let sunken_obelisk_mesh = upload_mesh(&gl, &build_sunken_obelisk_mesh())?;
+        let sunken_gate_mesh = upload_mesh(&gl, &build_sunken_gate_mesh())?;
+        let tide_dial_mesh = upload_mesh(&gl, &build_tide_dial_mesh())?;
         let pellet_mesh = upload_mesh(&gl, &build_pellet_mesh())?;
         let bubble_mesh = upload_mesh(&gl, &build_bubble_mesh())?;
         let mote_speck_mesh = upload_mesh(&gl, &build_mote_speck_mesh())?;
@@ -345,6 +360,9 @@ impl RisographRenderer {
             sunken_driftwood_mesh,
             stepped_stones_mesh,
             grotto_arch_mesh,
+            sunken_obelisk_mesh,
+            sunken_gate_mesh,
+            tide_dial_mesh,
             pellet_mesh,
             bubble_mesh,
             mote_speck_mesh,
@@ -476,6 +494,9 @@ impl RisographRenderer {
             MeshKind::SunkenDriftwood => &self.sunken_driftwood_mesh,
             MeshKind::SteppedStones => &self.stepped_stones_mesh,
             MeshKind::GrottoArch => &self.grotto_arch_mesh,
+            MeshKind::SunkenObelisk => &self.sunken_obelisk_mesh,
+            MeshKind::SunkenGate => &self.sunken_gate_mesh,
+            MeshKind::TideDial => &self.tide_dial_mesh,
             MeshKind::Pellet => &self.pellet_mesh,
             MeshKind::Bubble => &self.bubble_mesh,
             MeshKind::MoteSpeck => &self.mote_speck_mesh,
@@ -626,6 +647,35 @@ impl RisographRenderer {
             frame.portal.current[1],
             frame.portal.current[2],
             frame.portal.current[3],
+        );
+        gl.uniform4f(
+            self.scene_uniforms.drifter_a.as_ref(),
+            frame.drifter.pos_xz.x,
+            frame.drifter.pos_xz.y,
+            frame.drifter.heading,
+            frame.drifter.phase,
+        );
+        let awake_norm = (f32::from(frame.awakened_relic_count) / 4.0).clamp(0.0, 1.0);
+        gl.uniform4f(
+            self.scene_uniforms.drifter_b.as_ref(),
+            frame.drifter.presence,
+            frame.drifter.reveal,
+            frame.mystery_resonance,
+            awake_norm,
+        );
+        gl.uniform4f(
+            self.scene_uniforms.relic_seal_a.as_ref(),
+            frame.relic_seal.pos_xz.x,
+            frame.relic_seal.pos_xz.y,
+            f32::from(frame.relic_seal.attuned_face),
+            frame.relic_seal.awake_glow,
+        );
+        gl.uniform4f(
+            self.scene_uniforms.relic_seal_b.as_ref(),
+            frame.relic_seal.ley_target_xz.x,
+            frame.relic_seal.ley_target_xz.y,
+            frame.relic_seal.reveal,
+            frame.relic_seal.pulse,
         );
 
         let mut dimples_flat = [0.0_f32; MAX_SURFACE_DIMPLES * 4];
