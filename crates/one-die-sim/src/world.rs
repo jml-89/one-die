@@ -22,6 +22,7 @@ pub const MAX_CREATURES: usize = 48;
 pub const MAX_PELLETS: usize = 24;
 pub const MAX_HABITATS: usize = 96;
 pub const MAX_ENV_PROPS: usize = 48;
+pub const MAX_RELICS: usize = 24;
 pub const MAX_BUBBLES: usize = 56;
 pub const MAX_MOTES: usize = 96;
 pub const MAX_POND_RIPPLES: usize = 16;
@@ -69,6 +70,16 @@ pub enum WorldEvent {
     },
     /// Emitted when the player lets the die rest calmly inside a Spiral Basin's Quiet Eye.
     BasinAwakened,
+    /// Emitted when Face-6's Deep Bell sonar sweeps across a Sunken Relic and receives a hollow stone chime reply.
+    RelicSonarReply {
+        attuned_face: u8,
+    },
+    /// Emitted when a dormant Sunken Relic awakens through die harmony or calm vigil.
+    RelicAwakened {
+        total_awakened: u8,
+    },
+    /// Emitted softly when an unseen colossal Deep Drifter glides silently across the abyssal bed beneath a calm die.
+    DeepPresence,
 }
 
 /// Autonomous native species inhabiting the mystery lake/pond beneath the water-skin.
@@ -138,6 +149,17 @@ pub enum EnvPropKind {
     SteppedStones,
     /// Mossy sunken grotto stone arch with faint luminous spore-lichen flecks in deep channels.
     GrottoArch,
+}
+
+/// Ancient submerged monument architecture waiting quietly along murky shelves and channels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelicKind {
+    /// Tilted carved monolithic waystone with recessed rune bands and a dormant ember diamond core.
+    SunkenObelisk,
+    /// Half-submerged miniature sanctuary gate with a suspended stone core beneath its lintel.
+    SunkenGate,
+    /// Tilted concentric stone tide-dial / astrolabe that slowly turns once harmonized.
+    TideDial,
 }
 
 /// Suspended underwater mote variety shaped by the surrounding miniature biome.
@@ -382,6 +404,68 @@ pub struct EnvProp {
     pub pulse: f32,
 }
 
+/// An ancient submerged monument attuned silently to one die face (`1..=6`), etched with a
+/// hidden lakebed pip-constellation seal that awakens through face harmony or calm vigil.
+#[derive(Clone, Copy, Debug)]
+pub struct SunkenRelic {
+    pub id: u64,
+    pub pos_xz: Vec2,
+    pub cell: (i32, i32),
+    pub kind: RelicKind,
+    pub yaw: f32,
+    pub scale: f32,
+    /// Die face (`1..=6`) that harmonizes and awakens this relic when rolled nearby.
+    pub attuned_face: u8,
+    /// Whether this relic has been permanently awakened.
+    pub awakened: bool,
+    /// Smooth `0..1` inner core glow (rises to `1.0` once awakened).
+    pub awake_glow: f32,
+    /// Decaying `0..1` reactive shimmer pulse (Deep Bell sonar, Hearth, Mirror Window, impact).
+    pub pulse: f32,
+    /// Smooth `0..1` lakebed pip-constellation visibility (revealed by Window, Hearth, sonar, or awakening).
+    pub reveal: f32,
+    /// Smooth `0..1` stillness accumulation while the die rests calmly over this dormant relic.
+    pub stillness_charge: f32,
+}
+
+/// An unseen colossal abyssal silhouette gliding slowly across the deep lakebed below optical reach.
+#[derive(Clone, Copy, Debug)]
+pub struct DeepDrifter {
+    pub active: bool,
+    pub pos_xz: Vec2,
+    /// Travel heading in radians (`0` = `+X`, forward = `(cos h, -sin h)`).
+    pub heading: f32,
+    pub speed: f32,
+    /// Continuous undulating serpentine spine phase.
+    pub phase: f32,
+    /// Smooth `0..1` shadow presence (fades in slowly and recedes when water is agitated).
+    pub presence: f32,
+    /// Smooth `0..1` dorsal constellation reveal when illuminated by Mirror Window, Hearth, or Deep Bell.
+    pub reveal: f32,
+    pub age: f32,
+    pub max_age: f32,
+    pub cooldown: f32,
+    pub announced: bool,
+}
+
+impl Default for DeepDrifter {
+    fn default() -> Self {
+        Self {
+            active: false,
+            pos_xz: Vec2::ZERO,
+            heading: 0.0,
+            speed: 0.68,
+            phase: 0.0,
+            presence: 0.0,
+            reveal: 0.0,
+            age: 0.0,
+            max_age: 24.0,
+            cooldown: 14.0,
+            announced: false,
+        }
+    }
+}
+
 /// Tiny faceted air bubble rising through the pond until it clings briefly and pops under the surface.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PondBubble {
@@ -449,6 +533,8 @@ pub struct WorldState {
     pellet_cursor: usize,
     pub habitats: Vec<PondHabitat>,
     pub env_props: Vec<EnvProp>,
+    pub relics: Vec<SunkenRelic>,
+    pub drifter: DeepDrifter,
     pub bubbles: [PondBubble; MAX_BUBBLES],
     bubble_cursor: usize,
     pub motes: [WaterMote; MAX_MOTES],
@@ -471,6 +557,10 @@ pub struct WorldState {
     pub basin_eye_charge: f32,
     /// Decaying `0..1` luminous bloom emitted when a Spiral Basin awakens.
     pub basin_awakening_pulse: f32,
+    /// Cumulative `0..1` pond mystery resonance deepened by awakening relics and encountering the unseen.
+    pub mystery_resonance: f32,
+    /// Total distinct Sunken Relics awakened during this session.
+    pub awakened_relic_count: u8,
 
     // === PORTAL FIELD STATES (TRANSMITTED ACROSS THE WATER-SKIN BY FACES 2..5 & OPPOSITE HARMONY) ===
     pub current_center_xz: Vec2,
@@ -498,7 +588,9 @@ pub struct WorldState {
     next_creature_id: u64,
     last_tap_time_sec: f64,
     basin_bubble_timer: f32,
+    relic_bubble_timer: f32,
     awakened_basins: Vec<u64>,
+    awakened_relics: Vec<u64>,
     populated_cells: Vec<(i32, i32)>,
     prng_state: u64,
     eat_audio_cooldown: f32,
@@ -526,6 +618,8 @@ impl WorldState {
             pellet_cursor: 0,
             habitats: Vec::with_capacity(MAX_HABITATS),
             env_props: Vec::with_capacity(MAX_ENV_PROPS),
+            relics: Vec::with_capacity(MAX_RELICS),
+            drifter: DeepDrifter::default(),
             bubbles: [PondBubble::default(); MAX_BUBBLES],
             bubble_cursor: 0,
             motes: [WaterMote::default(); MAX_MOTES],
@@ -539,6 +633,8 @@ impl WorldState {
             active_basin: nearest_basin(Vec2::ZERO),
             basin_eye_charge: 0.0,
             basin_awakening_pulse: 0.0,
+            mystery_resonance: 0.0,
+            awakened_relic_count: 0,
             current_center_xz: Vec2::ZERO,
             current_dir: Vec2::X,
             current_strength: 0.0,
@@ -560,7 +656,9 @@ impl WorldState {
             next_creature_id: 1,
             last_tap_time_sec: -10.0,
             basin_bubble_timer: 0.0,
+            relic_bubble_timer: 0.0,
             awakened_basins: Vec::new(),
+            awakened_relics: Vec::new(),
             populated_cells: Vec::new(),
             prng_state: if seed == 0 {
                 Self::DEFAULT_PRNG_SEED
@@ -714,6 +812,10 @@ impl WorldState {
     }
 
     /// Called whenever the die bounces onto the water-skin; vibrates the pond underneath!
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches water-skin impact impulses across ripples, flora, props, relics, motes, and startled creatures"
+    )]
     pub fn on_die_impact(&mut self, impact_pos: Vec3, intensity: f32) -> Vec<WorldEvent> {
         let mut events = Vec::new();
         let hit_xz = Vec2::new(impact_pos.x, impact_pos.z);
@@ -743,6 +845,14 @@ impl WorldState {
             if d < 3.4 {
                 let falloff = 1.0 - d / 3.4;
                 p.pulse = p.pulse.max(falloff * intensity * 0.50);
+            }
+        }
+        for r in &mut self.relics {
+            let d = r.pos_xz.distance(hit_xz);
+            if d < 4.2 {
+                let falloff = 1.0 - d / 4.2;
+                r.pulse = r.pulse.max(falloff * intensity * 0.62);
+                r.reveal = r.reveal.max(falloff * intensity * 0.48);
             }
         }
         // Gently swirl nearby suspended silt & pollen motes outward/upward like a pebble splash.
@@ -1169,6 +1279,39 @@ impl WorldState {
 
             _ => 0,
         };
+
+        // Illuminate nearby Sunken Relics & any passing Deep Drifter under Hearth (4), Mirror Window (5), or Deep Bell (6).
+        if matches!(face, 4..=6) {
+            let reveal_r = if face == 6 { 12.0 } else { 8.5 };
+            for r in &mut self.relics {
+                let d = r.pos_xz.distance(pos_xz);
+                if d < reveal_r {
+                    let w = (1.0 - d / reveal_r).clamp(0.25, 1.0);
+                    r.reveal = r.reveal.max(w);
+                    r.pulse = r.pulse.max(w * 0.85);
+                }
+            }
+            if self.drifter.active && self.drifter.pos_xz.distance(pos_xz) < 11.5 {
+                self.drifter.reveal = self.drifter.reveal.max(0.95);
+            }
+        }
+
+        // Check whether settling on a relic's attuned face (or opposite-face harmony) awakens a dormant relic.
+        let mut to_awaken: Vec<usize> = Vec::new();
+        for (idx, r) in self.relics.iter().enumerate() {
+            if r.awakened {
+                continue;
+            }
+            let d = r.pos_xz.distance(pos_xz);
+            let face_match = face == r.attuned_face && d < 3.85;
+            let harmony_match = opposite_axis.is_some() && d < 3.35;
+            if face_match || harmony_match {
+                to_awaken.push(idx);
+            }
+        }
+        for idx in to_awaken {
+            self.awaken_relic(idx, &mut events);
+        }
 
         events.push(WorldEvent::FaceSettled { face, effect_count });
         events
@@ -1787,6 +1930,45 @@ impl WorldState {
                         }
                     }
 
+                    if let Some(r) = self.relics.iter().filter(|r| r.awakened).min_by(|a, b| {
+                        a.pos_xz
+                            .distance_squared(c_xz)
+                            .total_cmp(&b.pos_xz.distance_squared(c_xz))
+                    }) {
+                        let to_r = r.pos_xz - c_xz;
+                        let dr = to_r.length();
+                        if dr > 0.75
+                            && dr < 4.6
+                            && matches!(
+                                c.kind,
+                                CreatureKind::Lantern | CreatureKind::Koi | CreatureKind::Turtle
+                            )
+                        {
+                            let orbit_sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                            let tang = Vec2::new(-to_r.y, to_r.x) / dr * orbit_sign;
+                            let pull = ((dr - 1.55) * 0.45).clamp(-0.6, 0.75);
+                            let w = if c.kind == CreatureKind::Lantern {
+                                0.65
+                            } else {
+                                0.35
+                            };
+                            steer_xz += (tang * 0.85 + (to_r / dr) * pull) * w;
+                        }
+                    }
+
+                    if self.drifter.active
+                        && self.drifter.presence > 0.25
+                        && c.kind != CreatureKind::Leviathan
+                    {
+                        let from_drifter = c_xz - self.drifter.pos_xz;
+                        let dd = from_drifter.length();
+                        if dd > 0.05 && dd < 3.6 {
+                            let awe = ((3.6 - dd) / 3.6) * self.drifter.presence;
+                            steer_xz += (from_drifter / dd) * (awe * 1.15);
+                            desired_speed *= 1.0 - awe * 0.22;
+                        }
+                    }
+
                     if !die_is_resting && die_speed > 1.2 && dist_to_die < 4.5 {
                         target_y = (c.preferred_depth + 0.18 + calm_depth_shift * 0.4).min(-0.34);
                     } else {
@@ -2135,6 +2317,77 @@ impl WorldState {
                 p.pulse = 0.0;
             }
         }
+        let mut vigil_awaken: Vec<usize> = Vec::new();
+        for (idx, r) in self.relics.iter_mut().enumerate() {
+            r.pulse *= (-1.65 * dt).exp();
+            if r.pulse < 0.003 {
+                r.pulse = 0.0;
+            }
+            let d_die = r.pos_xz.distance(die_xz);
+            let clarity_boost = if self.clarity_window > 0.05 {
+                let dc = r.pos_xz.distance(self.clarity_center_xz);
+                ((1.0 - dc / 5.4).clamp(0.0, 1.0)) * self.clarity_window
+            } else {
+                0.0
+            };
+            let hearth_boost = if self.hearth_glow > 0.05 {
+                let dh = r.pos_xz.distance(self.hearth_center_xz);
+                ((1.0 - dh / 5.0).clamp(0.0, 1.0)) * self.hearth_glow * 0.92
+            } else {
+                0.0
+            };
+            let near_still = if die_is_resting && d_die < 3.4 {
+                ((1.0 - d_die / 3.4) * self.calmness * 0.65).clamp(0.0, 0.65)
+            } else {
+                0.0
+            };
+
+            if r.awakened {
+                r.awake_glow = (r.awake_glow + dt * 0.72).min(1.0);
+                r.reveal = (r.reveal + dt * 1.1).min(1.0);
+                r.stillness_charge = 1.0;
+            } else {
+                let target_reveal = clarity_boost.max(hearth_boost).max(near_still);
+                if target_reveal > r.reveal {
+                    r.reveal = (r.reveal + dt * 1.35).min(target_reveal);
+                } else {
+                    r.reveal = (r.reveal - dt * 0.28).max(target_reveal);
+                }
+                if die_is_resting && d_die < 2.25 && self.calmness > 0.66 {
+                    let prev_charge = r.stillness_charge;
+                    let rate = 0.22 + self.clarity_window * 0.16;
+                    r.stillness_charge = (r.stillness_charge + dt * rate).min(1.0);
+                    r.reveal = r.reveal.max(r.stillness_charge * 0.95);
+                    if prev_charge < 1.0 && r.stillness_charge >= 1.0 {
+                        vigil_awaken.push(idx);
+                    }
+                } else {
+                    r.stillness_charge = (r.stillness_charge - dt * 0.22).max(0.0);
+                }
+            }
+        }
+        for idx in vigil_awaken {
+            self.awaken_relic(idx, &mut events);
+        }
+
+        // Slow mystic pearl rising occasionally from awakened Sunken Relics.
+        self.relic_bubble_timer -= dt;
+        if self.relic_bubble_timer <= 0.0 {
+            self.relic_bubble_timer = 0.85 + self.next_rand() * 0.65;
+            let awake_spots: Vec<Vec2> = self
+                .relics
+                .iter()
+                .filter(|r| r.awakened && r.pos_xz.distance_squared(die_xz) < 16.0 * 16.0)
+                .map(|r| r.pos_xz)
+                .collect();
+            for spot in awake_spots {
+                let ox = self.rand_range(-0.22, 0.22);
+                let oz = self.rand_range(-0.22, 0.22);
+                let by = (bed_y(spot) + 0.55).clamp(-5.5, -0.55);
+                let br = self.rand_range(0.032, 0.052);
+                self.spawn_bubble(Vec3::new(spot.x + ox, by, spot.y + oz), br);
+            }
+        }
 
         for &(origin_xz, age, active) in table_waves {
             if !active || age < 0.0 {
@@ -2155,6 +2408,13 @@ impl WorldState {
                     p.pulse = p.pulse.max(0.45);
                 }
             }
+            for r in &mut self.relics {
+                let d = r.pos_xz.distance(origin_xz);
+                if d >= r_prev && d <= r_now {
+                    r.pulse = r.pulse.max(0.68);
+                    r.reveal = r.reveal.max(0.55);
+                }
+            }
             for c in &mut self.creatures {
                 let d = Vec2::new(c.pos.x, c.pos.z).distance(origin_xz);
                 if d >= r_prev && d <= r_now {
@@ -2165,7 +2425,7 @@ impl WorldState {
         }
 
         // 3. Advance pond ripples & Face-6 Deep Bell living sonar echoes.
-        let mut sonar_replies: Vec<Vec2> = Vec::new();
+        let mut sonar_replies: Vec<(Vec2, u8)> = Vec::new();
         for rip in &mut self.pond_ripples {
             if !rip.active {
                 continue;
@@ -2198,6 +2458,23 @@ impl WorldState {
                         p.pulse = 1.0;
                     }
                 }
+                for r in &mut self.relics {
+                    let d = r.pos_xz.distance(rip.origin_xz);
+                    if d > prev_r && d <= cur_r {
+                        r.pulse = 1.0;
+                        r.reveal = 1.0;
+                        sonar_replies.push((r.pos_xz, u8::from(r.awakened)));
+                        events.push(WorldEvent::RelicSonarReply {
+                            attuned_face: r.attuned_face,
+                        });
+                    }
+                }
+                if self.drifter.active {
+                    let d_drift = self.drifter.pos_xz.distance(rip.origin_xz);
+                    if d_drift > prev_r && d_drift <= cur_r {
+                        self.drifter.reveal = 1.0;
+                    }
+                }
                 for m in &mut self.motes {
                     if !m.active {
                         continue;
@@ -2214,7 +2491,7 @@ impl WorldState {
                         c.pulse = 1.0;
                         c.die_affinity = (c.die_affinity + 0.10).min(1.0);
                         if d > 1.8 {
-                            sonar_replies.push(cxz);
+                            sonar_replies.push((cxz, 0));
                         }
                         if c.kind == CreatureKind::Leviathan {
                             c.mood = CreatureMood::Summoned;
@@ -2235,8 +2512,8 @@ impl WorldState {
                 rip.active = false;
             }
         }
-        for spot in sonar_replies.into_iter().take(4) {
-            self.spawn_pond_ripple(spot, 0, 1.9, 0.95, 0.62);
+        for (spot, kind) in sonar_replies.into_iter().take(5) {
+            self.spawn_pond_ripple(spot, kind, 1.9, 0.95, 0.65);
         }
 
         // 4. Integrate creature locomotion, eating, under-surface nudges, and ambient bubbles.
@@ -2288,6 +2565,9 @@ impl WorldState {
 
         // 6. Advance suspended 3D underwater motes (silt specks, pollen petals, luminous bio-spores).
         self.step_motes(dt, die_xz, sim_time_sec);
+
+        // 7. Advance the unseen abyssal Deep Drifter gliding slowly across the deep lakebed.
+        self.step_deep_drifter(dt, die_xz, die_is_resting, &mut events);
 
         events
     }
@@ -2540,6 +2820,7 @@ impl WorldState {
                 self.creatures.iter().any(|c| c.home_cell == cell)
                     || self.habitats.iter().any(|h| h.cell == cell)
                     || self.env_props.iter().any(|p| p.cell == cell)
+                    || self.relics.iter().any(|r| r.cell == cell)
             });
         }
         if self.habitats.len() > MAX_HABITATS - 16 {
@@ -2548,6 +2829,10 @@ impl WorldState {
         }
         if self.env_props.len() > MAX_ENV_PROPS - 10 {
             self.env_props.retain(|p| p.pos_xz.distance(die_xz) < 32.0);
+        }
+        if self.relics.len() > MAX_RELICS - 4 {
+            self.relics
+                .retain(|r| r.pos_xz.distance(die_xz) < 34.0 || r.awakened);
         }
     }
 
@@ -3116,6 +3401,43 @@ impl WorldState {
                     Vec2::ZERO,
                 );
             }
+
+            // Ancient Sunken Relics half-buried along shelves and channels of cell (0, 0):
+            // dormant until harmonized by their attuned die face, opposite-face resonance, or calm vigil.
+            let initial_relics = [
+                (
+                    (-3.25_f32, -2.15_f32),
+                    RelicKind::SunkenObelisk,
+                    0.58_f32,
+                    1.02_f32,
+                    4_u8,
+                ),
+                ((4.85, -5.35), RelicKind::SunkenGate, -0.78, 1.08, 6),
+                ((-0.85, 4.95), RelicKind::TideDial, 1.32, 1.04, 2),
+            ];
+            for (idx, &((rx, rz), kind, yaw, scale, attuned_face)) in
+                (0u32..).zip(initial_relics.iter())
+            {
+                let id = Self::relic_id(cell, idx);
+                let awakened = self.awakened_relics.contains(&id);
+                self.push_relic_capped(
+                    SunkenRelic {
+                        id,
+                        pos_xz: Vec2::new(rx, rz),
+                        cell,
+                        kind,
+                        yaw,
+                        scale,
+                        attuned_face,
+                        awakened,
+                        awake_glow: if awakened { 1.0 } else { 0.0 },
+                        pulse: 0.0,
+                        reveal: if awakened { 1.0 } else { 0.0 },
+                        stillness_charge: if awakened { 1.0 } else { 0.0 },
+                    },
+                    Vec2::ZERO,
+                );
+            }
             return;
         }
 
@@ -3310,6 +3632,48 @@ impl WorldState {
                 );
             }
         }
+
+        // Place 2 deterministic ancient Sunken Relics along mid-to-deep shelves of each macro-cell.
+        for r_idx in 0..2u32 {
+            let salt = 210 + r_idx * 17;
+            let ra = region_hash(cx, cz, salt) * std::f32::consts::TAU;
+            let rr = basin.eye_radius * (2.25 + region_hash(cx, cz, salt + 1) * 3.15);
+            let r_xz = basin.center + Vec2::new(ra.cos(), -ra.sin()) * rr;
+            let kind_pick = (u32::from(region_hash(cx, cz, salt + 2) >= 0.34)
+                + u32::from(region_hash(cx, cz, salt + 2) >= 0.67))
+                % 3;
+            let kind = match kind_pick {
+                0 => RelicKind::SunkenObelisk,
+                1 => RelicKind::SunkenGate,
+                _ => RelicKind::TideDial,
+            };
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "region_hash is in [0, 1), so floor(h * 6) + 1 is strictly in 1..=6"
+            )]
+            let attuned_face =
+                ((region_hash(cx, cz, salt + 3) * 6.0).floor() as u8).clamp(0, 5) + 1;
+            let id = Self::relic_id(cell, r_idx);
+            let awakened = self.awakened_relics.contains(&id);
+            self.push_relic_capped(
+                SunkenRelic {
+                    id,
+                    pos_xz: r_xz,
+                    cell,
+                    kind,
+                    yaw: region_hash(cx, cz, salt + 4) * std::f32::consts::TAU,
+                    scale: 0.94 + region_hash(cx, cz, salt + 5) * 0.22,
+                    attuned_face,
+                    awakened,
+                    awake_glow: if awakened { 1.0 } else { 0.0 },
+                    pulse: 0.0,
+                    reveal: if awakened { 1.0 } else { 0.0 },
+                    stillness_charge: if awakened { 1.0 } else { 0.0 },
+                },
+                basin.center,
+            );
+        }
     }
 
     fn seed_initial_motes(&mut self, center_xz: Vec2) {
@@ -3325,45 +3689,53 @@ impl WorldState {
         let mxz = center_xz + Vec2::new(ang.cos(), -ang.sin()) * r;
         let floor_y = bed_y(mxz);
         let biome = biome_at(mxz);
+        let near_awake_relic = self
+            .relics
+            .iter()
+            .any(|rel| rel.awakened && rel.pos_xz.distance_squared(mxz) < 3.6 * 3.6);
         let kind_roll = self.next_rand();
-        let kind = match biome {
-            BiomeKind::LotusShallows => {
-                if kind_roll < 0.54 {
-                    MoteKind::SiltSpeck
-                } else {
-                    MoteKind::PollenPetal
+        let kind = if near_awake_relic && kind_roll < 0.58 {
+            MoteKind::BioSpore
+        } else {
+            match biome {
+                BiomeKind::LotusShallows => {
+                    if kind_roll < 0.54 {
+                        MoteKind::SiltSpeck
+                    } else {
+                        MoteKind::PollenPetal
+                    }
                 }
-            }
-            BiomeKind::ReedMeadow => {
-                if kind_roll < 0.50 {
-                    MoteKind::SiltSpeck
-                } else if kind_roll < 0.90 {
-                    MoteKind::PollenPetal
-                } else {
-                    MoteKind::BioSpore
+                BiomeKind::ReedMeadow => {
+                    if kind_roll < 0.50 {
+                        MoteKind::SiltSpeck
+                    } else if kind_roll < 0.90 {
+                        MoteKind::PollenPetal
+                    } else {
+                        MoteKind::BioSpore
+                    }
                 }
-            }
-            BiomeKind::EelgrassTerrace => {
-                if kind_roll < 0.66 {
-                    MoteKind::SiltSpeck
-                } else if kind_roll < 0.84 {
-                    MoteKind::PollenPetal
-                } else {
-                    MoteKind::BioSpore
+                BiomeKind::EelgrassTerrace => {
+                    if kind_roll < 0.66 {
+                        MoteKind::SiltSpeck
+                    } else if kind_roll < 0.84 {
+                        MoteKind::PollenPetal
+                    } else {
+                        MoteKind::BioSpore
+                    }
                 }
-            }
-            BiomeKind::LanternGrotto => {
-                if kind_roll < 0.32 {
-                    MoteKind::SiltSpeck
-                } else {
-                    MoteKind::BioSpore
+                BiomeKind::LanternGrotto => {
+                    if kind_roll < 0.32 {
+                        MoteKind::SiltSpeck
+                    } else {
+                        MoteKind::BioSpore
+                    }
                 }
-            }
-            BiomeKind::BasinSanctuary => {
-                if kind_roll < 0.36 {
-                    MoteKind::SiltSpeck
-                } else {
-                    MoteKind::BioSpore
+                BiomeKind::BasinSanctuary => {
+                    if kind_roll < 0.36 {
+                        MoteKind::SiltSpeck
+                    } else {
+                        MoteKind::BioSpore
+                    }
                 }
             }
         };
@@ -3596,6 +3968,212 @@ impl WorldState {
             }
         }
         self.env_props.push(prop);
+    }
+
+    fn relic_id(cell: (i32, i32), local_idx: u32) -> u64 {
+        let a = i64::from(cell.0)
+            .cast_unsigned()
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let b = i64::from(cell.1)
+            .cast_unsigned()
+            .wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let c = u64::from(local_idx).wrapping_mul(0x94D0_49BB_1331_11EB);
+        a ^ b.rotate_left(23) ^ c.rotate_left(41) ^ 0x71E0_C0DE_51A7_9921
+    }
+
+    fn push_relic_capped(&mut self, relic: SunkenRelic, focus_xz: Vec2) {
+        if self.relics.iter().any(|existing| existing.id == relic.id) {
+            return;
+        }
+        if self.relics.len() >= MAX_RELICS {
+            if let Some((far_idx, _)) = self
+                .relics
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| !r.awakened)
+                .max_by(|(_, a), (_, b)| {
+                    a.pos_xz
+                        .distance_squared(focus_xz)
+                        .total_cmp(&b.pos_xz.distance_squared(focus_xz))
+                })
+                .or_else(|| {
+                    self.relics.iter().enumerate().max_by(|(_, a), (_, b)| {
+                        a.pos_xz
+                            .distance_squared(focus_xz)
+                            .total_cmp(&b.pos_xz.distance_squared(focus_xz))
+                    })
+                })
+            {
+                self.relics.remove(far_idx);
+            }
+        }
+        self.relics.push(relic);
+    }
+
+    fn awaken_relic(&mut self, idx: usize, events: &mut Vec<WorldEvent>) {
+        let Some(relic) = self.relics.get_mut(idx) else {
+            return;
+        };
+        if relic.awakened {
+            return;
+        }
+        relic.awakened = true;
+        relic.awake_glow = 0.35;
+        relic.pulse = 1.0;
+        relic.reveal = 1.0;
+        relic.stillness_charge = 1.0;
+        let relic_id = relic.id;
+        let spot = relic.pos_xz;
+
+        if !self.awakened_relics.contains(&relic_id) {
+            if self.awakened_relics.len() >= 48 {
+                self.awakened_relics.remove(0);
+            }
+            self.awakened_relics.push(relic_id);
+        }
+        self.awakened_relic_count = self.awakened_relic_count.saturating_add(1);
+        self.mystery_resonance = (self.mystery_resonance + 0.34).min(1.0);
+        self.camera_awe = (self.camera_awe + 0.68).min(1.0);
+        self.resonance_pulse = self.resonance_pulse.max(0.85);
+        self.behavior_dirty = true;
+
+        events.push(WorldEvent::RelicAwakened {
+            total_awakened: self.awakened_relic_count,
+        });
+
+        // Grand mystic double-plate wave radiating out from the awakened monument.
+        self.spawn_pond_ripple(
+            spot,
+            2,
+            POND_CALL_SPEED * 0.72,
+            POND_CALL_MAX_AGE * 0.95,
+            1.05,
+        );
+
+        // Helical column of fine air pearls ascending from the awakened relic.
+        let base_y = (bed_y(spot) + 0.35).clamp(-5.8, -0.75);
+        for k in 0..8u32 {
+            let a = (k as f32 / 8.0) * std::f32::consts::TAU;
+            let rad = 0.25 + (k as f32) * 0.045;
+            let y = (base_y + (k as f32) * 0.16).min(-0.26);
+            let r = self.rand_range(0.036, 0.062);
+            self.spawn_bubble(
+                Vec3::new(spot.x + a.cos() * rad, y, spot.y - a.sin() * rad),
+                r,
+            );
+        }
+
+        // Convert nearby drifting motes into rising luminous bio-spores.
+        for m in &mut self.motes {
+            if !m.active {
+                continue;
+            }
+            let d = Vec2::new(m.pos.x, m.pos.z).distance(spot);
+            if d < 4.5 {
+                m.kind = MoteKind::BioSpore;
+                m.pulse = 1.0;
+                m.vel.y += 0.22 * (1.0 - d / 4.5);
+            }
+        }
+
+        // Nearby Lantern fish, Koi, and Turtles sense the awakening and pulse in calm reverence.
+        for c in &mut self.creatures {
+            let d = Vec2::new(c.pos.x, c.pos.z).distance(spot);
+            if d < 12.0 {
+                c.pulse = 1.0;
+                c.die_affinity = (c.die_affinity + 0.10).min(1.0);
+            }
+        }
+    }
+
+    fn step_deep_drifter(
+        &mut self,
+        dt: f32,
+        die_xz: Vec2,
+        die_is_resting: bool,
+        events: &mut Vec<WorldEvent>,
+    ) {
+        if !self.drifter.active {
+            let rate = 1.0 + self.mystery_resonance * 0.55 + depth_norm(die_xz) * 0.45;
+            self.drifter.cooldown = (self.drifter.cooldown - dt * rate).max(0.0);
+            if self.drifter.cooldown <= 0.0 && self.calmness > 0.54 {
+                let approach_ang = self.rand_range(0.0, std::f32::consts::TAU);
+                let forward = Vec2::new(approach_ang.cos(), -approach_ang.sin());
+                let side = Vec2::new(-forward.y, forward.x);
+                let lateral_offset = self.rand_range(-2.35, 2.35);
+                let spawn_pos = die_xz - forward * 9.5 + side * lateral_offset;
+                self.drifter = DeepDrifter {
+                    active: true,
+                    pos_xz: spawn_pos,
+                    heading: approach_ang,
+                    speed: self.rand_range(0.58, 0.80),
+                    phase: self.rand_range(0.0, std::f32::consts::TAU),
+                    presence: 0.0,
+                    reveal: 0.0,
+                    age: 0.0,
+                    max_age: self.rand_range(23.0, 29.0),
+                    cooldown: 0.0,
+                    announced: false,
+                };
+            }
+            return;
+        }
+
+        self.drifter.age += dt;
+        self.drifter.phase += dt * 1.35;
+        let drift_turn = (self.drifter.phase * 0.35).sin() * 0.045 * dt;
+        self.drifter.heading = wrap_angle(self.drifter.heading + drift_turn);
+        let fwd = Vec2::new(self.drifter.heading.cos(), -self.drifter.heading.sin());
+        self.drifter.pos_xz += fwd * (self.drifter.speed * dt);
+
+        // Smooth bell-shaped fade-in / fade-out across its solitary crossing; shyly dims if water is agitated.
+        let life_in = (self.drifter.age / 4.2).clamp(0.0, 1.0);
+        let life_out = ((self.drifter.max_age - self.drifter.age) / 4.8).clamp(0.0, 1.0);
+        let calm_gate = ((self.calmness - 0.28) / 0.38).clamp(0.0, 1.0);
+        let target_presence = life_in * life_out * (0.20 + 0.80 * calm_gate);
+        let blend = 1.0 - (-1.4 * dt).exp();
+        self.drifter.presence += (target_presence - self.drifter.presence) * blend;
+
+        // Dorsal constellation shimmer blooms under Mirror Window, Warm Hearth, or Deep Bell sonar.
+        let d_clarity = if self.clarity_window > 0.05 {
+            let dc = self.drifter.pos_xz.distance(self.clarity_center_xz);
+            ((1.0 - dc / 6.5).clamp(0.0, 1.0)) * self.clarity_window
+        } else {
+            0.0
+        };
+        let d_hearth = if self.hearth_glow > 0.05 {
+            let dh = self.drifter.pos_xz.distance(self.hearth_center_xz);
+            ((1.0 - dh / 6.0).clamp(0.0, 1.0)) * self.hearth_glow * 0.85
+        } else {
+            0.0
+        };
+        let target_reveal = d_clarity.max(d_hearth);
+        if target_reveal > self.drifter.reveal {
+            self.drifter.reveal = (self.drifter.reveal + dt * 1.4).min(target_reveal);
+        } else {
+            self.drifter.reveal = (self.drifter.reveal - dt * 0.32).max(target_reveal);
+        }
+
+        // Hushed sub-aquatic presence cue as the shadow glides beneath a calm die.
+        let dist_die = self.drifter.pos_xz.distance(die_xz);
+        if !self.drifter.announced
+            && dist_die < 4.2
+            && self.drifter.presence > 0.42
+            && self.calmness > 0.54
+            && die_is_resting
+        {
+            self.drifter.announced = true;
+            self.camera_awe = (self.camera_awe + 0.22).min(1.0);
+            self.mystery_resonance = (self.mystery_resonance + 0.08).min(1.0);
+            events.push(WorldEvent::DeepPresence);
+        }
+
+        if self.drifter.age >= self.drifter.max_age || dist_die > 17.5 {
+            self.drifter.active = false;
+            self.drifter.presence = 0.0;
+            self.drifter.reveal = 0.0;
+            self.drifter.cooldown = self.rand_range(24.0, 38.0);
+        }
     }
 
     fn drop_food_cluster(&mut self, center_xz: Vec2, count: usize, yaw: f32, local_depth: f32) {
@@ -4276,6 +4854,121 @@ mod tests {
         assert!(
             world.env_props.iter().any(|p| p.cell == (1, 0)),
             "wandering into cell (1, 0) should hydrate its procedural biome landmarks"
+        );
+    }
+
+    #[test]
+    fn sunken_relics_exist_natively_answer_deep_bell_and_awaken_on_attuned_face() {
+        let mut world = WorldState::new();
+        assert!(world
+            .relics
+            .iter()
+            .any(|r| r.kind == RelicKind::SunkenObelisk));
+        assert!(world.relics.iter().any(|r| r.kind == RelicKind::SunkenGate));
+        assert!(world.relics.iter().any(|r| r.kind == RelicKind::TideDial));
+        let initial_ids: Vec<u64> = world.relics.iter().map(|r| r.id).collect();
+
+        // Face-6 Deep Bell sonar sweeps across nearby relics and elicits a RelicSonarReply.
+        let target_relic = world.relics[0];
+        let near_pos = Vec3::new(target_relic.pos_xz.x + 1.2, 0.5, target_relic.pos_xz.y);
+        world.on_die_settled(6, near_pos, 0.0, Vec2::X, 0.0);
+        let mut saw_sonar_reply = false;
+        for step in 0..120u64 {
+            let evs = step_world_60hz(&mut world, step, near_pos, true, 0.0);
+            if evs.iter().any(|e| {
+                matches!(
+                    e,
+                    WorldEvent::RelicSonarReply { attuned_face }
+                    if *attuned_face == target_relic.attuned_face
+                )
+            }) {
+                saw_sonar_reply = true;
+                break;
+            }
+        }
+        assert!(
+            saw_sonar_reply,
+            "expected Face-6 Deep Bell to trigger RelicSonarReply for nearby relic"
+        );
+
+        // Rolling the relic's attuned face nearby awakens it permanently and lifts mystery_resonance.
+        let awaken_evs =
+            world.on_die_settled(target_relic.attuned_face, near_pos, 0.0, Vec2::X, 2.0);
+        assert!(
+            awaken_evs
+                .iter()
+                .any(|e| matches!(e, WorldEvent::RelicAwakened { total_awakened: 1 })),
+            "expected RelicAwakened event on attuned face settle: {awaken_evs:?}"
+        );
+        assert!(world.relics[0].awakened);
+        assert!(world.mystery_resonance >= 0.30);
+        assert_eq!(world.awakened_relic_count, 1);
+
+        // Portal rolls never conjure new relics out of thin air.
+        let after_ids: Vec<u64> = world.relics.iter().map(|r| r.id).collect();
+        assert_eq!(initial_ids, after_ids);
+    }
+
+    #[test]
+    fn calm_vigil_over_dormant_relic_awakens_it_and_far_cells_hydrate_procedural_relics() {
+        let mut world = WorldState::new();
+        let relic_pos = world.relics[2].pos_xz;
+        let die_over = Vec3::new(relic_pos.x, 0.5, relic_pos.y);
+        world.calmness = 0.88;
+
+        let mut awakened = false;
+        for step in 0..360u64 {
+            let evs = step_world_60hz(&mut world, step, die_over, true, 0.0);
+            if evs
+                .iter()
+                .any(|e| matches!(e, WorldEvent::RelicAwakened { .. }))
+            {
+                awakened = true;
+                break;
+            }
+        }
+        assert!(awakened, "calm vigil over a dormant relic should awaken it");
+        assert!(world.relics[2].awakened);
+
+        let far_die = Vec3::new(BASIN_CELL_SIZE, 0.5, 0.0);
+        world.step_behavior(far_die, true, 0.0, 6.0);
+        assert!(
+            world.relics.iter().any(|r| r.cell == (1, 0)),
+            "wandering into cell (1, 0) should hydrate its procedural Sunken Relics"
+        );
+    }
+
+    #[test]
+    fn deep_drifter_glides_beneath_calm_die_emits_presence_and_reveals_under_window() {
+        let mut world = WorldState::new();
+        world.calmness = 0.86;
+        world.drifter.cooldown = 0.1;
+
+        let mut saw_active = false;
+        let mut saw_presence = false;
+        for step in 0..1200u64 {
+            let evs = step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+            if world.drifter.active {
+                saw_active = true;
+            }
+            if evs.iter().any(|e| matches!(e, WorldEvent::DeepPresence)) {
+                saw_presence = true;
+                // Opening Face-5 Mirror Window while the Deep Drifter glides under should unveil it.
+                world.on_die_settled(5, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 10.0);
+                break;
+            }
+        }
+        assert!(
+            saw_active,
+            "DeepDrifter should spawn once cooldown elapses in calm water"
+        );
+        assert!(
+            saw_presence,
+            "DeepDrifter should emit DeepPresence when gliding under calm die"
+        );
+        assert!(
+            world.drifter.reveal > 0.5,
+            "Mirror Window should reveal the Deep Drifter's dorsal markings"
         );
     }
 }

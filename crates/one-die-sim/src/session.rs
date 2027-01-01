@@ -18,9 +18,9 @@ use crate::die::{
 use crate::pond_field::{depth_norm, BiomeKind, SpiralBasin};
 use crate::time::{FixedStepDriver, RenderAlpha, SimClock, SimTick, KINEMATICS_DT, PHYSICS_DT};
 use crate::world::{
-    CreatureKind, CreatureMood, EnvProp, FloraKind, FoodPellet, PondBubble, PondCreature,
-    PondHabitat, PondRipple, WaterMote, WorldEvent, WorldState, MAX_BUBBLES, MAX_MOTES,
-    MAX_PELLETS, MAX_POND_RIPPLES,
+    CreatureKind, CreatureMood, DeepDrifter, EnvProp, FloraKind, FoodPellet, PondBubble,
+    PondCreature, PondHabitat, PondRipple, SunkenRelic, WaterMote, WorldEvent, WorldState,
+    MAX_BUBBLES, MAX_MOTES, MAX_PELLETS, MAX_POND_RIPPLES,
 };
 
 /// World-space domain commands accepted by [`Simulation`].
@@ -167,6 +167,8 @@ pub struct WorldSnapshot {
     pub pellets: [FoodPellet; MAX_PELLETS],
     pub habitats: Vec<HabitatSnapshot>,
     pub env_props: Vec<EnvProp>,
+    pub relics: Vec<SunkenRelic>,
+    pub drifter: DeepDrifter,
     pub bubbles: [PondBubble; MAX_BUBBLES],
     pub motes: [WaterMote; MAX_MOTES],
     pub pond_ripples: [PondRipple; MAX_POND_RIPPLES],
@@ -177,6 +179,8 @@ pub struct WorldSnapshot {
     pub active_basin: SpiralBasin,
     pub basin_eye_charge: f32,
     pub basin_awakening_pulse: f32,
+    pub mystery_resonance: f32,
+    pub awakened_relic_count: u8,
     pub current_center_xz: Vec2,
     pub current_dir: Vec2,
     pub current_strength: f32,
@@ -206,6 +210,8 @@ impl WorldSnapshot {
                 .map(|h| HabitatSnapshot::capture(h, world))
                 .collect(),
             env_props: world.env_props.clone(),
+            relics: world.relics.clone(),
+            drifter: world.drifter,
             bubbles: world.bubbles,
             motes: world.motes,
             pond_ripples: world.pond_ripples,
@@ -216,6 +222,8 @@ impl WorldSnapshot {
             active_basin: world.active_basin,
             basin_eye_charge: world.basin_eye_charge,
             basin_awakening_pulse: world.basin_awakening_pulse,
+            mystery_resonance: world.mystery_resonance,
+            awakened_relic_count: world.awakened_relic_count,
             current_center_xz: world.current_center_xz,
             current_dir: world.current_dir,
             current_strength: world.current_strength,
