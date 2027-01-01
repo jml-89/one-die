@@ -105,7 +105,7 @@ impl DieCamera {
             let mystery_open = w.drifter.presence * 0.24 + w.mystery_resonance * 0.14;
             w.local_richness_at_floater * 0.72
                 + w.feeding_excitement * 0.32
-                + w.camera_awe * 0.65
+                + w.awe * 0.65
                 + deep_open
                 + eye_open
                 + portal_open

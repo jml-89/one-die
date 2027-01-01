@@ -32,9 +32,9 @@ impl PondState {
         let floater_attr = attractor_flow(floater_xz, sim_time_sec);
         self.active_basin = floater_attr.basin;
 
-        self.camera_awe *= (-0.95 * dt).exp();
-        if self.camera_awe < 0.004 {
-            self.camera_awe = 0.0;
+        self.awe *= (-0.95 * dt).exp();
+        if self.awe < 0.004 {
+            self.awe = 0.0;
         }
         self.feeding_excitement *= (-0.08 * dt).exp();
         if self.feeding_excitement < 0.004 {
@@ -60,10 +60,6 @@ impl PondState {
         if self.resonance_pulse < 0.004 {
             self.resonance_pulse = 0.0;
         }
-
-        self.eat_audio_cooldown = (self.eat_audio_cooldown - dt).max(0.0);
-        self.startle_audio_cooldown = (self.startle_audio_cooldown - dt).max(0.0);
-        self.under_nudge_audio_cooldown = (self.under_nudge_audio_cooldown - dt).max(0.0);
 
         // Advance Face-3 Ink Rain droplets using a bounded loop so droplets are never dropped.
         if self.rain_timer > 0.0 {
@@ -177,7 +173,7 @@ impl PondState {
                 }
                 self.awakened_basins.push(basin_id);
                 self.basin_awakening_pulse = 1.0;
-                self.camera_awe = 1.0;
+                self.awe = 1.0;
                 events.push(PondEvent::BasinAwakened);
 
                 self.spawn_pond_ripple(

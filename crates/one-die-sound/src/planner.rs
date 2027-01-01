@@ -10,6 +10,28 @@ use crate::commands::{
 #[derive(Clone, Debug)]
 pub struct AudioPlanner {
     noise_phase: u32,
+    /// Seconds until a pellet-eating cue may sound again.
+    eat_cooldown: f64,
+    /// Seconds until a startled-scatter cue may sound again.
+    startle_cooldown: f64,
+    /// Seconds until an under-surface nudge cue may sound again.
+    nudge_cooldown: f64,
+}
+
+/// Minimum spacing between pellet-eating cues, so a feeding frenzy stays a patter, not a buzz.
+const EAT_CUE_SPACING_SEC: f64 = 0.095;
+/// Minimum spacing between startled-scatter swishes.
+const STARTLE_CUE_SPACING_SEC: f64 = 0.45;
+/// Minimum spacing between under-surface nudge bloops while a creature lingers beneath the die.
+const NUDGE_CUE_SPACING_SEC: f64 = 1.1;
+
+/// Returns whether a cue guarded by `cooldown` may sound now, re-arming it if so.
+const fn cue_ready(cooldown: &mut f64, spacing_sec: f64) -> bool {
+    if *cooldown > 0.0 {
+        return false;
+    }
+    *cooldown = spacing_sec;
+    true
 }
 
 impl AudioPlanner {
@@ -18,6 +40,9 @@ impl AudioPlanner {
     pub const fn new() -> Self {
         Self {
             noise_phase: 0x1357_9BDF,
+            eat_cooldown: 0.0,
+            startle_cooldown: 0.0,
+            nudge_cooldown: 0.0,
         }
     }
 
@@ -29,8 +54,21 @@ impl AudioPlanner {
         ((self.noise_phase >> 9) as f32) / ((1u32 << 23) as f32)
     }
 
-    /// Converts a batch of domain [`SimEvent`]s into backend-agnostic [`AudioCommand`]s.
-    pub fn plan_events(&mut self, events: &[SimEvent]) -> Vec<AudioCommand> {
+    /// Converts the domain [`SimEvent`]s of one frame into backend-agnostic [`AudioCommand`]s.
+    ///
+    /// `elapsed_sec` is the simulated time that passed since the previous call. The domain
+    /// reports every meal, scatter, and nudge; spacing those cues out so they stay pleasant is
+    /// an audio decision made here.
+    pub fn plan_events(&mut self, events: &[SimEvent], elapsed_sec: f64) -> Vec<AudioCommand> {
+        let elapsed_sec = if elapsed_sec.is_finite() {
+            elapsed_sec.max(0.0)
+        } else {
+            0.0
+        };
+        self.eat_cooldown = (self.eat_cooldown - elapsed_sec).max(0.0);
+        self.startle_cooldown = (self.startle_cooldown - elapsed_sec).max(0.0);
+        self.nudge_cooldown = (self.nudge_cooldown - elapsed_sec).max(0.0);
+
         let mut out = Vec::new();
         for &event in events {
             match event {
@@ -44,10 +82,14 @@ impl AudioPlanner {
                 SimEvent::Pond(wev) => match wev {
                     PondEvent::RitePerformed { rite, .. } => self.push_rite(rite, &mut out),
                     PondEvent::FoodEaten { kind, meals_eaten } => {
-                        self.push_food_eaten(kind, meals_eaten, &mut out);
+                        if cue_ready(&mut self.eat_cooldown, EAT_CUE_SPACING_SEC) {
+                            self.push_food_eaten(kind, meals_eaten, &mut out);
+                        }
                     }
                     PondEvent::CreatureStartled { count } => {
-                        self.push_creature_startled(count, &mut out);
+                        if cue_ready(&mut self.startle_cooldown, STARTLE_CUE_SPACING_SEC) {
+                            self.push_creature_startled(count, &mut out);
+                        }
                     }
                     PondEvent::PondCallEcho { step } => {
                         Self::push_pond_call_echo(step, &mut out);
@@ -56,7 +98,9 @@ impl AudioPlanner {
                         Self::push_rain_drop(pitch_norm, &mut out);
                     }
                     PondEvent::UnderSurfaceNudge { is_leviathan } => {
-                        self.push_under_surface_nudge(is_leviathan, &mut out);
+                        if cue_ready(&mut self.nudge_cooldown, NUDGE_CUE_SPACING_SEC) {
+                            self.push_under_surface_nudge(is_leviathan, &mut out);
+                        }
                     }
                     PondEvent::BasinAwakened => Self::push_basin_awakened(&mut out),
                     PondEvent::RelicSonarReply { attuned_rite } => {
@@ -547,7 +591,7 @@ mod tests {
             }));
         }
 
-        let cmds = planner.plan_events(&events);
+        let cmds = planner.plan_events(&events, 1.0 / 60.0);
         assert!(cmds.len() >= 40);
         for cmd in cmds {
             match cmd {
@@ -564,5 +608,29 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn repeated_pond_cues_are_spaced_out_by_the_planner() {
+        let mut planner = AudioPlanner::new();
+        let nudge = [SimEvent::Pond(PondEvent::UnderSurfaceNudge {
+            is_leviathan: false,
+        })];
+        let frame = 1.0 / 60.0;
+
+        assert!(!planner.plan_events(&nudge, frame).is_empty());
+        // The creature keeps brushing the die every frame; the cue must not machine-gun.
+        for _ in 0..60 {
+            assert_eq!(planner.plan_events(&nudge, frame), []);
+        }
+        // After the spacing has elapsed it may sound again.
+        assert!(!planner.plan_events(&nudge, frame * 10.0).is_empty());
+
+        // Several meals inside one frame produce a single cue.
+        let meals = [SimEvent::Pond(PondEvent::FoodEaten {
+            kind: CreatureKind::Koi,
+            meals_eaten: 1,
+        }); 3];
+        let one = AudioPlanner::new().plan_events(&meals[..1], frame).len();
+        assert_eq!(AudioPlanner::new().plan_events(&meals, frame).len(), one);
     }
 }

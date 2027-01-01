@@ -12,10 +12,12 @@ pub enum PondEvent {
         /// Context-sensitive count (e.g. pellets dropped, bloomed habitats, echoed/stirred neighbors).
         effect_count: u8,
     },
+    /// A creature ate a pellet. Emitted for every meal; listeners throttle as they see fit.
     FoodEaten {
         kind: CreatureKind,
         meals_eaten: u8,
     },
+    /// A surface impact startled `count` creatures.
     CreatureStartled {
         count: u8,
     },
@@ -26,7 +28,8 @@ pub enum PondEvent {
     RainDrop {
         pitch_norm: f32,
     },
-    /// Emitted when a curious creature or rising Leviathan gently brushes the underside of the resting die.
+    /// Emitted every time a curious creature or rising Leviathan brushes the underside of the
+    /// resting floater, which can be many times a second while it lingers.
     UnderSurfaceNudge {
         is_leviathan: bool,
     },

@@ -253,7 +253,7 @@ impl PondState {
             && floater_is_resting
         {
             self.drifter.announced = true;
-            self.camera_awe = (self.camera_awe + 0.22).min(1.0);
+            self.awe = (self.awe + 0.22).min(1.0);
             self.mystery_resonance = (self.mystery_resonance + 0.08).min(1.0);
             events.push(PondEvent::DeepPresence);
         }

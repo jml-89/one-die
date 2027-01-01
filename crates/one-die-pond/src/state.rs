@@ -24,8 +24,8 @@ pub struct PondState {
     pub(crate) motes: [WaterMote; MAX_MOTES],
     pub(crate) pond_ripples: [PondRipple; MAX_POND_RIPPLES],
     pub(crate) ripple_cursor: usize,
-    /// Decaying 0..1 celebratory camera breath when Deep Bell rings, Mirror Window opens, or a Basin awakens.
-    pub(crate) camera_awe: f32,
+    /// Decaying 0..1 awe that swells when Deep Bell rings, Mirror Window opens, or a Basin awakens.
+    pub(crate) awe: f32,
     /// Decaying 0..1 excitement across the pond right after food is offered.
     pub(crate) feeding_excitement: f32,
     /// Invisible water calmness (`0.0` agitated by frantic tapping .. `1.0` crystal-clear stillness).
@@ -63,7 +63,6 @@ pub struct PondState {
     pub(crate) under_nudge_vel_y: f32,
     pub(crate) under_nudge_tilt: Vec2,
     pub(crate) under_nudge_tilt_vel: Vec2,
-    pub(crate) under_nudge_audio_cooldown: f32,
 
     /// Total settled rolls that have resonated through the portal.
     pub(crate) total_creations: u64,
@@ -75,8 +74,6 @@ pub struct PondState {
     pub(crate) awakened_relics: Vec<u64>,
     pub(crate) populated_cells: Vec<(i32, i32)>,
     pub(crate) prng_state: u64,
-    pub(crate) eat_audio_cooldown: f32,
-    pub(crate) startle_audio_cooldown: f32,
     /// Marks that an immediate discrete event (impact/settle) mutated creature moods and merits
     /// a fresh steering evaluation on the next tick.
     pub(crate) behavior_dirty: bool,
@@ -107,7 +104,7 @@ impl PondState {
             motes: [WaterMote::default(); MAX_MOTES],
             pond_ripples: [PondRipple::default(); MAX_POND_RIPPLES],
             ripple_cursor: 0,
-            camera_awe: 0.0,
+            awe: 0.0,
             feeding_excitement: 0.0,
             calmness: 0.68,
             floater_still_time: 0.0,
@@ -132,7 +129,6 @@ impl PondState {
             under_nudge_vel_y: 0.0,
             under_nudge_tilt: Vec2::ZERO,
             under_nudge_tilt_vel: Vec2::ZERO,
-            under_nudge_audio_cooldown: 0.0,
             total_creations: 0,
             next_creature_id: 1,
             last_tap_time_sec: -10.0,
@@ -146,8 +142,6 @@ impl PondState {
             } else {
                 seed
             },
-            eat_audio_cooldown: 0.0,
-            startle_audio_cooldown: 0.0,
             behavior_dirty: true,
         };
         world.sync_native_ecology(Vec2::ZERO);

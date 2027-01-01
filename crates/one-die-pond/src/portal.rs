@@ -127,10 +127,7 @@ impl PondState {
 
         if startled > 0 {
             self.behavior_dirty = true;
-            if self.startle_audio_cooldown <= 0.0 {
-                self.startle_audio_cooldown = 0.45;
-                events.push(PondEvent::CreatureStartled { count: startled });
-            }
+            events.push(PondEvent::CreatureStartled { count: startled });
         }
 
         events
@@ -168,7 +165,7 @@ impl PondState {
                     self.spawn_pond_ripple(pos_xz, 1, 4.4, 2.4, 1.05);
                 }
                 self.feeding_excitement = 1.0;
-                self.camera_awe = (self.camera_awe + 0.34).min(1.0);
+                self.awe = (self.awe + 0.34).min(1.0);
                 for _ in 0..5 {
                     let ox = self.rand_range(-0.45, 0.45);
                     let oz = self.rand_range(-0.45, 0.45);
@@ -375,7 +372,7 @@ impl PondState {
                     }
                 }
                 let awe_boost = if resonant { 0.35 } else { 0.16 };
-                self.camera_awe = (self.camera_awe + awe_boost).min(1.0);
+                self.awe = (self.awe + awe_boost).min(1.0);
                 warmed.max(1)
             }
 
@@ -383,7 +380,7 @@ impl PondState {
                 self.clarity_center_xz = pos_xz;
                 self.clarity_window = 1.0;
                 self.calmness = (self.calmness + 0.55).min(1.0);
-                self.camera_awe = (self.camera_awe + if resonant { 0.52 } else { 0.30 }).min(1.0);
+                self.awe = (self.awe + if resonant { 0.52 } else { 0.30 }).min(1.0);
                 self.spawn_pond_ripple(pos_xz, 0, 2.2, 2.1, 0.75);
 
                 let attr = attractor_flow(pos_xz, sim_time_sec);
@@ -433,7 +430,7 @@ impl PondState {
 
             Rite::DeepBell => {
                 self.spawn_pond_ripple(pos_xz, 2, POND_CALL_SPEED, POND_CALL_MAX_AGE, 1.25);
-                self.camera_awe = 1.0;
+                self.awe = 1.0;
 
                 let deep_y = (bed_y(pos_xz) + 0.65).clamp(-5.8, -1.65);
                 for _ in 0..7 {
@@ -529,7 +526,7 @@ impl PondState {
         }
         self.awakened_relic_count = self.awakened_relic_count.saturating_add(1);
         self.mystery_resonance = (self.mystery_resonance + 0.34).min(1.0);
-        self.camera_awe = (self.camera_awe + 0.68).min(1.0);
+        self.awe = (self.awe + 0.68).min(1.0);
         self.resonance_pulse = self.resonance_pulse.max(0.85);
         self.behavior_dirty = true;
 

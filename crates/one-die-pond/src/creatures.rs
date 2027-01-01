@@ -80,13 +80,10 @@ impl PondState {
                             new_bubbles.push((p_pos + Vec3::new(0.05, 0.02, 0.0), 0.058));
                             new_bubbles.push((p_pos + Vec3::new(-0.06, -0.02, 0.05), 0.042));
 
-                            if self.eat_audio_cooldown <= 0.0 {
-                                self.eat_audio_cooldown = 0.095;
-                                events.push(PondEvent::FoodEaten {
-                                    kind: c.kind,
-                                    meals_eaten: c.meals_eaten,
-                                });
-                            }
+                            events.push(PondEvent::FoodEaten {
+                                kind: c.kind,
+                                meals_eaten: c.meals_eaten,
+                            });
                         }
                     }
                 }
@@ -210,10 +207,7 @@ impl PondState {
         for (off_dir, strength, is_leviathan) in pending_nudges {
             self.under_nudge_vel_y += 0.22 * strength;
             self.under_nudge_tilt_vel += Vec2::new(-off_dir.x, -off_dir.y) * (0.42 * strength);
-            if self.under_nudge_audio_cooldown <= 0.0 {
-                self.under_nudge_audio_cooldown = 1.1;
-                events.push(PondEvent::UnderSurfaceNudge { is_leviathan });
-            }
+            events.push(PondEvent::UnderSurfaceNudge { is_leviathan });
         }
 
         for (bpos, br) in new_bubbles {

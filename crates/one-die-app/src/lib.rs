@@ -94,8 +94,10 @@ impl App {
         self.last_alpha = step.alpha;
         self.presentation_time_sec += step.clamped_dt_sec;
 
-        // Plan audio from this frame's domain events.
-        let audio = self.audio_planner.plan_events(&step.events);
+        // Plan audio from this frame's domain events and the simulated time they span.
+        let audio = self
+            .audio_planner
+            .plan_events(&step.events, step.clamped_dt_sec);
 
         // Update cinema camera using the sanitized host frame delta.
         self.camera.update(
