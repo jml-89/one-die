@@ -6,9 +6,10 @@ use one_die_terrain::{bed_y, biome_at_with_basin, SpiralBasin};
 use crate::entities::{
     CreatureKind, EnvProp, EnvPropKind, FloraKind, PondHabitat, RelicKind, SunkenRelic,
 };
-use crate::state::WorldState;
+use crate::rite::Rite;
+use crate::state::PondState;
 
-impl WorldState {
+impl PondState {
     /// Hydrates the hand-authored origin shelf (macro-cell `(0, 0)`) around the first basin.
     #[expect(
         clippy::too_many_lines,
@@ -573,19 +574,31 @@ impl WorldState {
         }
 
         // Ancient Sunken Relics half-buried along shelves and channels of cell (0, 0):
-        // dormant until harmonized by their attuned die face, opposite-face resonance, or calm vigil.
+        // dormant until harmonized by their attuned rite, a resonant rite, or calm vigil.
         let initial_relics = [
             (
                 (-3.25_f32, -2.15_f32),
                 RelicKind::SunkenObelisk,
                 0.58_f32,
                 1.02_f32,
-                4_u8,
+                Rite::Hearth,
             ),
-            ((4.85, -5.35), RelicKind::SunkenGate, -0.78, 1.08, 6),
-            ((-0.85, 4.95), RelicKind::TideDial, 1.32, 1.04, 2),
+            (
+                (4.85, -5.35),
+                RelicKind::SunkenGate,
+                -0.78,
+                1.08,
+                Rite::DeepBell,
+            ),
+            (
+                (-0.85, 4.95),
+                RelicKind::TideDial,
+                1.32,
+                1.04,
+                Rite::Current,
+            ),
         ];
-        for (idx, &((rx, rz), kind, yaw, scale, attuned_face)) in
+        for (idx, &((rx, rz), kind, yaw, scale, attuned_rite)) in
             (0u32..).zip(initial_relics.iter())
         {
             let id = Self::relic_id(cell, idx);
@@ -598,7 +611,7 @@ impl WorldState {
                     kind,
                     yaw,
                     scale,
-                    attuned_face,
+                    attuned_rite,
                     awakened,
                     awake_glow: if awakened { 1.0 } else { 0.0 },
                     pulse: 0.0,

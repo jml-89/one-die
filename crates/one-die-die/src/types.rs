@@ -2,8 +2,8 @@
 
 use glam::{Vec2, Vec3};
 
-pub const MAX_RIPPLES: usize = 8;
-pub const MAX_TABLE_WAVES: usize = 4;
+/// Horizontal radius from the die's center at which an approaching wave crest first touches it.
+pub const DIE_FOOTPRINT_RADIUS: f32 = 0.42;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImpactEvent {
@@ -22,7 +22,7 @@ pub struct SettleEvent {
     pub travel_dir: Vec2,
 }
 
-/// Tactile feedback metrics emitted when the die is launched by a direct tap or arriving table wave.
+/// Tactile feedback metrics emitted when the die is launched by a direct tap or arriving tap wave.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TossFeedback {
     /// Launch energy normalized to ~0.25..1.0.
@@ -58,31 +58,42 @@ impl Default for WaterSkinEnv {
     }
 }
 
-/// Events and active wave snapshot produced by one fixed rigid-body physics step.
+/// The crest of a wave travelling across the water-skin, striking the die this step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaveStrike {
+    /// Where on the water-skin the wave was launched from.
+    pub origin_xz: Vec2,
+    /// Strength the wave was launched with (`1.0` for an ordinary tap).
+    pub strength: f32,
+}
+
+/// A mark the die leaves on the water-skin when it is launched from it or lands on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Splash {
+    /// Where on the water-skin the die struck or left it.
+    pub pos_xz: Vec2,
+    /// How hard (unclamped; nominally `0.15..=1.0`).
+    pub strength: f32,
+    /// Per-splash variation drawn from the die's own deterministic RNG.
+    pub seed: f32,
+}
+
+/// Result of launching the die directly (a roll or a tap on the die itself).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Launch {
+    /// Tactile feedback metrics for the launch.
+    pub feedback: TossFeedback,
+    /// The mark the launch leaves on the water-skin.
+    pub splash: Splash,
+}
+
+/// Everything one fixed rigid-body physics step produced.
 #[derive(Clone, Debug, Default)]
 pub struct DieStepOutcome {
     pub impacts: Vec<ImpactEvent>,
+    /// One entry per [`WaveStrike`] applied this step, in the order given.
     pub wave_tosses: Vec<TossFeedback>,
     pub settled: Option<SettleEvent>,
-    pub active_waves: [(Vec2, f32, bool); MAX_TABLE_WAVES],
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct InkRipple {
-    pub pos_xz: Vec2,
-    pub age: f32,
-    pub strength: f32,
-    pub seed: f32,
-    pub active: bool,
-}
-
-/// An expanding risograph ripple launched by tapping the water-skin.
-/// Travels outward at [`one_die_terrain::TABLE_WAVE_SPEED`] and rolls the die when the crest reaches it.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TableWave {
-    pub origin_xz: Vec2,
-    pub age: f32,
-    pub strength: f32,
-    pub hit_die: bool,
-    pub active: bool,
+    /// Marks left on the water-skin this step, in the order they were made.
+    pub splashes: Vec<Splash>,
 }

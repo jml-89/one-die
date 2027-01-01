@@ -40,6 +40,7 @@ pub struct App {
     sim: Simulation,
     step_driver: FixedStepDriver,
     camera: DieCamera,
+    scene: SceneExtractor,
     audio_planner: AudioPlanner,
     input_queue: VecDeque<HostInput>,
     last_alpha: RenderAlpha,
@@ -55,8 +56,8 @@ impl App {
 
     /// Creates the application from explicit die and pond seeds.
     #[must_use]
-    pub fn with_seeds(die_seed: u64, world_seed: u64) -> Self {
-        Self::from_simulation(Simulation::with_seeds(die_seed, world_seed))
+    pub fn with_seeds(die_seed: u64, pond_seed: u64) -> Self {
+        Self::from_simulation(Simulation::with_seeds(die_seed, pond_seed))
     }
 
     fn from_simulation(sim: Simulation) -> Self {
@@ -65,6 +66,7 @@ impl App {
             sim,
             step_driver: FixedStepDriver::default(),
             camera,
+            scene: SceneExtractor::new(),
             audio_planner: AudioPlanner::new(),
             input_queue: VecDeque::new(),
             last_alpha: RenderAlpha::ONE,
@@ -94,18 +96,20 @@ impl App {
         self.last_alpha = step.alpha;
         self.presentation_time_sec += step.clamped_dt_sec;
 
-        // Plan audio from this frame's domain events.
-        let audio = self.audio_planner.plan_events(&step.events);
+        // Plan audio from this frame's domain events and the simulated time they span.
+        let audio = self
+            .audio_planner
+            .plan_events(&step.events, step.clamped_dt_sec);
 
         // Update cinema camera using the sanitized host frame delta.
         self.camera.update(
             &self.sim.curr_snapshot().die,
-            Some(&self.sim.curr_snapshot().world),
+            Some(&self.sim.curr_snapshot().pond),
             step.clamped_dt_sec,
         );
 
         // Extract an interpolated backend-agnostic RenderFrame.
-        let render = SceneExtractor::extract(
+        let render = self.scene.extract(
             self.sim.prev_snapshot(),
             self.sim.curr_snapshot(),
             step.alpha,

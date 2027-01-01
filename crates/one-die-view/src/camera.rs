@@ -4,7 +4,7 @@
 //! viewports, aspect ratios, NDC coordinates, and projection matrices.
 
 use glam::{Mat4, Quat, Vec2, Vec3};
-use one_die_sim::{depth_norm, DieSnapshot, SimCommand, WorldSnapshot, DIE_HALF_SIZE};
+use one_die_sim::{depth_norm, DieSnapshot, PondSnapshot, SimCommand, DIE_HALF_SIZE};
 
 /// Exact surface hit on the 3D die from a user tap/click.
 #[derive(Clone, Copy, Debug)]
@@ -23,7 +23,7 @@ pub enum TapTarget {
     /// User tapped directly on the 3D die.
     Die(DieTapHit),
     /// User tapped the water-skin plane at world XZ coordinates.
-    Table(Vec2),
+    WaterSkin(Vec2),
 }
 
 /// Intimate, spring-damped cinema camera permanently focused on the single die.
@@ -59,7 +59,7 @@ impl DieCamera {
 
     /// Advances the camera spring using bounded micro-substeps (`<= 1/120 s`) so camera damping
     /// feels identical across 30 Hz, 60 Hz, 120 Hz, and 240 Hz displays.
-    pub fn update(&mut self, die: &DieSnapshot, world: Option<&WorldSnapshot>, dt_sec: f64) {
+    pub fn update(&mut self, die: &DieSnapshot, pond: Option<&PondSnapshot>, dt_sec: f64) {
         let dt_total = if dt_sec.is_finite() && dt_sec > 0.0 {
             dt_sec.min(0.1)
         } else {
@@ -97,15 +97,15 @@ impl DieCamera {
         let airborne_boost = (die.position.y - 0.5).max(0.0) * 0.72;
         let speed_boost = (die.velocity.length() * 0.075).min(0.65);
         let rest_lean_in = if die.is_resting { -0.18 } else { 0.0 };
-        let world_breath = world.map_or(0.0, |w| {
+        let world_breath = pond.map_or(0.0, |w| {
             let die_xz = Vec2::new(die.position.x, die.position.z);
             let deep_open = depth_norm(die_xz) * 0.85;
             let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
             let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.28;
             let mystery_open = w.drifter.presence * 0.24 + w.mystery_resonance * 0.14;
-            w.local_richness_at_die * 0.72
+            w.local_richness_at_floater * 0.72
                 + w.feeding_excitement * 0.32
-                + w.camera_awe * 0.65
+                + w.awe * 0.65
                 + deep_open
                 + eye_open
                 + portal_open
@@ -222,8 +222,8 @@ impl DieCamera {
         if t <= 0.0 {
             return None;
         }
-        let table_hit = ray_origin + ray_dir * t;
-        Some(TapTarget::Table(Vec2::new(table_hit.x, table_hit.z)))
+        let skin_hit = ray_origin + ray_dir * t;
+        Some(TapTarget::WaterSkin(Vec2::new(skin_hit.x, skin_hit.z)))
     }
 
     /// Translates a screen-space tap in NDC into a world-space [`SimCommand`] (Presentation -> Sim ACL).
@@ -240,7 +240,7 @@ impl DieCamera {
                 world_point: hit.world_point,
                 world_normal: hit.world_normal,
             },
-            Some(TapTarget::Table(world_xz)) => SimCommand::TapTable { world_xz },
+            Some(TapTarget::WaterSkin(world_xz)) => SimCommand::TapWaterSkin { world_xz },
             None => SimCommand::Roll {
                 tap_world_dir: None,
             },
@@ -329,7 +329,7 @@ mod tests {
             let _ = sim.advance_ticks(2);
             cam.update(
                 &sim.curr_snapshot().die,
-                Some(&sim.curr_snapshot().world),
+                Some(&sim.curr_snapshot().pond),
                 1.0 / 60.0,
             );
         }
@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn center_screen_tap_hits_die_and_outer_tap_hits_table() {
+    fn center_screen_tap_hits_die_and_outer_tap_hits_water_skin() {
         let sim = Simulation::with_seed(9);
         let die = &sim.curr_snapshot().die;
         let cam = DieCamera::new(die.position);
@@ -359,17 +359,17 @@ mod tests {
             other => panic!("expected center tap to produce TapDie, got {other:?}"),
         }
 
-        let table_cmd = cam.tap_to_command(
+        let skin_cmd = cam.tap_to_command(
             Vec2::new(0.75, -0.45),
             16.0 / 9.0,
             die.position,
             die.orientation,
         );
-        match table_cmd {
-            SimCommand::TapTable { world_xz } => {
+        match skin_cmd {
+            SimCommand::TapWaterSkin { world_xz } => {
                 assert!(world_xz.length() > DIE_HALF_SIZE);
             }
-            other => panic!("expected outer tap to produce TapTable, got {other:?}"),
+            other => panic!("expected outer tap to produce TapWaterSkin, got {other:?}"),
         }
     }
 }

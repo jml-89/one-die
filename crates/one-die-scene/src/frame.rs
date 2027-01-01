@@ -2,7 +2,9 @@
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use one_die_meshes::MeshKind;
-use one_die_sim::{MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TABLE_WAVES};
+
+use crate::fields::FieldFrame;
+use one_die_sim::{MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TAP_WAVES};
 
 /// Maximum number of near-surface creatures contributing meniscus dimples to the water-skin shader.
 pub const MAX_SURFACE_DIMPLES: usize = 8;
@@ -11,7 +13,7 @@ pub const MAX_LANTERN_LIGHTS: usize = 4;
 
 /// Re-exported simulation buffer capacities so renderer crates never depend on `one-die-sim`.
 pub const RENDER_MAX_RIPPLES: usize = MAX_RIPPLES;
-pub const RENDER_MAX_TABLE_WAVES: usize = MAX_TABLE_WAVES;
+pub const RENDER_MAX_TAP_WAVES: usize = MAX_TAP_WAVES;
 pub const RENDER_MAX_POND_RIPPLES: usize = MAX_POND_RIPPLES;
 
 /// Vertex-shader procedural deformation mode (replaces raw magic floats in domain types).
@@ -84,7 +86,8 @@ pub struct DrawInstance {
     pub prop_fx: [f32; 2],
 }
 
-/// Nearest Spiral Basin parameters required by the bathymetry and water-skin shaders.
+/// The Spiral Basin nearest the die, for the basin's own decorative effects (its shape is
+/// already part of the terrain fields).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BasinRenderInfo {
     pub center_xz: Vec2,
@@ -165,7 +168,7 @@ pub struct InkRippleFrame {
 
 /// Expanding water-skin tap wave descriptor (`age < 0.0` marks an inactive slot).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TableWaveFrame {
+pub struct TapWaveFrame {
     pub origin_xz: Vec2,
     pub age: f32,
     pub strength: f32,
@@ -211,10 +214,17 @@ pub struct RenderFrame {
     pub surface_dimples: [SurfaceDimple; MAX_SURFACE_DIMPLES],
     pub lantern_lights: [LanternLight; MAX_LANTERN_LIGHTS],
     pub ripples: [InkRippleFrame; RENDER_MAX_RIPPLES],
-    pub table_waves: [TableWaveFrame; RENDER_MAX_TABLE_WAVES],
+    pub tap_waves: [TapWaveFrame; RENDER_MAX_TAP_WAVES],
     pub pond_ripples: Vec<PondRippleFrame>,
+    /// Crest speed of every tap wave in world units per second (radius = `age * speed`).
+    pub tap_wave_speed: f32,
     pub pond_bed_model: Mat4,
     pub water_skin_model: Mat4,
+    /// This frame's updates to the bed field (`[bed height, biome climate]` per texel), which
+    /// the pond-bed grid is displaced and shaded from.
+    pub bed_field: FieldFrame,
+    /// This frame's water-skin height field, which the water-skin grid is displaced from.
+    pub skin_field: FieldFrame,
     /// Instances drawn into Pass 1 (shadow map), including the hero die and nearby underwater life.
     pub shadow_casters: Vec<DrawInstance>,
     /// Instances drawn into Pass 2 beneath the water-skin (stone ring, landmarks, relics, flora, creatures, pellets, bubbles).

@@ -21,9 +21,10 @@ fn interpolation_endpoints_and_midpoint_are_continuous() {
     let curr = sim.curr_snapshot();
     let cam = DieCamera::new(curr.die.position);
 
-    let f0 = SceneExtractor::extract(prev, curr, RenderAlpha::ZERO, &cam, 16.0 / 9.0, 1.0);
-    let f_half = SceneExtractor::extract(prev, curr, RenderAlpha::new(0.5), &cam, 16.0 / 9.0, 1.0);
-    let f1 = SceneExtractor::extract(prev, curr, RenderAlpha::ONE, &cam, 16.0 / 9.0, 1.0);
+    let f0 = SceneExtractor::new().extract(prev, curr, RenderAlpha::ZERO, &cam, 16.0 / 9.0, 1.0);
+    let f_half =
+        SceneExtractor::new().extract(prev, curr, RenderAlpha::new(0.5), &cam, 16.0 / 9.0, 1.0);
+    let f1 = SceneExtractor::new().extract(prev, curr, RenderAlpha::ONE, &cam, 16.0 / 9.0, 1.0);
 
     assert!((f0.die_pos - prev.die.position).length() < 1e-5);
     assert!((f1.die_pos - curr.die.position).length() < 1e-5);
@@ -48,11 +49,12 @@ fn lerp_angle_wraps_shortest_path_across_pi() {
 fn near_surface_creature_produces_visible_surface_dimple() {
     let sim = Simulation::with_seed(55);
     let mut snap = sim.curr_snapshot().clone();
-    snap.world.creatures[0].pos = Vec3::new(0.4, -0.30, -0.2);
-    snap.world.creatures[0].emerge = 1.0;
+    snap.pond.creatures[0].pos = Vec3::new(0.4, -0.30, -0.2);
+    snap.pond.creatures[0].emerge = 1.0;
 
     let cam = DieCamera::new(snap.die.position);
-    let frame = SceneExtractor::extract(&snap, &snap, RenderAlpha::ONE, &cam, 16.0 / 9.0, 0.0);
+    let frame =
+        SceneExtractor::new().extract(&snap, &snap, RenderAlpha::ONE, &cam, 16.0 / 9.0, 0.0);
     assert!(
         frame.surface_dimples[0].strength > 0.35,
         "near-surface creature should produce a visible water-skin dimple: {:?}",
@@ -65,7 +67,7 @@ fn scene_extracts_luminous_lantern_lights_and_diverse_flora() {
     let sim = Simulation::with_seed(42);
     let snap = sim.curr_snapshot();
     let cam = DieCamera::new(snap.die.position);
-    let frame = SceneExtractor::extract(snap, snap, RenderAlpha::ONE, &cam, 16.0 / 9.0, 0.5);
+    let frame = SceneExtractor::new().extract(snap, snap, RenderAlpha::ONE, &cam, 16.0 / 9.0, 0.5);
 
     assert!(
         frame.lantern_lights[0].intensity > 0.5,

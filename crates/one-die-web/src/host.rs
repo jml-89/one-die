@@ -89,7 +89,9 @@ impl HostApp {
 
         // ...which the browser backends execute.
         self.audio_player.play_batch(&out.audio);
-        self.renderer.render(&out.render);
+        if let Err(message) = self.renderer.render(&out.render) {
+            wasm_bindgen::throw_str(&message);
+        }
     }
 }
 

@@ -24,9 +24,7 @@ mod tests;
 pub use catalog::{
     MeshKind, POND_BED_HALF_EXTENT, POND_BED_SEGMENTS, WATER_SKIN_HALF_EXTENT, WATER_SKIN_SEGMENTS,
 };
-pub use die::{
-    build_table_mesh, face_pips, ACE_PIP_DEPTH, ACE_PIP_RADIUS, PIP_DEPTH, PIP_OFFSET, PIP_RADIUS,
-};
+pub use die::{face_pips, ACE_PIP_DEPTH, ACE_PIP_RADIUS, PIP_DEPTH, PIP_OFFSET, PIP_RADIUS};
 pub use materials::{
     MAT_CHARCOAL, MAT_COBALT, MAT_GLASS, MAT_LUMINOUS, MAT_RELIC_CORE, MAT_STOCK, MAT_VERMILION,
 };

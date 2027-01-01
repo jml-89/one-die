@@ -10,13 +10,14 @@ use crate::entities::{
     CreatureKind, EnvProp, EnvPropKind, FloraKind, PondHabitat, RelicKind, SunkenRelic,
     MAX_CREATURES, MAX_ENV_PROPS, MAX_HABITATS, MAX_RELICS,
 };
-use crate::state::WorldState;
+use crate::rite::Rite;
+use crate::state::PondState;
 
 mod origin_shelf;
 
-impl WorldState {
-    pub(crate) fn sync_native_ecology(&mut self, die_xz: Vec2) {
-        let (cell_x, cell_z) = cell_coords(die_xz);
+impl PondState {
+    pub(crate) fn sync_native_ecology(&mut self, floater_xz: Vec2) {
+        let (cell_x, cell_z) = cell_coords(floater_xz);
 
         for dz in -1..=1 {
             for dx in -1..=1 {
@@ -30,8 +31,8 @@ impl WorldState {
                     cell.1 as f32 * BASIN_CELL_SIZE,
                 );
                 let near_cell = (dx == 0 && dz == 0)
-                    || die_xz.distance(basin.center) < 23.5
-                    || die_xz.distance(cell_center) < 24.5;
+                    || floater_xz.distance(basin.center) < 23.5
+                    || floater_xz.distance(cell_center) < 24.5;
                 if near_cell {
                     self.hydrate_region(cell);
                 }
@@ -40,8 +41,8 @@ impl WorldState {
 
         if self.creatures.len() > MAX_CREATURES - 12 {
             self.creatures.retain(|c| {
-                let d = Vec2::new(c.pos.x, c.pos.z).distance(die_xz);
-                d < 30.0 || (c.die_affinity >= 0.85 && d < 42.0)
+                let d = Vec2::new(c.pos.x, c.pos.z).distance(floater_xz);
+                d < 30.0 || (c.floater_affinity >= 0.85 && d < 42.0)
             });
             self.populated_cells.retain(|&cell| {
                 self.creatures.iter().any(|c| c.home_cell == cell)
@@ -52,14 +53,15 @@ impl WorldState {
         }
         if self.habitats.len() > MAX_HABITATS - 16 {
             self.habitats
-                .retain(|h| h.pos_xz.distance(die_xz) < 32.0 || h.bloom > 0.72);
+                .retain(|h| h.pos_xz.distance(floater_xz) < 32.0 || h.bloom > 0.72);
         }
         if self.env_props.len() > MAX_ENV_PROPS - 10 {
-            self.env_props.retain(|p| p.pos_xz.distance(die_xz) < 32.0);
+            self.env_props
+                .retain(|p| p.pos_xz.distance(floater_xz) < 32.0);
         }
         if self.relics.len() > MAX_RELICS - 4 {
             self.relics
-                .retain(|r| r.pos_xz.distance(die_xz) < 34.0 || r.awakened);
+                .retain(|r| r.pos_xz.distance(floater_xz) < 34.0 || r.awakened);
         }
     }
 
@@ -290,10 +292,10 @@ impl WorldState {
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
-                reason = "region_hash is in [0, 1), so floor(h * 6) + 1 is strictly in 1..=6"
+                reason = "region_hash is in [0, 1), so floor(h * 6) is strictly in 0..=5"
             )]
-            let attuned_face =
-                ((region_hash(cx, cz, salt + 3) * 6.0).floor() as u8).clamp(0, 5) + 1;
+            let attuned_rite = Rite::ALL
+                [usize::from(((region_hash(cx, cz, salt + 3) * 6.0).floor() as u8).clamp(0, 5))];
             let id = Self::relic_id(cell, r_idx);
             let awakened = self.awakened_relics.contains(&id);
             self.push_relic_capped(
@@ -304,7 +306,7 @@ impl WorldState {
                     kind,
                     yaw: region_hash(cx, cz, salt + 4) * std::f32::consts::TAU,
                     scale: 0.94 + region_hash(cx, cz, salt + 5) * 0.22,
-                    attuned_face,
+                    attuned_rite,
                     awakened,
                     awake_glow: if awakened { 1.0 } else { 0.0 },
                     pulse: 0.0,

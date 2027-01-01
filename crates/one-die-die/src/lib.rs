@@ -1,7 +1,8 @@
 //! Die bounded context: rigid-body physics of the hero die on the living water-skin.
 //!
-//! The die knows the pond only as a [`WaterSkinEnv`] value handed in each step and never
-//! depends on `one-die-pond`; `one-die-sim` mediates between the two contexts.
+//! The die knows what lies beneath it only as a [`WaterSkinEnv`] value and the [`WaveStrike`]s
+//! handed in each step, and reports the [`Splash`]es it makes. It never depends on
+//! `one-die-surface` or `one-die-pond`; `one-die-sim` mediates between the contexts.
 
 mod physics;
 mod snapshot;
@@ -12,6 +13,6 @@ mod types;
 pub use physics::DiePhysics;
 pub use snapshot::DieSnapshot;
 pub use types::{
-    DieStepOutcome, ImpactEvent, InkRipple, SettleEvent, TableWave, TossFeedback, WaterSkinEnv,
-    MAX_RIPPLES, MAX_TABLE_WAVES,
+    DieStepOutcome, ImpactEvent, Launch, SettleEvent, Splash, TossFeedback, WaterSkinEnv,
+    WaveStrike, DIE_FOOTPRINT_RADIUS,
 };

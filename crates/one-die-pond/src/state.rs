@@ -11,7 +11,7 @@ use crate::entities::{
 
 /// Complete autonomous mystery pond ecosystem beneath the water-skin, mediated by the Portal Die.
 #[derive(Clone, Debug)]
-pub struct WorldState {
+pub struct PondState {
     pub(crate) creatures: Vec<PondCreature>,
     pub(crate) pellets: [FoodPellet; MAX_PELLETS],
     pub(crate) pellet_cursor: usize,
@@ -24,17 +24,15 @@ pub struct WorldState {
     pub(crate) motes: [WaterMote; MAX_MOTES],
     pub(crate) pond_ripples: [PondRipple; MAX_POND_RIPPLES],
     pub(crate) ripple_cursor: usize,
-    /// Last settled face (`1..=6`, or `0` before first roll) used to detect opposite-face harmony.
-    pub(crate) last_settled_face: u8,
-    /// Decaying 0..1 celebratory camera breath when Deep Bell rings, Mirror Window opens, or a Basin awakens.
-    pub(crate) camera_awe: f32,
+    /// Decaying 0..1 awe that swells when Deep Bell rings, Mirror Window opens, or a Basin awakens.
+    pub(crate) awe: f32,
     /// Decaying 0..1 excitement across the pond right after food is offered.
     pub(crate) feeding_excitement: f32,
     /// Invisible water calmness (`0.0` agitated by frantic tapping .. `1.0` crystal-clear stillness).
     pub(crate) calmness: f32,
     /// Continuous seconds the die has rested calmly without taps or bounces, coaxing slow
     /// cautious species (`Turtle`, `Koi`, `Lantern`, `Leviathan`) to gradually approach and nudge it.
-    pub(crate) die_still_time: f32,
+    pub(crate) floater_still_time: f32,
     /// Nearest Spiral Basin weird attractor to the die.
     pub(crate) active_basin: SpiralBasin,
     /// Smooth `0..1` stillness accumulation while the die rests inside `active_basin`'s Quiet Eye.
@@ -65,7 +63,6 @@ pub struct WorldState {
     pub(crate) under_nudge_vel_y: f32,
     pub(crate) under_nudge_tilt: Vec2,
     pub(crate) under_nudge_tilt_vel: Vec2,
-    pub(crate) under_nudge_audio_cooldown: f32,
 
     /// Total settled rolls that have resonated through the portal.
     pub(crate) total_creations: u64,
@@ -77,14 +74,12 @@ pub struct WorldState {
     pub(crate) awakened_relics: Vec<u64>,
     pub(crate) populated_cells: Vec<(i32, i32)>,
     pub(crate) prng_state: u64,
-    pub(crate) eat_audio_cooldown: f32,
-    pub(crate) startle_audio_cooldown: f32,
     /// Marks that an immediate discrete event (impact/settle) mutated creature moods and merits
     /// a fresh steering evaluation on the next tick.
     pub(crate) behavior_dirty: bool,
 }
 
-impl WorldState {
+impl PondState {
     pub(crate) const DEFAULT_PRNG_SEED: u64 = 0x51A7_9E37_4B2C_1D0F;
 
     /// Creates a new pond world using the canonical deterministic default seed.
@@ -109,11 +104,10 @@ impl WorldState {
             motes: [WaterMote::default(); MAX_MOTES],
             pond_ripples: [PondRipple::default(); MAX_POND_RIPPLES],
             ripple_cursor: 0,
-            last_settled_face: 0,
-            camera_awe: 0.0,
+            awe: 0.0,
             feeding_excitement: 0.0,
             calmness: 0.68,
-            die_still_time: 0.0,
+            floater_still_time: 0.0,
             active_basin: nearest_basin(Vec2::ZERO),
             basin_eye_charge: 0.0,
             basin_awakening_pulse: 0.0,
@@ -135,7 +129,6 @@ impl WorldState {
             under_nudge_vel_y: 0.0,
             under_nudge_tilt: Vec2::ZERO,
             under_nudge_tilt_vel: Vec2::ZERO,
-            under_nudge_audio_cooldown: 0.0,
             total_creations: 0,
             next_creature_id: 1,
             last_tap_time_sec: -10.0,
@@ -149,8 +142,6 @@ impl WorldState {
             } else {
                 seed
             },
-            eat_audio_cooldown: 0.0,
-            startle_audio_cooldown: 0.0,
             behavior_dirty: true,
         };
         world.sync_native_ecology(Vec2::ZERO);
@@ -207,8 +198,8 @@ impl WorldState {
 
     /// Subtle silk-drift applied to the resting die itself when riding Face 2's Twin Current.
     #[must_use]
-    pub fn portal_die_drift(&self, die_xz: Vec2) -> Vec2 {
-        self.portal_current_flow(die_xz) * 0.18
+    pub fn floater_drift(&self, floater_xz: Vec2) -> Vec2 {
+        self.portal_current_flow(floater_xz) * 0.18
     }
 
     /// Local current intensity around a habitat for swaying kelp reeds.
@@ -228,10 +219,10 @@ impl WorldState {
     }
 
     /// Records a user tap/roll cadence event at canonical `sim_time_sec`.
-    pub fn on_user_tap(&mut self, sim_time_sec: f64) {
+    pub fn on_tap(&mut self, sim_time_sec: f64) {
         let since_last = (sim_time_sec - self.last_tap_time_sec).max(0.0);
         self.last_tap_time_sec = sim_time_sec;
-        self.die_still_time = 0.0;
+        self.floater_still_time = 0.0;
         let agitation = if since_last < 0.55 {
             0.24
         } else if since_last < 1.35 {
@@ -314,7 +305,7 @@ impl WorldState {
     }
 }
 
-impl Default for WorldState {
+impl Default for PondState {
     fn default() -> Self {
         Self::new()
     }

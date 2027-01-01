@@ -1,0 +1,13 @@
+[package]
+name = "one-die-surface"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Water-skin bounded context for one-die: taps, travelling tap waves, and ink ripples."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+
+[lints]
+workspace = true

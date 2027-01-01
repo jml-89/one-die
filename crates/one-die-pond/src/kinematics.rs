@@ -1,15 +1,16 @@
 //! `60 Hz` continuous pass: portal fields, timers, habitats, ripples, bubbles.
 
 use glam::{Vec2, Vec3};
-use one_die_terrain::{attractor_flow, bed_y, TABLE_WAVE_SPEED};
+use one_die_terrain::{attractor_flow, bed_y};
 
 use crate::entities::{
     CreatureKind, CreatureMood, MAX_BUBBLES, MAX_PELLETS, POND_CALL_MAX_AGE, POND_CALL_SPEED,
 };
-use crate::events::WorldEvent;
-use crate::state::WorldState;
+use crate::events::PondEvent;
+use crate::rite::{Floater, PassingWave};
+use crate::state::PondState;
 
-impl WorldState {
+impl PondState {
     /// **60 Hz Pond Kinematics & Timers Pass:**
     /// Advances portal field decays, Ink Rain droplets, basin awakening, pellets, habitats, ripples,
     /// creature locomotion toward its steering intent, pellet eating, under-surface nudges, and bubbles.
@@ -20,20 +21,20 @@ impl WorldState {
     pub fn step_kinematics(
         &mut self,
         dt: f32,
-        die_pos: Vec3,
-        die_is_resting: bool,
+        floater: Floater,
         sim_time_sec: f32,
-        table_waves: &[(Vec2, f32, bool)],
-    ) -> Vec<WorldEvent> {
+        passing_waves: &[PassingWave],
+    ) -> Vec<PondEvent> {
         let mut events = Vec::new();
-        let die_xz = Vec2::new(die_pos.x, die_pos.z);
+        let floater_is_resting = floater.resting;
+        let floater_xz = floater.xz();
 
-        let die_attr = attractor_flow(die_xz, sim_time_sec);
-        self.active_basin = die_attr.basin;
+        let floater_attr = attractor_flow(floater_xz, sim_time_sec);
+        self.active_basin = floater_attr.basin;
 
-        self.camera_awe *= (-0.95 * dt).exp();
-        if self.camera_awe < 0.004 {
-            self.camera_awe = 0.0;
+        self.awe *= (-0.95 * dt).exp();
+        if self.awe < 0.004 {
+            self.awe = 0.0;
         }
         self.feeding_excitement *= (-0.08 * dt).exp();
         if self.feeding_excitement < 0.004 {
@@ -60,10 +61,6 @@ impl WorldState {
             self.resonance_pulse = 0.0;
         }
 
-        self.eat_audio_cooldown = (self.eat_audio_cooldown - dt).max(0.0);
-        self.startle_audio_cooldown = (self.startle_audio_cooldown - dt).max(0.0);
-        self.under_nudge_audio_cooldown = (self.under_nudge_audio_cooldown - dt).max(0.0);
-
         // Advance Face-3 Ink Rain droplets using a bounded loop so droplets are never dropped.
         if self.rain_timer > 0.0 {
             self.rain_timer = (self.rain_timer - dt).max(0.0);
@@ -86,7 +83,7 @@ impl WorldState {
                     }
                 }
                 let pitch_norm = self.next_rand();
-                events.push(WorldEvent::RainDrop { pitch_norm });
+                events.push(PondEvent::RainDrop { pitch_norm });
             }
         }
 
@@ -132,22 +129,26 @@ impl WorldState {
             self.hearth_bubble_accum = 0.0;
         }
 
-        let calm_rate = if die_is_resting {
-            0.14 + die_attr.in_eye * 0.14 + self.clarity_window * 0.20
+        let calm_rate = if floater_is_resting {
+            0.14 + floater_attr.in_eye * 0.14 + self.clarity_window * 0.20
         } else {
             0.035
         };
         self.calmness = (self.calmness + calm_rate * dt).clamp(0.08, 1.0);
-        if die_is_resting {
-            self.die_still_time = (self.die_still_time + dt).min(120.0);
+        if floater_is_resting {
+            self.floater_still_time = (self.floater_still_time + dt).min(120.0);
         } else {
-            self.die_still_time = 0.0;
+            self.floater_still_time = 0.0;
         }
 
-        if die_attr.dist_to_basin < self.active_basin.eye_radius * 2.8 {
+        if floater_attr.dist_to_basin < self.active_basin.eye_radius * 2.8 {
             self.basin_bubble_timer -= dt;
             if self.basin_bubble_timer <= 0.0 {
-                let rate = if die_attr.in_eye > 0.35 { 0.42 } else { 0.95 };
+                let rate = if floater_attr.in_eye > 0.35 {
+                    0.42
+                } else {
+                    0.95
+                };
                 self.basin_bubble_timer = rate + self.next_rand() * 0.45;
                 let ang = self.next_rand() * std::f32::consts::TAU;
                 let ring_r = self.active_basin.eye_radius * (0.55 + self.next_rand() * 0.35);
@@ -161,7 +162,7 @@ impl WorldState {
 
         let basin_id = self.active_basin.id();
         let already_awakened = self.awakened_basins.contains(&basin_id);
-        if die_is_resting && die_attr.in_eye > 0.55 && self.calmness > 0.52 {
+        if floater_is_resting && floater_attr.in_eye > 0.55 && self.calmness > 0.52 {
             let charge_rate = if already_awakened { 0.16 } else { 0.44 };
             let prev_charge = self.basin_eye_charge;
             self.basin_eye_charge = (self.basin_eye_charge + charge_rate * dt).min(1.0);
@@ -172,8 +173,8 @@ impl WorldState {
                 }
                 self.awakened_basins.push(basin_id);
                 self.basin_awakening_pulse = 1.0;
-                self.camera_awe = 1.0;
-                events.push(WorldEvent::BasinAwakened);
+                self.awe = 1.0;
+                events.push(PondEvent::BasinAwakened);
 
                 self.spawn_pond_ripple(
                     self.active_basin.center,
@@ -201,7 +202,7 @@ impl WorldState {
                     {
                         c.mood = CreatureMood::Summoned;
                         c.mood_timer = 15.0;
-                        c.die_affinity = (c.die_affinity + 0.24).min(1.0);
+                        c.floater_affinity = (c.floater_affinity + 0.24).min(1.0);
                         c.pulse = 1.0;
                     }
                 }
@@ -260,7 +261,7 @@ impl WorldState {
             if r.pulse < 0.003 {
                 r.pulse = 0.0;
             }
-            let d_die = r.pos_xz.distance(die_xz);
+            let d_floater = r.pos_xz.distance(floater_xz);
             let clarity_boost = if self.clarity_window > 0.05 {
                 let dc = r.pos_xz.distance(self.clarity_center_xz);
                 ((1.0 - dc / 5.4).clamp(0.0, 1.0)) * self.clarity_window
@@ -273,8 +274,8 @@ impl WorldState {
             } else {
                 0.0
             };
-            let near_still = if die_is_resting && d_die < 3.4 {
-                ((1.0 - d_die / 3.4) * self.calmness * 0.65).clamp(0.0, 0.65)
+            let near_still = if floater_is_resting && d_floater < 3.4 {
+                ((1.0 - d_floater / 3.4) * self.calmness * 0.65).clamp(0.0, 0.65)
             } else {
                 0.0
             };
@@ -290,7 +291,7 @@ impl WorldState {
                 } else {
                     r.reveal = (r.reveal - dt * 0.28).max(target_reveal);
                 }
-                if die_is_resting && d_die < 2.25 && self.calmness > 0.66 {
+                if floater_is_resting && d_floater < 2.25 && self.calmness > 0.66 {
                     let prev_charge = r.stillness_charge;
                     let rate = 0.22 + self.clarity_window * 0.16;
                     r.stillness_charge = (r.stillness_charge + dt * rate).min(1.0);
@@ -314,7 +315,7 @@ impl WorldState {
             let awake_spots: Vec<Vec2> = self
                 .relics
                 .iter()
-                .filter(|r| r.awakened && r.pos_xz.distance_squared(die_xz) < 16.0 * 16.0)
+                .filter(|r| r.awakened && r.pos_xz.distance_squared(floater_xz) < 16.0 * 16.0)
                 .map(|r| r.pos_xz)
                 .collect();
             for spot in awake_spots {
@@ -326,12 +327,14 @@ impl WorldState {
             }
         }
 
-        for &(origin_xz, age, active) in table_waves {
-            if !active || age < 0.0 {
-                continue;
-            }
-            let r_now = age * TABLE_WAVE_SPEED;
-            let r_prev = ((age - dt).max(0.0)) * TABLE_WAVE_SPEED;
+        for &PassingWave {
+            origin_xz,
+            age,
+            speed,
+        } in passing_waves
+        {
+            let r_now = age * speed;
+            let r_prev = ((age - dt).max(0.0)) * speed;
             for h in &mut self.habitats {
                 let d = h.pos_xz.distance(origin_xz);
                 if d >= r_prev && d <= r_now {
@@ -356,7 +359,7 @@ impl WorldState {
                 let d = Vec2::new(c.pos.x, c.pos.z).distance(origin_xz);
                 if d >= r_prev && d <= r_now {
                     c.pulse = c.pulse.max(0.42);
-                    c.die_affinity = (c.die_affinity + 0.02).min(1.0);
+                    c.floater_affinity = (c.floater_affinity + 0.02).min(1.0);
                 }
             }
         }
@@ -383,7 +386,7 @@ impl WorldState {
                         h.bob_vel -= 0.55;
                         if rip.echo_count < 8 {
                             rip.echo_count += 1;
-                            events.push(WorldEvent::PondCallEcho {
+                            events.push(PondEvent::PondCallEcho {
                                 step: rip.echo_count,
                             });
                         }
@@ -401,8 +404,8 @@ impl WorldState {
                         r.pulse = 1.0;
                         r.reveal = 1.0;
                         sonar_replies.push((r.pos_xz, u8::from(r.awakened)));
-                        events.push(WorldEvent::RelicSonarReply {
-                            attuned_face: r.attuned_face,
+                        events.push(PondEvent::RelicSonarReply {
+                            attuned_rite: r.attuned_rite,
                         });
                     }
                 }
@@ -426,7 +429,7 @@ impl WorldState {
                     let d = cxz.distance(rip.origin_xz);
                     if d > prev_r && d <= cur_r {
                         c.pulse = 1.0;
-                        c.die_affinity = (c.die_affinity + 0.10).min(1.0);
+                        c.floater_affinity = (c.floater_affinity + 0.10).min(1.0);
                         if d > 1.8 {
                             sonar_replies.push((cxz, 0));
                         }
@@ -437,7 +440,7 @@ impl WorldState {
                         }
                         if rip.echo_count < 8 {
                             rip.echo_count += 1;
-                            events.push(WorldEvent::PondCallEcho {
+                            events.push(PondEvent::PondCallEcho {
                                 step: rip.echo_count,
                             });
                         }
@@ -454,7 +457,13 @@ impl WorldState {
         }
 
         // 4. Integrate creature locomotion, eating, under-surface nudges, and ambient bubbles.
-        self.integrate_creatures(dt, die_xz, die_is_resting, sim_time_sec, &mut events);
+        self.integrate_creatures(
+            dt,
+            floater_xz,
+            floater_is_resting,
+            sim_time_sec,
+            &mut events,
+        );
 
         // 5. Update rising bubbles.
         let mut pop_spots: Vec<Vec2> = Vec::new();
@@ -501,10 +510,10 @@ impl WorldState {
         }
 
         // 6. Advance suspended 3D underwater motes (silt specks, pollen petals, luminous bio-spores).
-        self.step_motes(dt, die_xz, sim_time_sec);
+        self.step_motes(dt, floater_xz, sim_time_sec);
 
         // 7. Advance the unseen abyssal Deep Drifter gliding slowly across the deep lakebed.
-        self.step_deep_drifter(dt, die_xz, die_is_resting, &mut events);
+        self.step_deep_drifter(dt, floater_xz, floater_is_resting, &mut events);
 
         events
     }

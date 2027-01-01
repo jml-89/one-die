@@ -3,6 +3,7 @@
 //! Enforces the Sim <-> Render ACL at the Cargo dependency level: this crate executes
 //! `one-die-scene` frames over `one-die-meshes` assets and can never see `one-die-sim`.
 
+mod fields;
 mod gl_util;
 mod uniforms;
 
@@ -11,11 +12,13 @@ use std::fmt;
 use js_sys::Array;
 use one_die_meshes::MeshKind;
 use one_die_scene::{
-    AnimKind, RenderFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES, RENDER_MAX_POND_RIPPLES,
-    RENDER_MAX_RIPPLES, RENDER_MAX_TABLE_WAVES,
+    AnimKind, RenderFrame, BED_FIELD_CHANNELS, BED_FIELD_RESOLUTION, MAX_LANTERN_LIGHTS,
+    MAX_SURFACE_DIMPLES, RENDER_MAX_POND_RIPPLES, RENDER_MAX_RIPPLES, RENDER_MAX_TAP_WAVES,
+    SKIN_FIELD_CHANNELS, SKIN_FIELD_RESOLUTION,
 };
 use wasm_bindgen::JsValue;
 
+use crate::fields::FieldTexture;
 use crate::gl_util::{link_program, upload_mesh, MeshGpu};
 use crate::uniforms::{RisoUniforms, SceneUniforms, ShadowUniforms};
 use web_sys::{
@@ -49,6 +52,10 @@ pub struct RisographRenderer {
     scene_inks_tex: WebGlTexture,
     scene_normal_depth_tex: WebGlTexture,
     scene_depth_rb: WebGlRenderbuffer,
+    /// The pond bed's shape and biome climate, as sampled by the scene.
+    bed_field: FieldTexture,
+    /// The water-skin's height this frame, as sampled by the scene.
+    skin_field: FieldTexture,
 
     riso_program: WebGlProgram,
     riso_uniforms: RisoUniforms,
@@ -57,6 +64,10 @@ pub struct RisographRenderer {
     /// GPU buffers for every catalog mesh, indexed by [`MeshKind::index`].
     meshes: Vec<MeshGpu>,
 }
+
+/// Texture units of the terrain fields during the scene pass (unit 0 is the shadow map).
+const BED_FIELD_UNIT: u32 = 1;
+const SKIN_FIELD_UNIT: u32 = 2;
 
 impl fmt::Debug for RisographRenderer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -99,6 +110,10 @@ impl RisographRenderer {
             light_vp: gl.get_uniform_location(&scene_program, "u_light_vp"),
             anim_params: gl.get_uniform_location(&scene_program, "u_anim_params"),
             basin_info: gl.get_uniform_location(&scene_program, "u_basin_info"),
+            bed_field: gl.get_uniform_location(&scene_program, "u_bed_field"),
+            skin_field: gl.get_uniform_location(&scene_program, "u_skin_field"),
+            field_texel: gl.get_uniform_location(&scene_program, "u_field_texel"),
+            tap_wave_speed: gl.get_uniform_location(&scene_program, "u_tap_wave_speed"),
             water_fx: gl.get_uniform_location(&scene_program, "u_water_fx"),
             portal_clarity: gl.get_uniform_location(&scene_program, "u_portal_clarity"),
             portal_hearth: gl.get_uniform_location(&scene_program, "u_portal_hearth"),
@@ -118,7 +133,7 @@ impl RisographRenderer {
             settle_face: gl.get_uniform_location(&scene_program, "u_settle_face"),
             prop_fx: gl.get_uniform_location(&scene_program, "u_prop_fx"),
             ripples: gl.get_uniform_location(&scene_program, "u_ripples[0]"),
-            table_waves: gl.get_uniform_location(&scene_program, "u_table_waves[0]"),
+            tap_waves: gl.get_uniform_location(&scene_program, "u_tap_waves[0]"),
             pond_ripple_count: gl.get_uniform_location(&scene_program, "u_pond_ripple_count"),
             pond_ripples_a: gl.get_uniform_location(&scene_program, "u_pond_ripples_a[0]"),
             pond_ripples_b: gl.get_uniform_location(&scene_program, "u_pond_ripples_b[0]"),
@@ -206,6 +221,9 @@ impl RisographRenderer {
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);
         gl.bind_texture(GL::TEXTURE_2D, None);
 
+        let bed_field = FieldTexture::new(&gl, BED_FIELD_RESOLUTION, BED_FIELD_CHANNELS)?;
+        let skin_field = FieldTexture::new(&gl, SKIN_FIELD_RESOLUTION, SKIN_FIELD_CHANNELS)?;
+
         let renderer = Self {
             gl,
             width,
@@ -220,6 +238,8 @@ impl RisographRenderer {
             scene_inks_tex,
             scene_normal_depth_tex,
             scene_depth_rb,
+            bed_field,
+            skin_field,
             riso_program,
             riso_uniforms,
             fullscreen_vao,
@@ -331,10 +351,27 @@ impl RisographRenderer {
     }
 
     /// Executes the 3-pass risograph render pipeline from a backend-agnostic [`RenderFrame`].
-    pub fn render(&self, frame: &RenderFrame) {
+    ///
+    /// Frames must be rendered in the order the scene produced them: each carries only the
+    /// terrain field samples that changed since the one before.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the frame's terrain fields cannot be uploaded.
+    pub fn render(&self, frame: &RenderFrame) -> Result<(), String> {
         self.render_shadow_pass(frame);
+        self.upload_fields(frame)?;
         self.render_scene_pass(frame);
         self.render_risograph_composite(frame);
+        Ok(())
+    }
+
+    /// Brings both terrain field textures up to date and leaves them bound for the scene pass.
+    fn upload_fields(&self, frame: &RenderFrame) -> Result<(), String> {
+        self.bed_field
+            .update(&self.gl, BED_FIELD_UNIT, &frame.bed_field)?;
+        self.skin_field
+            .update(&self.gl, SKIN_FIELD_UNIT, &frame.skin_field)
     }
 
     fn render_shadow_pass(&self, frame: &RenderFrame) {
@@ -529,15 +566,15 @@ impl RisographRenderer {
         }
         gl.uniform4fv_with_f32_array(self.scene_uniforms.ripples.as_ref(), &ripples_flat);
 
-        let mut waves_flat = [0.0_f32; RENDER_MAX_TABLE_WAVES * 4];
-        for (i, w) in frame.table_waves.iter().enumerate() {
+        let mut waves_flat = [0.0_f32; RENDER_MAX_TAP_WAVES * 4];
+        for (i, w) in frame.tap_waves.iter().enumerate() {
             let base = i * 4;
             waves_flat[base] = w.origin_xz.x;
             waves_flat[base + 1] = w.origin_xz.y;
             waves_flat[base + 2] = w.age;
             waves_flat[base + 3] = w.strength;
         }
-        gl.uniform4fv_with_f32_array(self.scene_uniforms.table_waves.as_ref(), &waves_flat);
+        gl.uniform4fv_with_f32_array(self.scene_uniforms.tap_waves.as_ref(), &waves_flat);
 
         let mut pond_rip_a = [0.0_f32; RENDER_MAX_POND_RIPPLES * 4];
         let mut pond_rip_b = [0.0_f32; RENDER_MAX_POND_RIPPLES * 4];
@@ -571,6 +608,24 @@ impl RisographRenderer {
         gl.active_texture(GL::TEXTURE0);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow_depth_tex));
         gl.uniform1i(self.scene_uniforms.shadow_map.as_ref(), 0);
+
+        gl.uniform1i(
+            self.scene_uniforms.bed_field.as_ref(),
+            BED_FIELD_UNIT.cast_signed(),
+        );
+        gl.uniform1i(
+            self.scene_uniforms.skin_field.as_ref(),
+            SKIN_FIELD_UNIT.cast_signed(),
+        );
+        gl.uniform2f(
+            self.scene_uniforms.field_texel.as_ref(),
+            frame.bed_field.grid.texel_size,
+            frame.skin_field.grid.texel_size,
+        );
+        gl.uniform1f(
+            self.scene_uniforms.tap_wave_speed.as_ref(),
+            frame.tap_wave_speed,
+        );
 
         // 2A. Sculpted 3D bathymetry pond floor.
         gl.uniform2f(self.scene_uniforms.prop_fx.as_ref(), 0.0, 0.0);

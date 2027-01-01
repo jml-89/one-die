@@ -1,4 +1,4 @@
-//! Portal rules: what each die impact and settled face transmits beneath the water-skin.
+//! Portal reactions: what a surface impact and each performed rite do beneath the water-skin.
 
 use glam::{Vec2, Vec3};
 use one_die_terrain::{attractor_flow, bed_y, depth_norm};
@@ -7,21 +7,22 @@ use crate::entities::{
     CreatureKind, CreatureMood, FoodPellet, MoteKind, MAX_CURIOUS_VISITORS, MAX_PELLETS,
     POND_CALL_MAX_AGE, POND_CALL_SPEED, RAIN_DURATION,
 };
-use crate::events::WorldEvent;
-use crate::state::WorldState;
+use crate::events::PondEvent;
+use crate::rite::{Rite, RiteCall};
+use crate::state::PondState;
 
-impl WorldState {
-    /// Called whenever the die bounces onto the water-skin; vibrates the pond underneath!
+impl PondState {
+    /// Called whenever something strikes the water-skin from above; vibrates the pond underneath!
     #[expect(
         clippy::too_many_lines,
         reason = "dispatches water-skin impact impulses across ripples, flora, props, relics, motes, and startled creatures"
     )]
-    pub fn on_die_impact(&mut self, impact_pos: Vec3, intensity: f32) -> Vec<WorldEvent> {
+    pub fn on_surface_impact(&mut self, impact_pos: Vec3, intensity: f32) -> Vec<PondEvent> {
         let mut events = Vec::new();
         let hit_xz = Vec2::new(impact_pos.x, impact_pos.z);
 
         if intensity > 0.20 {
-            self.die_still_time = 0.0;
+            self.floater_still_time = 0.0;
         }
 
         if intensity > 0.24 {
@@ -106,7 +107,7 @@ impl WorldState {
                     c.mood = CreatureMood::Startled;
                     c.mood_timer = 0.36;
                     c.startle_cooldown = 0.85;
-                    c.die_affinity = (c.die_affinity - 0.08 * intensity).max(0.15);
+                    c.floater_affinity = (c.floater_affinity - 0.08 * intensity).max(0.15);
                     c.curiosity_cooldown = c.curiosity_cooldown.max(4.5 + c.wander_seed * 3.0);
                     c.curiosity_elapsed = 0.0;
                     startled = startled.saturating_add(1);
@@ -126,68 +127,56 @@ impl WorldState {
 
         if startled > 0 {
             self.behavior_dirty = true;
-            if self.startle_audio_cooldown <= 0.0 {
-                self.startle_audio_cooldown = 0.45;
-                events.push(WorldEvent::CreatureStartled { count: startled });
-            }
+            events.push(PondEvent::CreatureStartled { count: startled });
         }
 
         events
     }
 
-    /// Invoked whenever the die finishes rolling and settles flat on `face` (`1..=6`).
+    /// Performs `call.rite` through the floater resting at `call.at`.
     #[expect(
         clippy::too_many_lines,
-        reason = "6-face portal settlement dispatcher spanning opposite-face resonance axes"
+        reason = "six-rite dispatcher, each with a resonant variant"
     )]
-    pub fn on_die_settled(
-        &mut self,
-        face: u8,
-        die_pos: Vec3,
-        yaw: f32,
-        travel_dir: Vec2,
-        sim_time_sec: f32,
-    ) -> Vec<WorldEvent> {
+    pub fn perform_rite(&mut self, call: RiteCall, sim_time_sec: f32) -> Vec<PondEvent> {
+        let RiteCall {
+            rite,
+            resonant,
+            at,
+            yaw,
+            heading: travel_dir,
+        } = call;
         let mut events = Vec::new();
-        let pos_xz = Vec2::new(die_pos.x, die_pos.z);
-        let prev_face = self.last_settled_face;
-        self.last_settled_face = face;
+        let pos_xz = Vec2::new(at.x, at.z);
         self.total_creations += 1;
         self.behavior_dirty = true;
 
-        let opposite_axis: Option<u8> = if prev_face != 0 && prev_face + face == 7 {
-            let low = prev_face.min(face);
-            Some(low)
-        } else {
-            None
-        };
-        if let Some(axis) = opposite_axis {
+        if resonant {
             self.resonance_pulse = 1.0;
-            events.push(WorldEvent::PortalResonance { axis });
         }
 
         let local_depth = depth_norm(pos_xz);
 
-        let effect_count: u8 = match face {
-            1 => {
+        let effect_count: u8 = match rite {
+            Rite::Offering => {
                 self.drop_food_cluster(pos_xz, 7, yaw, local_depth);
                 self.spawn_pond_ripple(pos_xz, 1, 3.2, 2.0, 1.0);
-                if opposite_axis == Some(1) {
+                if resonant {
                     self.spawn_pond_ripple(pos_xz, 1, 4.4, 2.4, 1.05);
                 }
                 self.feeding_excitement = 1.0;
-                self.camera_awe = (self.camera_awe + 0.34).min(1.0);
+                self.awe = (self.awe + 0.34).min(1.0);
                 for _ in 0..5 {
                     let ox = self.rand_range(-0.45, 0.45);
                     let oz = self.rand_range(-0.45, 0.45);
                     let r = self.rand_range(0.045, 0.075);
                     self.spawn_bubble(Vec3::new(pos_xz.x + ox, -0.45, pos_xz.y + oz), r);
                 }
-                let wake_r = if opposite_axis == Some(1) { 14.5 } else { 10.5 };
+                let wake_r = if resonant { 14.5 } else { 10.5 };
                 for c in &mut self.creatures {
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if d < wake_r {
-                        c.die_affinity = (c.die_affinity + 0.10).min(1.0);
+                        c.floater_affinity = (c.floater_affinity + 0.10).min(1.0);
                         c.pulse = c.pulse.max(0.65);
                         if c.mood == CreatureMood::Startled || c.mood == CreatureMood::Sheltering {
                             c.mood = CreatureMood::Cruise;
@@ -198,7 +187,7 @@ impl WorldState {
                 7
             }
 
-            2 => {
+            Rite::Current => {
                 let diag = yaw + std::f32::consts::FRAC_PI_4;
                 let diag_dir = Vec2::new(diag.cos(), -diag.sin());
                 let stream_dir = if travel_dir.length_squared() > 0.04 {
@@ -208,7 +197,7 @@ impl WorldState {
                 };
                 self.current_center_xz = pos_xz;
                 self.current_dir = stream_dir;
-                self.current_strength = if opposite_axis == Some(2) { 1.15 } else { 1.0 };
+                self.current_strength = if resonant { 1.15 } else { 1.0 };
 
                 for side in [-1.0_f32, 1.0] {
                     let off = diag_dir * (side * 0.42);
@@ -243,7 +232,7 @@ impl WorldState {
                         c.vel.z += stream_dir.y * boost;
                         c.pulse = c.pulse.max(0.45);
                         if d > 3.2 && c.mood == CreatureMood::Cruise {
-                            c.die_affinity = (c.die_affinity + 0.04).min(1.0);
+                            c.floater_affinity = (c.floater_affinity + 0.04).min(1.0);
                         }
                         stirred = stirred.saturating_add(1);
                     }
@@ -251,7 +240,7 @@ impl WorldState {
                 stirred.max(2)
             }
 
-            3 => {
+            Rite::Rain => {
                 self.rain_center_xz = pos_xz;
                 self.rain_timer = RAIN_DURATION;
                 self.rain_drop_accum = 0.0;
@@ -294,7 +283,7 @@ impl WorldState {
                 reacted.max(3)
             }
 
-            4 => {
+            Rite::Hearth => {
                 self.hearth_center_xz = pos_xz;
                 self.hearth_glow = 1.0;
                 self.hearth_bubble_accum = 0.0;
@@ -303,7 +292,7 @@ impl WorldState {
 
                 // Warm existing native flora inside the lantern pool (never spawning new plants)
                 // and spark initial photosynthetic oxygen pearling along their fronds.
-                let bloom_boost = if opposite_axis == Some(3) { 0.65 } else { 0.42 };
+                let bloom_boost = if resonant { 0.65 } else { 0.42 };
                 let mut warmed = 0u8;
                 let mut pearling_spots: Vec<Vec2> = Vec::new();
                 for h in &mut self.habitats {
@@ -345,7 +334,7 @@ impl WorldState {
                 // Immediate rising thermal plume from the warmed bed / midwater beneath the portal,
                 // giving tactile warmth even over bare shoals, steep drop-offs, and murky troughs.
                 let plume_base_y = (bed_y(pos_xz) + 0.32).clamp(-3.10, -0.58);
-                let plume_count = if opposite_axis == Some(3) { 6 } else { 4 };
+                let plume_count = if resonant { 6 } else { 4 };
                 for i in 0..plume_count {
                     let a = yaw + (i as f32) * (std::f32::consts::TAU / plume_count as f32);
                     let rad = 0.24 + (i as f32) * 0.14;
@@ -359,7 +348,7 @@ impl WorldState {
 
                 // Shallow swimmers gather to bask in the warm updraft, while deep Lantern fish are
                 // drawn upward out of murky shelves toward the matching warm lantern cone.
-                let lantern_reach = if opposite_axis == Some(3) { 16.0 } else { 13.5 };
+                let lantern_reach = if resonant { 16.0 } else { 13.5 };
                 for c in &mut self.creatures {
                     if c.mood == CreatureMood::Feeding || c.mood == CreatureMood::Summoned {
                         continue;
@@ -367,32 +356,31 @@ impl WorldState {
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if c.kind == CreatureKind::Lantern && d < lantern_reach {
                         c.mood = CreatureMood::Basking;
-                        c.mood_timer = if opposite_axis == Some(3) { 8.4 } else { 6.6 };
-                        c.die_affinity = (c.die_affinity + 0.12).min(1.0);
+                        c.mood_timer = if resonant { 8.4 } else { 6.6 };
+                        c.floater_affinity = (c.floater_affinity + 0.12).min(1.0);
                         c.pulse = 1.0;
                         warmed = warmed.saturating_add(1);
                     } else if c.kind == CreatureKind::Leviathan && d < 10.5 {
-                        c.die_affinity = (c.die_affinity + 0.05).min(1.0);
+                        c.floater_affinity = (c.floater_affinity + 0.05).min(1.0);
                         c.pulse = c.pulse.max(0.60);
                     } else if d < 8.5 {
                         c.mood = CreatureMood::Basking;
-                        c.mood_timer = if opposite_axis == Some(3) { 7.5 } else { 5.8 };
-                        c.die_affinity = (c.die_affinity + 0.07).min(1.0);
+                        c.mood_timer = if resonant { 7.5 } else { 5.8 };
+                        c.floater_affinity = (c.floater_affinity + 0.07).min(1.0);
                         c.pulse = c.pulse.max(0.72);
                         warmed = warmed.saturating_add(1);
                     }
                 }
-                let awe_boost = if opposite_axis == Some(3) { 0.35 } else { 0.16 };
-                self.camera_awe = (self.camera_awe + awe_boost).min(1.0);
+                let awe_boost = if resonant { 0.35 } else { 0.16 };
+                self.awe = (self.awe + awe_boost).min(1.0);
                 warmed.max(1)
             }
 
-            5 => {
+            Rite::Window => {
                 self.clarity_center_xz = pos_xz;
                 self.clarity_window = 1.0;
                 self.calmness = (self.calmness + 0.55).min(1.0);
-                self.camera_awe =
-                    (self.camera_awe + if opposite_axis == Some(2) { 0.52 } else { 0.30 }).min(1.0);
+                self.awe = (self.awe + if resonant { 0.52 } else { 0.30 }).min(1.0);
                 self.spawn_pond_ripple(pos_xz, 0, 2.2, 2.1, 0.75);
 
                 let attr = attractor_flow(pos_xz, sim_time_sec);
@@ -418,7 +406,7 @@ impl WorldState {
                     }
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if d < 10.5 && c.mood != CreatureMood::Feeding {
-                        c.die_affinity = (c.die_affinity + 0.06).min(1.0);
+                        c.floater_affinity = (c.floater_affinity + 0.06).min(1.0);
                         c.pulse = c.pulse.max(0.55);
                         c.curiosity_cooldown *= 0.45;
                         if c.mood == CreatureMood::Cruise || c.mood == CreatureMood::Startled {
@@ -440,9 +428,9 @@ impl WorldState {
                 revealed.max(1)
             }
 
-            6 => {
+            Rite::DeepBell => {
                 self.spawn_pond_ripple(pos_xz, 2, POND_CALL_SPEED, POND_CALL_MAX_AGE, 1.25);
-                self.camera_awe = 1.0;
+                self.awe = 1.0;
 
                 let deep_y = (bed_y(pos_xz) + 0.65).clamp(-5.8, -1.65);
                 for _ in 0..7 {
@@ -453,14 +441,14 @@ impl WorldState {
                     self.spawn_bubble(Vec3::new(pos_xz.x + ox, y, pos_xz.y + oz), r);
                 }
 
-                let summon_r = if opposite_axis == Some(1) { 26.0 } else { 20.0 };
+                let summon_r = if resonant { 26.0 } else { 20.0 };
                 let mut summoned = 0u8;
                 for c in &mut self.creatures {
                     let d = Vec2::new(c.pos.x, c.pos.z).distance(pos_xz);
                     if c.kind == CreatureKind::Leviathan && d < summon_r {
                         c.mood = CreatureMood::Summoned;
                         c.mood_timer = 12.0;
-                        c.die_affinity = (c.die_affinity + 0.18).min(1.0);
+                        c.floater_affinity = (c.floater_affinity + 0.18).min(1.0);
                         c.pulse = 1.0;
                         summoned = summoned.saturating_add(1);
                     } else if (c.kind == CreatureKind::Turtle || c.kind == CreatureKind::Lantern)
@@ -469,20 +457,18 @@ impl WorldState {
                     {
                         c.mood = CreatureMood::Summoned;
                         c.mood_timer = 7.5;
-                        c.die_affinity = (c.die_affinity + 0.11).min(1.0);
+                        c.floater_affinity = (c.floater_affinity + 0.11).min(1.0);
                         c.pulse = 1.0;
                         summoned = summoned.saturating_add(1);
                     }
                 }
                 summoned.max(1)
             }
-
-            _ => 0,
         };
 
         // Illuminate nearby Sunken Relics & any passing Deep Drifter under Hearth (4), Mirror Window (5), or Deep Bell (6).
-        if matches!(face, 4..=6) {
-            let reveal_r = if face == 6 { 12.0 } else { 8.5 };
+        if matches!(rite, Rite::Hearth | Rite::Window | Rite::DeepBell) {
+            let reveal_r = if rite == Rite::DeepBell { 12.0 } else { 8.5 };
             for r in &mut self.relics {
                 let d = r.pos_xz.distance(pos_xz);
                 if d < reveal_r {
@@ -496,16 +482,16 @@ impl WorldState {
             }
         }
 
-        // Check whether settling on a relic's attuned face (or opposite-face harmony) awakens a dormant relic.
+        // Performing a relic's attuned rite nearby (or any resonant rite) awakens a dormant relic.
         let mut to_awaken: Vec<usize> = Vec::new();
         for (idx, r) in self.relics.iter().enumerate() {
             if r.awakened {
                 continue;
             }
             let d = r.pos_xz.distance(pos_xz);
-            let face_match = face == r.attuned_face && d < 3.85;
-            let harmony_match = opposite_axis.is_some() && d < 3.35;
-            if face_match || harmony_match {
+            let rite_match = rite == r.attuned_rite && d < 3.85;
+            let harmony_match = resonant && d < 3.35;
+            if rite_match || harmony_match {
                 to_awaken.push(idx);
             }
         }
@@ -513,11 +499,11 @@ impl WorldState {
             self.awaken_relic(idx, &mut events);
         }
 
-        events.push(WorldEvent::FaceSettled { face, effect_count });
+        events.push(PondEvent::RitePerformed { rite, effect_count });
         events
     }
 
-    pub(crate) fn awaken_relic(&mut self, idx: usize, events: &mut Vec<WorldEvent>) {
+    pub(crate) fn awaken_relic(&mut self, idx: usize, events: &mut Vec<PondEvent>) {
         let Some(relic) = self.relics.get_mut(idx) else {
             return;
         };
@@ -540,11 +526,11 @@ impl WorldState {
         }
         self.awakened_relic_count = self.awakened_relic_count.saturating_add(1);
         self.mystery_resonance = (self.mystery_resonance + 0.34).min(1.0);
-        self.camera_awe = (self.camera_awe + 0.68).min(1.0);
+        self.awe = (self.awe + 0.68).min(1.0);
         self.resonance_pulse = self.resonance_pulse.max(0.85);
         self.behavior_dirty = true;
 
-        events.push(WorldEvent::RelicAwakened {
+        events.push(PondEvent::RelicAwakened {
             total_awakened: self.awakened_relic_count,
         });
 
@@ -588,7 +574,7 @@ impl WorldState {
             let d = Vec2::new(c.pos.x, c.pos.z).distance(spot);
             if d < 12.0 {
                 c.pulse = 1.0;
-                c.die_affinity = (c.die_affinity + 0.10).min(1.0);
+                c.floater_affinity = (c.floater_affinity + 0.10).min(1.0);
             }
         }
     }

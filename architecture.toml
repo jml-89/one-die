@@ -26,21 +26,27 @@ external = ["glam"]
 # --- Bounded contexts (never depend on each other) -----------------------------------------
 [crates.one-die-die]
 layer = "domain"
-summary = "Rigid-body die physics, faces, toss/impact/settle, water-skin tap waves."
+summary = "Rigid-body die physics, faces, toss/impact/settle."
 internal = ["one-die-kernel", "one-die-terrain"]
 external = ["glam"]
 
 [crates.one-die-pond]
 layer = "domain"
-summary = "Pond ecology and portal/mystery rules beneath the water-skin."
+summary = "Pond ecology, rites, and mystery beneath the water-skin."
 internal = ["one-die-kernel", "one-die-terrain"]
 external = ["glam"]
 
-# --- Application façade: the only crate allowed to mediate die <-> pond ---------------------
+[crates.one-die-surface]
+layer = "domain"
+summary = "Water-skin between die and pond: taps, travelling tap waves, ink ripples."
+internal = []
+external = ["glam"]
+
+# --- Application façade: the only crate allowed to mediate die <-> surface <-> pond ---------
 [crates.one-die-sim]
 layer = "domain"
-summary = "Simulation session: commands, tick orchestration, events, snapshots."
-internal = ["one-die-kernel", "one-die-terrain", "one-die-die", "one-die-pond"]
+summary = "Simulation session: commands, tick orchestration, the portal rule, events, snapshots."
+internal = ["one-die-kernel", "one-die-terrain", "one-die-die", "one-die-surface", "one-die-pond"]
 external = ["glam"]
 
 # --- Pure presentation contexts (see the domain only through `one-die-sim`) ------------------

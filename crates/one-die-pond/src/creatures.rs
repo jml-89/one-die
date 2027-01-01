@@ -4,10 +4,10 @@ use glam::{Vec2, Vec3};
 use one_die_terrain::bed_y;
 
 use crate::entities::{CreatureKind, CreatureMood, PondCreature, SteeringIntent, MAX_CREATURES};
-use crate::events::WorldEvent;
-use crate::state::{wrap_angle, WorldState};
+use crate::events::PondEvent;
+use crate::state::{wrap_angle, PondState};
 
-impl WorldState {
+impl PondState {
     #[expect(
         clippy::too_many_lines,
         reason = "60 Hz creature locomotion, pellet consumption, under-surface nudges, and ambient bubbles"
@@ -15,10 +15,10 @@ impl WorldState {
     pub(crate) fn integrate_creatures(
         &mut self,
         dt: f32,
-        die_xz: Vec2,
-        die_is_resting: bool,
+        floater_xz: Vec2,
+        floater_is_resting: bool,
         sim_time_sec: f32,
-        events: &mut Vec<WorldEvent>,
+        events: &mut Vec<PondEvent>,
     ) {
         let mut new_bubbles: Vec<(Vec3, f32)> = Vec::new();
         let mut new_ripples: Vec<(Vec2, u8, f32, f32, f32)> = Vec::new();
@@ -41,12 +41,12 @@ impl WorldState {
                 c.curiosity_elapsed = 0.0;
             }
 
-            // Gently relax die_affinity toward a calm native baseline over time so creatures
+            // Gently relax floater_affinity toward a calm native baseline over time so creatures
             // don't stay permanently glued to the die after a few rolls.
-            if c.die_affinity > 0.22 {
-                let d2 = Vec2::new(c.pos.x, c.pos.z).distance_squared(die_xz);
+            if c.floater_affinity > 0.22 {
+                let d2 = Vec2::new(c.pos.x, c.pos.z).distance_squared(floater_xz);
                 let decay_rate = if d2 > 36.0 { 0.008 } else { 0.0035 };
-                c.die_affinity = (c.die_affinity - decay_rate * dt).max(0.22);
+                c.floater_affinity = (c.floater_affinity - decay_rate * dt).max(0.22);
             }
 
             // Follow latest 15 Hz steering intent smoothly at 60 Hz.
@@ -69,7 +69,7 @@ impl WorldState {
                             self.pellets[p_idx].active = false;
                             c.meals_eaten = c.meals_eaten.saturating_add(1);
                             c.growth = (c.growth + 0.085).min(1.48);
-                            c.die_affinity = (c.die_affinity + 0.14).min(1.0);
+                            c.floater_affinity = (c.floater_affinity + 0.14).min(1.0);
                             c.pulse = 1.0;
                             c.mood = CreatureMood::HappyWiggle;
                             c.mood_timer = 0.65;
@@ -80,13 +80,10 @@ impl WorldState {
                             new_bubbles.push((p_pos + Vec3::new(0.05, 0.02, 0.0), 0.058));
                             new_bubbles.push((p_pos + Vec3::new(-0.06, -0.02, 0.05), 0.042));
 
-                            if self.eat_audio_cooldown <= 0.0 {
-                                self.eat_audio_cooldown = 0.095;
-                                events.push(WorldEvent::FoodEaten {
-                                    kind: c.kind,
-                                    meals_eaten: c.meals_eaten,
-                                });
-                            }
+                            events.push(PondEvent::FoodEaten {
+                                kind: c.kind,
+                                meals_eaten: c.meals_eaten,
+                            });
                         }
                     }
                 }
@@ -138,8 +135,8 @@ impl WorldState {
             c.swim_phase += dt * phase_rate * wiggle_boost;
 
             // Two-way portal touch: creatures brushing beneath the resting die gently rock it.
-            if die_is_resting && c.nudge_cooldown <= 0.0 {
-                let d_now = c_xz.distance(die_xz);
+            if floater_is_resting && c.nudge_cooldown <= 0.0 {
+                let d_now = c_xz.distance(floater_xz);
                 let (nudge_r, nudge_y_min, strength) = match c.kind {
                     CreatureKind::Leviathan => (1.45, -1.12, 1.0),
                     CreatureKind::Turtle => (0.85, -0.52, 0.58),
@@ -153,7 +150,7 @@ impl WorldState {
                     } else {
                         3.6
                     };
-                    let off = (c_xz - die_xz).normalize_or_zero();
+                    let off = (c_xz - floater_xz).normalize_or_zero();
                     pending_nudges.push((off, strength, c.kind == CreatureKind::Leviathan));
                     new_ripples.push((c_xz, 0, 1.85, 0.85, 0.48 * strength));
 
@@ -210,10 +207,7 @@ impl WorldState {
         for (off_dir, strength, is_leviathan) in pending_nudges {
             self.under_nudge_vel_y += 0.22 * strength;
             self.under_nudge_tilt_vel += Vec2::new(-off_dir.x, -off_dir.y) * (0.42 * strength);
-            if self.under_nudge_audio_cooldown <= 0.0 {
-                self.under_nudge_audio_cooldown = 1.1;
-                events.push(WorldEvent::UnderSurfaceNudge { is_leviathan });
-            }
+            events.push(PondEvent::UnderSurfaceNudge { is_leviathan });
         }
 
         for (bpos, br) in new_bubbles {
@@ -246,7 +240,7 @@ impl WorldState {
                 .enumerate()
                 .filter(|(_, c)| {
                     (c.kind != CreatureKind::Leviathan || kind == CreatureKind::Leviathan)
-                        && c.die_affinity < 0.72
+                        && c.floater_affinity < 0.72
                 })
                 .max_by(|(_, a), (_, b)| {
                     let da = Vec2::new(a.pos.x, a.pos.z).distance_squared(pos_xz);
@@ -298,7 +292,7 @@ impl WorldState {
             mood_timer: 0.0,
             wander_seed,
             preferred_depth,
-            die_affinity: 0.30,
+            floater_affinity: 0.30,
             color_variant,
             startle_cooldown: 0.6,
             nudge_cooldown: 1.8,

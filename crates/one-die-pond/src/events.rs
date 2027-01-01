@@ -1,19 +1,23 @@
 //! Events the pond publishes to the rest of the simulation.
 
 use crate::entities::CreatureKind;
+use crate::rite::Rite;
 
 /// Pond ecosystem & portal events emitted for presentation and audio synthesis.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum WorldEvent {
-    FaceSettled {
-        face: u8,
+pub enum PondEvent {
+    /// A rite called for through the portal has been performed.
+    RitePerformed {
+        rite: Rite,
         /// Context-sensitive count (e.g. pellets dropped, bloomed habitats, echoed/stirred neighbors).
         effect_count: u8,
     },
+    /// A creature ate a pellet. Emitted for every meal; listeners throttle as they see fit.
     FoodEaten {
         kind: CreatureKind,
         meals_eaten: u8,
     },
+    /// A surface impact startled `count` creatures.
     CreatureStartled {
         count: u8,
     },
@@ -24,23 +28,18 @@ pub enum WorldEvent {
     RainDrop {
         pitch_norm: f32,
     },
-    /// Emitted when rolling the opposite face (`prev + face == 7`) sparks cross-portal harmony:
-    /// `axis`: `1` = Offering<->Deep Bell (`1<->6`), `2` = Current<->Window (`2<->5`),
-    /// `3` = Rain<->Hearth (`3<->4`).
-    PortalResonance {
-        axis: u8,
-    },
-    /// Emitted when a curious creature or rising Leviathan gently brushes the underside of the resting die.
+    /// Emitted every time a curious creature or rising Leviathan brushes the underside of the
+    /// resting floater, which can be many times a second while it lingers.
     UnderSurfaceNudge {
         is_leviathan: bool,
     },
     /// Emitted when the player lets the die rest calmly inside a Spiral Basin's Quiet Eye.
     BasinAwakened,
-    /// Emitted when Face-6's Deep Bell sonar sweeps across a Sunken Relic and receives a hollow stone chime reply.
+    /// Emitted when the Deep Bell sonar sweeps across a Sunken Relic and receives a hollow stone chime reply.
     RelicSonarReply {
-        attuned_face: u8,
+        attuned_rite: Rite,
     },
-    /// Emitted when a dormant Sunken Relic awakens through die harmony or calm vigil.
+    /// Emitted when a dormant Sunken Relic awakens through portal harmony or calm vigil.
     RelicAwakened {
         total_awakened: u8,
     },

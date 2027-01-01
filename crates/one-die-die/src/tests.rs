@@ -36,7 +36,7 @@ fn roll_settles_cleanly_on_valid_face_and_never_tunnels() {
                 sim_time_sec: (tick as f32) * PHYSICS_DT,
                 ..WaterSkinEnv::default()
             };
-            let outcome = die.step_fixed(PHYSICS_DT, env);
+            let outcome = die.step_fixed(PHYSICS_DT, env, &[]);
             total_impacts += outcome.impacts.len();
             assert!(
                 die.position.y >= DIE_HALF_SIZE - 0.05,
@@ -68,22 +68,28 @@ fn roll_settles_cleanly_on_valid_face_and_never_tunnels() {
 #[test]
 fn direct_die_taps_vary_by_hit_zone() {
     let mut center_die = DiePhysics::with_seed(101);
-    let center_fb = center_die.tap_die(
-        center_die.position + Vec3::new(0.0, DIE_HALF_SIZE, 0.0),
-        Vec3::Y,
-    );
+    let center_fb = center_die
+        .tap_die(
+            center_die.position + Vec3::new(0.0, DIE_HALF_SIZE, 0.0),
+            Vec3::Y,
+        )
+        .feedback;
 
     let mut corner_die = DiePhysics::with_seed(101);
-    let corner_fb = corner_die.tap_die(
-        corner_die.position + Vec3::new(0.45, DIE_HALF_SIZE, 0.45),
-        Vec3::Y,
-    );
+    let corner_fb = corner_die
+        .tap_die(
+            corner_die.position + Vec3::new(0.45, DIE_HALF_SIZE, 0.45),
+            Vec3::Y,
+        )
+        .feedback;
 
     let mut side_die = DiePhysics::with_seed(101);
-    let side_fb = side_die.tap_die(
-        side_die.position + Vec3::new(DIE_HALF_SIZE, 0.0, 0.38),
-        Vec3::X,
-    );
+    let side_fb = side_die
+        .tap_die(
+            side_die.position + Vec3::new(DIE_HALF_SIZE, 0.0, 0.38),
+            Vec3::X,
+        )
+        .feedback;
 
     let center_horiz = Vec2::new(center_die.velocity.x, center_die.velocity.z).length();
     let corner_horiz = Vec2::new(corner_die.velocity.x, corner_die.velocity.z).length();
@@ -97,42 +103,29 @@ fn direct_die_taps_vary_by_hit_zone() {
 }
 
 #[test]
-fn table_tap_wave_travels_then_rolls_die_away() {
+fn wave_strike_rolls_resting_die_away_from_its_origin() {
     let mut die = DiePhysics::with_seed(2026);
-    let tap_origin = Vec2::new(-2.0, 0.0);
-    die.tap_table(tap_origin);
     assert!(die.is_resting);
+    let mut tick = 1u64;
 
-    let mut tick = 0u64;
-    for _ in 0..10 {
-        tick += 1;
-        let ev = die.step_fixed(
-            PHYSICS_DT,
-            WaterSkinEnv {
-                sim_time_sec: (tick as f32) * PHYSICS_DT,
-                ..WaterSkinEnv::default()
-            },
-        );
-        assert_eq!(ev.wave_tosses, []);
-        assert!(die.is_resting);
-    }
-
-    let mut wave_hit = false;
-    for _ in 0..80 {
-        tick += 1;
-        let ev = die.step_fixed(
-            PHYSICS_DT,
-            WaterSkinEnv {
-                sim_time_sec: (tick as f32) * PHYSICS_DT,
-                ..WaterSkinEnv::default()
-            },
-        );
-        if !ev.wave_tosses.is_empty() {
-            wave_hit = true;
-            break;
-        }
-    }
-    assert!(wave_hit, "table wave should arrive and launch the die");
+    let strike = WaveStrike {
+        origin_xz: Vec2::new(-2.0, 0.0),
+        strength: 1.0,
+    };
+    let ev = die.step_fixed(
+        PHYSICS_DT,
+        WaterSkinEnv {
+            sim_time_sec: PHYSICS_DT,
+            ..WaterSkinEnv::default()
+        },
+        &[strike],
+    );
+    assert_eq!(ev.wave_tosses.len(), 1, "each strike launches the die once");
+    assert_eq!(ev.splashes.len(), 1, "the launch marks the water-skin");
+    assert!(
+        ev.splashes[0].pos_xz.x < 0.0,
+        "marked on the side the wave came from"
+    );
     assert!(!die.is_resting);
     assert!(die.velocity.x > 1.5);
 
@@ -144,6 +137,7 @@ fn table_tap_wave_travels_then_rolls_die_away() {
                 sim_time_sec: (tick as f32) * PHYSICS_DT,
                 ..WaterSkinEnv::default()
             },
+            &[],
         );
         if die.is_resting {
             break;
