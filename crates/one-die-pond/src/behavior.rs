@@ -18,7 +18,8 @@ impl PondState {
         clippy::too_many_lines,
         reason = "creature AI mood state machine, neighbor boids, and terrain-sensing pass"
     )]
-    pub fn step_behavior(&mut self, floater: Floater, sim_time_sec: f32) {
+    #[must_use]
+    pub fn step_behavior(mut self, floater: Floater, sim_time_sec: f32) -> Self {
         let floater_is_resting = floater.resting;
         let floater_speed = floater.speed;
         let floater_xz = floater.xz();
@@ -29,7 +30,7 @@ impl PondState {
 
         let count = self.creatures.len();
         if count == 0 {
-            return;
+            return self;
         }
 
         let mut snap_pos = [Vec3::ZERO; MAX_CREATURES];
@@ -760,5 +761,6 @@ impl PondState {
                 target_pellet,
             };
         }
+        self
     }
 }

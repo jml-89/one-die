@@ -163,6 +163,15 @@ name = "one-die-sim"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "one-die-kernel",
+ "one-die-sim-core",
+]
+
+[[package]]
+name = "one-die-sim-core"
+version = "0.1.0"
+dependencies = [
+ "glam",
  "one-die-die",
  "one-die-kernel",
  "one-die-pond",

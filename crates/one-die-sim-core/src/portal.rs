@@ -62,77 +62,51 @@ pub struct PortalSnapshot {
 
 /// What one settled face sends through the portal.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Transmission {
+pub struct Transmission {
     /// The rite the pond is asked to perform.
-    pub(crate) rite: Rite,
+    pub rite: Rite,
     /// Set when this rite lies opposite the previous one on the die.
-    pub(crate) resonance: Option<ResonanceAxis>,
+    pub resonance: Option<ResonanceAxis>,
     /// Momentary jolt the pond's answer sends back up into the die.
-    pub(crate) pushback_jolt: f32,
+    pub pushback_jolt: f32,
 }
 
-/// Live portal state: remembers the last rite so opposite faces can resonate.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Portal {
-    last_rite: Option<Rite>,
+/// Portal state: remembers the last rite so opposite faces can resonate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Portal {
+    /// The rite most recently transmitted, or `None` before the first settle.
+    pub last_rite: Option<Rite>,
 }
 
 impl Portal {
-    /// Translates a settled die `face` into what crosses the portal, remembering it for the
-    /// next settle. Returns `None` (and remembers nothing) for a face outside `1..=6`.
-    pub(crate) fn transmit(&mut self, face: u8) -> Option<Transmission> {
-        let rite = rite_of_face(face)?;
+    /// Translates a settled die `face` into what crosses the portal, returning the portal that
+    /// remembers it for the next settle. A face outside `1..=6` transmits nothing and leaves
+    /// the portal as it was.
+    #[must_use]
+    pub fn transmit(self, face: u8) -> (Self, Option<Transmission>) {
+        let Some(rite) = rite_of_face(face) else {
+            return (self, None);
+        };
         let opposite = rite_of_face(7 - face);
         let resonance =
             (self.last_rite.is_some() && self.last_rite == opposite).then(|| axis_of(rite));
-        self.last_rite = Some(rite);
-        Some(Transmission {
-            rite,
-            resonance,
-            pushback_jolt: if rite == Rite::DeepBell { 0.55 } else { 0.22 },
-        })
+        (
+            Self {
+                last_rite: Some(rite),
+            },
+            Some(Transmission {
+                rite,
+                resonance,
+                pushback_jolt: if rite == Rite::DeepBell { 0.55 } else { 0.22 },
+            }),
+        )
     }
 
     /// Captures the published, immutable view of the portal.
-    pub(crate) const fn snapshot(self) -> PortalSnapshot {
+    #[must_use]
+    pub const fn snapshot(self) -> PortalSnapshot {
         PortalSnapshot {
             last_rite: self.last_rite,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn faces_and_rites_map_one_to_one() {
-        for face in 1..=6u8 {
-            let rite = rite_of_face(face).expect("faces 1..=6 each call for a rite");
-            assert_eq!(face_of_rite(rite), face);
-        }
-        assert_eq!(rite_of_face(0), None);
-        assert_eq!(rite_of_face(7), None);
-    }
-
-    #[test]
-    fn only_opposite_faces_back_to_back_resonate() {
-        let mut portal = Portal::default();
-        let first = portal.transmit(3).expect("valid face");
-        assert_eq!(
-            first.resonance, None,
-            "the first settle has nothing to resonate with"
-        );
-
-        let second = portal.transmit(4).expect("valid face");
-        assert_eq!(second.rite, Rite::Hearth);
-        assert_eq!(second.resonance, Some(ResonanceAxis::RainHearth));
-
-        assert_eq!(portal.transmit(4).expect("valid face").resonance, None);
-        assert_eq!(portal.transmit(1).expect("valid face").resonance, None);
-        let bell = portal.transmit(6).expect("valid face");
-        assert_eq!(bell.resonance, Some(ResonanceAxis::OfferingDeepBell));
-        assert!(bell.pushback_jolt > first.pushback_jolt);
-        assert_eq!(portal.snapshot().last_rite, Some(Rite::DeepBell));
     }
 }

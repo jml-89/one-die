@@ -17,7 +17,8 @@ impl PondState {
         clippy::too_many_lines,
         reason = "dispatches water-skin impact impulses across ripples, flora, props, relics, motes, and startled creatures"
     )]
-    pub fn on_surface_impact(&mut self, impact_pos: Vec3, intensity: f32) -> Vec<PondEvent> {
+    #[must_use]
+    pub fn on_surface_impact(mut self, impact_pos: Vec3, intensity: f32) -> (Self, Vec<PondEvent>) {
         let mut events = Vec::new();
         let hit_xz = Vec2::new(impact_pos.x, impact_pos.z);
 
@@ -130,7 +131,7 @@ impl PondState {
             events.push(PondEvent::CreatureStartled { count: startled });
         }
 
-        events
+        (self, events)
     }
 
     /// Performs `call.rite` through the floater resting at `call.at`.
@@ -138,7 +139,8 @@ impl PondState {
         clippy::too_many_lines,
         reason = "six-rite dispatcher, each with a resonant variant"
     )]
-    pub fn perform_rite(&mut self, call: RiteCall, sim_time_sec: f32) -> Vec<PondEvent> {
+    #[must_use]
+    pub fn perform_rite(mut self, call: RiteCall, sim_time_sec: f32) -> (Self, Vec<PondEvent>) {
         let RiteCall {
             rite,
             resonant,
@@ -500,7 +502,7 @@ impl PondState {
         }
 
         events.push(PondEvent::RitePerformed { rite, effect_count });
-        events
+        (self, events)
     }
 
     pub(crate) fn awaken_relic(&mut self, idx: usize, events: &mut Vec<PondEvent>) {

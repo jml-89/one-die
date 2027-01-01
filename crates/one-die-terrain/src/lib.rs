@@ -41,7 +41,7 @@ impl SpiralBasin {
 }
 
 /// Sampled push-and-pull weird attractor field at a horizontal point on or beneath the water-skin.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AttractorSample {
     /// Nearest Spiral Basin influencing this location.
     pub basin: SpiralBasin,

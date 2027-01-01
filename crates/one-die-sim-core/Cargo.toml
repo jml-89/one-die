@@ -1,0 +1,18 @@
+[package]
+name = "one-die-sim-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Pure simulation core for one-die: a world value, and the step that mediates die, water-skin and pond."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+one-die-kernel = { path = "../one-die-kernel" }
+one-die-terrain = { path = "../one-die-terrain" }
+one-die-die = { path = "../one-die-die" }
+one-die-pond = { path = "../one-die-pond" }
+one-die-surface = { path = "../one-die-surface" }
+
+[lints]
+workspace = true

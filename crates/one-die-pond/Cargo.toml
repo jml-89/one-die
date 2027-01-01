@@ -8,10 +8,8 @@ repository.workspace = true
 
 [dependencies]
 glam = { workspace = true }
-one-die-terrain = { path = "../one-die-terrain" }
-
-[dev-dependencies]
 one-die-kernel = { path = "../one-die-kernel" }
+one-die-terrain = { path = "../one-die-terrain" }
 
 [lints]
 workspace = true

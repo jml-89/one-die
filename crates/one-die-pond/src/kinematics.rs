@@ -18,13 +18,14 @@ impl PondState {
         clippy::too_many_lines,
         reason = "60 Hz fixed pond kinematics pass coordinating fields, flora, ripples, locomotion, and bubbles"
     )]
+    #[must_use]
     pub fn step_kinematics(
-        &mut self,
+        mut self,
         dt: f32,
         floater: Floater,
         sim_time_sec: f32,
         passing_waves: &[PassingWave],
-    ) -> Vec<PondEvent> {
+    ) -> (Self, Vec<PondEvent>) {
         let mut events = Vec::new();
         let floater_is_resting = floater.resting;
         let floater_xz = floater.xz();
@@ -515,6 +516,6 @@ impl PondState {
         // 7. Advance the unseen abyssal Deep Drifter gliding slowly across the deep lakebed.
         self.step_deep_drifter(dt, floater_xz, floater_is_resting, &mut events);
 
-        events
+        (self, events)
     }
 }
