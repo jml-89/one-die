@@ -19,7 +19,7 @@ external = ["num-traits"]
 
 [crates.one-die-terrain]
 layer = "domain"
-summary = "Stateless pond medium: bed, basins, biomes, water-skin surface and flow fields."
+summary = "Stateless pond medium: bed, basins, biomes and the flow the basins stir."
 internal = []
 external = ["glam", "num-traits"]
 
@@ -38,9 +38,9 @@ external = ["glam", "num-traits"]
 
 [crates.one-die-surface]
 layer = "domain"
-summary = "Water-skin between die and pond: taps, travelling tap waves, ink ripples."
+summary = "Water-skin between die and pond: its swell, taps, travelling tap waves, ink ripples."
 internal = []
-external = ["glam"]
+external = ["glam", "num-traits"]
 
 # --- Mediator: the only crates allowed to relate die <-> surface <-> pond ---------------------
 [crates.one-die-sim-core]
