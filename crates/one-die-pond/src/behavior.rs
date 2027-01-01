@@ -12,7 +12,7 @@ impl WorldState {
     /// **15 Hz Ecology & AI Behavior Pass:**
     /// Hydrates/retires regional ecology, evaluates creature mood transitions, nearest-pellet targets,
     /// `O(N^2)` separation/boids/Leviathan-parting, drop-off cliff sensing, and writes each creature's
-    /// [`SteeringIntent`] to be followed smoothly by [`Self::step_kinematics`].
+    /// per-creature steering intent to be followed smoothly by [`Self::step_kinematics`].
     #[expect(
         clippy::too_many_lines,
         reason = "creature AI mood state machine, neighbor boids, and terrain-sensing pass"

@@ -5,9 +5,7 @@
 
 use std::fmt;
 
-use one_die_presentation::{
-    AudioCommand, FilterKind, PitchSweepSpec, ToneSpec, WaterSwishSpec, Waveform,
-};
+use one_die_sound::{AudioCommand, FilterKind, PitchSweepSpec, ToneSpec, WaterSwishSpec, Waveform};
 use web_sys::{AudioContext, BiquadFilterType, OscillatorType};
 
 /// Thin `web_sys::AudioContext` executor for procedural foley batches.

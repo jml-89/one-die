@@ -15,18 +15,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def load_metadata() -> dict:
-    out = subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--locked"],
+def cargo_metadata(*extra: str) -> dict | None:
+    proc = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", *extra],
         cwd=ROOT,
-        check=True,
         capture_output=True,
         text=True,
-    ).stdout
-    return json.loads(out)
+    )
+    if proc.returncode != 0:
+        print(proc.stderr, file=sys.stderr)
+        return None
+    return json.loads(proc.stdout)
 
 
-def check_graph(policy: dict, meta: dict, errors: list[str]) -> None:
+def check_graph(policy: dict, meta: dict, resolved: dict | None, errors: list[str]) -> None:
     declared: dict = policy["crates"]
     layers: dict = policy["layers"]
     members = set(meta["workspace_members"])
@@ -69,21 +71,31 @@ def check_graph(policy: dict, meta: dict, errors: list[str]) -> None:
 
     # Transitive purity: walk the resolved graph from every pure crate.
     purity = policy["purity"]
+    pure = {n for n, r in declared.items() if r["layer"] in purity["layers"]}
+    defaults = {packages[i]["name"] for i in meta["workspace_default_members"]}
+    for name in sorted(pure - defaults):
+        errors.append(f"{name}: pure crate missing from workspace default-members (untested)")
+    for name in sorted(defaults - pure):
+        errors.append(f"{name}: browser crate listed in workspace default-members")
     forbidden = set(purity["forbidden"])
-    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-    for name, rule in sorted(declared.items()):
-        pkg = workspace.get(name)
-        if pkg is None or rule["layer"] not in purity["layers"]:
-            continue
+    if resolved is None:
+        errors.append(
+            "could not resolve the dependency graph with --locked (see cargo output above);"
+            " update Cargo.lock so transitive purity can be checked"
+        )
+        return
+    resolved_names = {p["id"]: p["name"] for p in resolved["packages"]}
+    nodes = {n["id"]: n for n in resolved["resolve"]["nodes"]}
+    for name in sorted(pure & set(workspace)):
         seen: set[str] = set()
-        stack = [pkg["id"]]
+        stack = [workspace[name]["id"]]
         while stack:
             pid = stack.pop()
             if pid in seen:
                 continue
             seen.add(pid)
             stack.extend(nodes[pid]["dependencies"])
-        for hit in sorted({packages[i]["name"] for i in seen} & forbidden):
+        for hit in sorted({resolved_names[i] for i in seen} & forbidden):
             errors.append(f"{name}: pure crate transitively depends on forbidden '{hit}'")
 
 
@@ -122,7 +134,12 @@ def main() -> int:
     with (ROOT / "architecture.toml").open("rb") as handle:
         policy = tomllib.load(handle)
     errors: list[str] = []
-    check_graph(policy, load_metadata(), errors)
+    # Direct edges come from the manifests alone, so a new edge is reported even before
+    # Cargo.lock is regenerated; transitive purity needs the locked resolution.
+    manifests = cargo_metadata("--no-deps")
+    if manifests is None:
+        return 1
+    check_graph(policy, manifests, cargo_metadata("--locked"), errors)
     check_file_sizes(policy, errors)
     if errors:
         print(f"architecture check failed ({len(errors)} violation(s)):", file=sys.stderr)

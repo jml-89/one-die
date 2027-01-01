@@ -28,8 +28,7 @@ web-sys = { workspace = true, features = [
     "console",
 ] }
 
-one-die-sim = { path = "../one-die-sim" }
-one-die-presentation = { path = "../one-die-presentation" }
+one-die-app = { path = "../one-die-app" }
 one-die-render-webgl = { path = "../one-die-render-webgl" }
 one-die-audio-webaudio = { path = "../one-die-audio-webaudio" }
 

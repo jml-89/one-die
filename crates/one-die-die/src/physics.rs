@@ -355,7 +355,7 @@ impl DiePhysics {
         }
     }
 
-    /// Advances rigid-body physics by one deterministic fixed timestep `dt` (typically [`crate::time::PHYSICS_DT`])
+    /// Advances rigid-body physics by one deterministic fixed timestep `dt` (typically [`one_die_kernel::time::PHYSICS_DT`])
     /// using fixed [`PHYSICS_SUBSTEPS`] (`360 Hz` internal solver) against `env`.
     #[expect(
         clippy::too_many_lines,

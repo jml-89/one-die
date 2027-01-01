@@ -1,0 +1,17 @@
+[package]
+name = "one-die-app"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Headless application loop for one-die: inputs in, render frames and audio commands out."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+one-die-sim = { path = "../one-die-sim" }
+one-die-view = { path = "../one-die-view" }
+one-die-scene = { path = "../one-die-scene" }
+one-die-sound = { path = "../one-die-sound" }
+
+[lints]
+workspace = true

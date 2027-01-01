@@ -4,17 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-# Pure-Rust crates (no browser dependencies) tested and linted natively. These are exactly the
-# workspace `default-members`; scripts/check_arch.py keeps that list honest.
-PURE_CRATES=(
-  -p one-die-kernel
-  -p one-die-terrain
-  -p one-die-die
-  -p one-die-pond
-  -p one-die-sim
-  -p one-die-presentation
-)
-
+# The pure-Rust crates (no browser dependencies) are exactly the workspace `default-members`,
+# so plain `cargo test` / `cargo clippy` target them; scripts/check_arch.py keeps that list
+# equal to the pure layers declared in architecture.toml.
 usage() {
   cat <<'EOF'
 Usage: ./scripts/ci.sh [command ...]
@@ -132,12 +124,12 @@ run_fmt_check() {
 
 run_test() {
   step "Running unit tests (pure-Rust crates)"
-  cargo test --locked "${PURE_CRATES[@]}"
+  cargo test --locked
 }
 
 run_clippy_native() {
   step "Running Clippy (native: pure-Rust crates)"
-  cargo clippy --locked "${PURE_CRATES[@]}" --all-targets --all-features -- -D warnings
+  cargo clippy --locked --all-targets --all-features -- -D warnings
 }
 
 run_clippy_wasm() {
@@ -149,7 +141,7 @@ run_clippy_wasm() {
 run_doc() {
   require_wasm_target
   step "Checking rustdoc (native pure crates & wasm32 full workspace)"
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked "${PURE_CRATES[@]}" --no-deps --document-private-items
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
   RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items --target wasm32-unknown-unknown
 }
 

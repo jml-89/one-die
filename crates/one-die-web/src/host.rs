@@ -1,41 +1,26 @@
-//! Wasm-world Anti-Corruption Layer: DOM lifecycle, input queuing, monotonic host clock,
-//! browser crypto seeding, and composition of sim, presentation, WebGL2, and Web Audio.
+//! Wasm-world Anti-Corruption Layer: DOM lifecycle, input capture, monotonic host clock,
+//! browser crypto seeding, and wiring of the headless [`App`] to WebGL2 and Web Audio.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 use glam::Vec2;
+use one_die_app::{App, HostInput};
 use one_die_audio_webaudio::WebAudioPlayer;
-use one_die_presentation::{AudioPlanner, DieCamera, SceneExtractor};
 use one_die_render_webgl::RisographRenderer;
-use one_die_sim::{FixedStepDriver, RenderAlpha, SimCommand, Simulation};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{
     console, HtmlCanvasElement, KeyboardEvent, PointerEvent, WebGl2RenderingContext, Window,
 };
 
-/// Normalized host input queued inside DOM callbacks and drained deterministically on the frame tick.
-#[derive(Clone, Copy, Debug)]
-enum HostInput {
-    PointerTap { ndc: Vec2 },
-    KeyboardRoll,
-}
-
 struct HostApp {
     window: Window,
     canvas: HtmlCanvasElement,
-    sim: Simulation,
-    step_driver: FixedStepDriver,
-    camera: DieCamera,
-    audio_planner: AudioPlanner,
+    app: App,
     audio_player: WebAudioPlayer,
     renderer: RisographRenderer,
-    input_queue: VecDeque<HostInput>,
     last_time_ms: Option<f64>,
-    last_alpha: RenderAlpha,
-    presentation_time_sec: f64,
 }
 
 fn host_seed() -> u64 {
@@ -83,31 +68,7 @@ impl HostApp {
     fn enqueue_input(&mut self, input: HostInput) {
         // Wake Web Audio immediately inside the synchronous browser user-gesture callback.
         self.audio_player.unlock();
-        self.input_queue.push_back(input);
-    }
-
-    fn drain_inputs_into_sim(&mut self) {
-        if self.input_queue.is_empty() {
-            return;
-        }
-        let aspect = self.aspect_ratio();
-        let die_pose = SceneExtractor::interpolated_die_pose(
-            self.sim.prev_snapshot(),
-            self.sim.curr_snapshot(),
-            self.last_alpha,
-        );
-        while let Some(input) = self.input_queue.pop_front() {
-            let cmd = match input {
-                HostInput::PointerTap { ndc } => {
-                    self.camera
-                        .tap_to_command(ndc, aspect, die_pose.position, die_pose.orientation)
-                }
-                HostInput::KeyboardRoll => SimCommand::Roll {
-                    tap_world_dir: None,
-                },
-            };
-            self.sim.enqueue(cmd);
-        }
+        self.app.push_input(input);
     }
 
     fn frame(&mut self, now_ms: f64) {
@@ -123,36 +84,12 @@ impl HostApp {
         });
         self.last_time_ms = Some(now_ms);
 
-        // Translate queued browser inputs into world-space domain commands before stepping sim.
-        self.drain_inputs_into_sim();
+        // The pure application turns inputs + time into plain render and audio data...
+        let out = self.app.frame(raw_dt_sec, self.aspect_ratio());
 
-        // Advance simulation on the deterministic multi-rate fixed clock (120 / 60 / 15 Hz).
-        let step = self.sim.step_realtime(&mut self.step_driver, raw_dt_sec);
-        self.last_alpha = step.alpha;
-        self.presentation_time_sec += step.clamped_dt_sec;
-
-        // Dispatch domain events through the pure audio planner into Web Audio.
-        let audio_cmds = self.audio_planner.plan_events(&step.events);
-        self.audio_player.play_batch(&audio_cmds);
-
-        // Update cinema camera using the sanitized host frame delta.
-        self.camera.update(
-            &self.sim.curr_snapshot().die,
-            Some(&self.sim.curr_snapshot().world),
-            step.clamped_dt_sec,
-        );
-
-        // Extract an interpolated backend-agnostic RenderFrame and submit to WebGL2.
-        let aspect = self.aspect_ratio();
-        let frame = SceneExtractor::extract(
-            self.sim.prev_snapshot(),
-            self.sim.curr_snapshot(),
-            step.alpha,
-            &self.camera,
-            aspect,
-            self.presentation_time_sec,
-        );
-        self.renderer.render(&frame);
+        // ...which the browser backends execute.
+        self.audio_player.play_batch(&out.audio);
+        self.renderer.render(&out.render);
     }
 }
 
@@ -188,24 +125,16 @@ pub(crate) fn run() -> Result<(), JsValue> {
         .ok_or_else(|| JsValue::from_str("WebGL2 is not available"))?
         .dyn_into::<WebGl2RenderingContext>()?;
 
-    let sim = Simulation::with_seed(host_seed());
-    let camera = DieCamera::new(sim.curr_snapshot().die.position);
     let renderer = RisographRenderer::new(gl, init_w.cast_signed(), init_h.cast_signed())
         .map_err(|e| JsValue::from_str(&e))?;
 
     let state = Rc::new(RefCell::new(HostApp {
         window: window.clone(),
         canvas: canvas.clone(),
-        sim,
-        step_driver: FixedStepDriver::default(),
-        camera,
-        audio_planner: AudioPlanner::new(),
+        app: App::new(host_seed()),
         audio_player: WebAudioPlayer::new(),
         renderer,
-        input_queue: VecDeque::new(),
         last_time_ms: None,
-        last_alpha: RenderAlpha::ONE,
-        presentation_time_sec: 0.0,
     }));
 
     // Pointer taps normalize DOM client coordinates to NDC and enqueue for the next sim tick.

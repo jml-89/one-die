@@ -66,7 +66,14 @@ external = ["glam"]
 layer = "presentation"
 summary = "SimEvent -> backend-agnostic AudioCommand planning (outbound audio ACL)."
 internal = ["one-die-sim"]
-external = []
+external = ["glam"] # dev-dependency only: tests construct events carrying vectors
+
+# --- Headless application: the pure composition a host drives once per frame ---------------
+[crates.one-die-app]
+layer = "app"
+summary = "Inputs + frame delta -> RenderFrame + AudioCommands; no browser, fully testable."
+internal = ["one-die-sim", "one-die-view", "one-die-scene", "one-die-sound"]
+external = ["glam"]
 
 # --- Browser adapters (never see the domain) -------------------------------------------------
 [crates.one-die-render-webgl]
@@ -85,14 +92,7 @@ external = ["web-sys"]
 [crates.one-die-web]
 layer = "host"
 summary = "Trunk cdylib entrypoint: DOM, rAF clock, input queue, entropy seeding, wiring."
-internal = [
-    "one-die-sim",
-    "one-die-view",
-    "one-die-scene",
-    "one-die-sound",
-    "one-die-render-webgl",
-    "one-die-audio-webaudio",
-]
+internal = ["one-die-app", "one-die-render-webgl", "one-die-audio-webaudio"]
 external = ["glam", "getrandom", "wasm-bindgen", "js-sys", "web-sys", "console_error_panic_hook"]
 
 # Layers may only depend on layers listed here (in addition to the exact edges above), so a
@@ -100,12 +100,13 @@ external = ["glam", "getrandom", "wasm-bindgen", "js-sys", "web-sys", "console_e
 [layers]
 domain = ["domain"]
 presentation = ["domain", "presentation"]
+app = ["domain", "presentation"]
 adapter = ["presentation"]
-host = ["domain", "presentation", "adapter"]
+host = ["app", "adapter"]
 
 # Crates that must stay free of any browser / host-entropy crate, even transitively.
 [purity]
-layers = ["domain", "presentation"]
+layers = ["domain", "presentation", "app"]
 forbidden = ["web-sys", "js-sys", "wasm-bindgen", "getrandom", "console_error_panic_hook"]
 
 [limits]

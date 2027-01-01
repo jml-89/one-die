@@ -12,7 +12,7 @@ use crate::state::WorldState;
 impl WorldState {
     /// **60 Hz Pond Kinematics & Timers Pass:**
     /// Advances portal field decays, Ink Rain droplets, basin awakening, pellets, habitats, ripples,
-    /// creature locomotion toward [`SteeringIntent`], pellet eating, under-surface nudges, and bubbles.
+    /// creature locomotion toward its steering intent, pellet eating, under-surface nudges, and bubbles.
     #[expect(
         clippy::too_many_lines,
         reason = "60 Hz fixed pond kinematics pass coordinating fields, flora, ripples, locomotion, and bubbles"

@@ -1,10 +1,12 @@
 //! Procedural rounded-cube die mesh with sculpted hemispherical pips.
 //!
-//! Imports canonical die dimensions and face orientations from `one-die-sim` so physics and
+//! Imports canonical die dimensions and face orientations from `one-die-kernel` so physics and
 //! rendered geometry stay locked to a single source of truth.
 
 use glam::{Vec2, Vec3};
-use one_die_sim::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
+use one_die_kernel::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
+
+use crate::mesh::{CpuMesh, VERTEX_STRIDE_FLOATS};
 
 /// Offset of outer pips from face center in local coordinates.
 pub const PIP_OFFSET: f32 = 0.215;
@@ -19,17 +21,6 @@ pub const ACE_PIP_DEPTH: f32 = 0.044;
 
 /// Number of grid subdivisions per face edge.
 const FACE_SUBDIVS: u32 = 32;
-
-/// Interleaved vertex layout: position (3), normal (3), `local_pos` (3), `face_id` (1).
-/// Total = 10 floats per vertex.
-pub const VERTEX_STRIDE_FLOATS: usize = 10;
-
-/// Backend-agnostic indexed triangle mesh buffer ready for GPU upload.
-#[derive(Debug)]
-pub struct DieMesh {
-    pub vertices: Vec<f32>,
-    pub indices: Vec<u32>,
-}
 
 /// Returns local 2D pip coordinates `(u, v)` for face value `1..=6`.
 #[must_use]
@@ -73,7 +64,7 @@ fn pip_recess_depth(face_value: u8, uv: Vec2) -> f32 {
 
 /// Generates a watertight, smoothly beveled 3D rounded-cube die mesh with sculpted recessed pips.
 #[must_use]
-pub fn build_die_mesh() -> DieMesh {
+pub(crate) fn build_die_mesh() -> CpuMesh {
     let inner = DIE_HALF_SIZE - DIE_BEVEL_RADIUS;
     let ring = FACE_SUBDIVS + 1;
     let verts_per_face = (ring * ring) as usize;
@@ -172,13 +163,13 @@ pub fn build_die_mesh() -> DieMesh {
         vertices.extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, l.x, l.y, l.z, face_ids[i]]);
     }
 
-    DieMesh { vertices, indices }
+    CpuMesh { vertices, indices }
 }
 
 /// Builds a large paper tabletop quad centered at the origin on `y = 0`.
 /// Layout matches `VERTEX_STRIDE_FLOATS` (pos, normal, `local_pos`, `face_id` = `0.0` for paper).
 #[must_use]
-pub fn build_table_mesh(half_extent: f32) -> DieMesh {
+pub fn build_table_mesh(half_extent: f32) -> CpuMesh {
     let e = half_extent;
     let corners = [
         Vec3::new(-e, 0.0, -e),
@@ -192,7 +183,7 @@ pub fn build_table_mesh(half_extent: f32) -> DieMesh {
         vertices.extend_from_slice(&[c.x, c.y, c.z, 0.0, 1.0, 0.0, c.x, c.y, c.z, 0.0]);
     }
     let indices = vec![0, 1, 2, 0, 2, 3];
-    DieMesh { vertices, indices }
+    CpuMesh { vertices, indices }
 }
 
 #[cfg(test)]

@@ -1,0 +1,16 @@
+[package]
+name = "one-die-sound"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Domain event to backend-agnostic audio command planning for one-die (audio ACL)."
+repository.workspace = true
+
+[dependencies]
+one-die-sim = { path = "../one-die-sim" }
+
+[dev-dependencies]
+glam = { workspace = true }
+
+[lints]
+workspace = true

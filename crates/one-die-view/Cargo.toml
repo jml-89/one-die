@@ -1,9 +1,9 @@
 [package]
-name = "one-die-presentation"
+name = "one-die-view"
 version.workspace = true
 edition.workspace = true
 publish = false
-description = "Sim-to-Render and Sim-to-Audio Anti-Corruption Layer for one-die."
+description = "Camera, picking, and tap-to-command translation for one-die (inbound ACL)."
 repository.workspace = true
 
 [dependencies]

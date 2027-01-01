@@ -1,28 +1,26 @@
 //! WebGL2 3-pass living risograph rendering adapter for `one-die`.
 //!
-//! Enforces the Sim <-> Render ACL at the Cargo dependency level: this crate depends strictly on
-//! `one-die-presentation` and never imports `one-die-sim`.
+//! Enforces the Sim <-> Render ACL at the Cargo dependency level: this crate executes
+//! `one-die-scene` frames over `one-die-meshes` assets and can never see `one-die-sim`.
+
+mod gl_util;
+mod uniforms;
 
 use std::fmt;
 
-use js_sys::{Array, Float32Array, Uint32Array};
-use one_die_presentation::{
-    build_bubble_mesh, build_cattail_mesh, build_die_mesh, build_duckweed_mesh,
-    build_eelgrass_mesh, build_grotto_arch_mesh, build_hornwort_mesh, build_kelp_mesh,
-    build_koi_mesh, build_lantern_mesh, build_leviathan_mesh, build_lily_pad_mesh,
-    build_minnow_mesh, build_mote_petal_mesh, build_mote_speck_mesh, build_mote_spore_mesh,
-    build_pellet_mesh, build_pond_bed_mesh, build_river_boulders_mesh, build_river_fan_mesh,
-    build_spore_pod_mesh, build_stepped_stones_mesh, build_stone_ring_mesh,
-    build_sunken_driftwood_mesh, build_sunken_gate_mesh, build_sunken_obelisk_mesh,
-    build_tide_dial_mesh, build_turtle_mesh, build_water_fern_mesh, build_water_skin_mesh,
-    AnimKind, DieMesh, MeshKind, RenderFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES,
-    POND_BED_HALF_EXTENT, POND_BED_SEGMENTS, RENDER_MAX_POND_RIPPLES, RENDER_MAX_RIPPLES,
-    RENDER_MAX_TABLE_WAVES, VERTEX_STRIDE_FLOATS, WATER_SKIN_HALF_EXTENT, WATER_SKIN_SEGMENTS,
+use js_sys::Array;
+use one_die_meshes::MeshKind;
+use one_die_scene::{
+    AnimKind, RenderFrame, MAX_LANTERN_LIGHTS, MAX_SURFACE_DIMPLES, RENDER_MAX_POND_RIPPLES,
+    RENDER_MAX_RIPPLES, RENDER_MAX_TABLE_WAVES,
 };
 use wasm_bindgen::JsValue;
+
+use crate::gl_util::{link_program, upload_mesh, MeshGpu};
+use crate::uniforms::{RisoUniforms, SceneUniforms, ShadowUniforms};
 use web_sys::{
-    WebGl2RenderingContext as GL, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
-    WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject,
+    WebGl2RenderingContext as GL, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlTexture,
+    WebGlVertexArrayObject,
 };
 
 const SHADOW_MAP_SIZE: i32 = 1024;
@@ -33,59 +31,6 @@ const SCENE_VERT: &str = include_str!("shaders/scene.vert.glsl");
 const SCENE_FRAG: &str = include_str!("shaders/scene.frag.glsl");
 const RISO_VERT: &str = include_str!("shaders/risograph.vert.glsl");
 const RISO_FRAG: &str = include_str!("shaders/risograph.frag.glsl");
-
-struct MeshGpu {
-    vao: WebGlVertexArrayObject,
-    _vbo: WebGlBuffer,
-    _ibo: WebGlBuffer,
-    index_count: i32,
-}
-
-struct ShadowUniforms {
-    light_vp: Option<WebGlUniformLocation>,
-    model: Option<WebGlUniformLocation>,
-    anim_params: Option<WebGlUniformLocation>,
-}
-
-struct SceneUniforms {
-    view_proj: Option<WebGlUniformLocation>,
-    view: Option<WebGlUniformLocation>,
-    model: Option<WebGlUniformLocation>,
-    light_vp: Option<WebGlUniformLocation>,
-    anim_params: Option<WebGlUniformLocation>,
-    basin_info: Option<WebGlUniformLocation>,
-    water_fx: Option<WebGlUniformLocation>,
-    portal_clarity: Option<WebGlUniformLocation>,
-    portal_hearth: Option<WebGlUniformLocation>,
-    portal_current: Option<WebGlUniformLocation>,
-    drifter_a: Option<WebGlUniformLocation>,
-    drifter_b: Option<WebGlUniformLocation>,
-    relic_seal_a: Option<WebGlUniformLocation>,
-    relic_seal_b: Option<WebGlUniformLocation>,
-    surface_dimples: Option<WebGlUniformLocation>,
-    lantern_lights: Option<WebGlUniformLocation>,
-    shadow_map: Option<WebGlUniformLocation>,
-    light_dir: Option<WebGlUniformLocation>,
-    camera_pos: Option<WebGlUniformLocation>,
-    die_pos: Option<WebGlUniformLocation>,
-    time: Option<WebGlUniformLocation>,
-    settle_pulse: Option<WebGlUniformLocation>,
-    settle_face: Option<WebGlUniformLocation>,
-    prop_fx: Option<WebGlUniformLocation>,
-    ripples: Option<WebGlUniformLocation>,
-    table_waves: Option<WebGlUniformLocation>,
-    pond_ripple_count: Option<WebGlUniformLocation>,
-    pond_ripples_a: Option<WebGlUniformLocation>,
-    pond_ripples_b: Option<WebGlUniformLocation>,
-}
-
-struct RisoUniforms {
-    scene_inks: Option<WebGlUniformLocation>,
-    scene_normal_depth: Option<WebGlUniformLocation>,
-    resolution: Option<WebGlUniformLocation>,
-    time: Option<WebGlUniformLocation>,
-    impact_jolt: Option<WebGlUniformLocation>,
-}
 
 /// 3-pass WebGL2 Risograph renderer (shadow depth pass, MRT scene pass, risograph print composite).
 pub struct RisographRenderer {
@@ -109,36 +54,8 @@ pub struct RisographRenderer {
     riso_uniforms: RisoUniforms,
     fullscreen_vao: WebGlVertexArrayObject,
 
-    die_mesh: MeshGpu,
-    pond_bed_mesh: MeshGpu,
-    water_skin_mesh: MeshGpu,
-    stone_ring_mesh: MeshGpu,
-    koi_mesh: MeshGpu,
-    minnow_mesh: MeshGpu,
-    turtle_mesh: MeshGpu,
-    leviathan_mesh: MeshGpu,
-    lantern_mesh: MeshGpu,
-    lily_pad_mesh: MeshGpu,
-    kelp_mesh: MeshGpu,
-    eelgrass_mesh: MeshGpu,
-    hornwort_mesh: MeshGpu,
-    cattail_mesh: MeshGpu,
-    water_fern_mesh: MeshGpu,
-    river_fan_mesh: MeshGpu,
-    spore_pod_mesh: MeshGpu,
-    duckweed_mesh: MeshGpu,
-    river_boulders_mesh: MeshGpu,
-    sunken_driftwood_mesh: MeshGpu,
-    stepped_stones_mesh: MeshGpu,
-    grotto_arch_mesh: MeshGpu,
-    sunken_obelisk_mesh: MeshGpu,
-    sunken_gate_mesh: MeshGpu,
-    tide_dial_mesh: MeshGpu,
-    pellet_mesh: MeshGpu,
-    bubble_mesh: MeshGpu,
-    mote_speck_mesh: MeshGpu,
-    mote_petal_mesh: MeshGpu,
-    mote_spore_mesh: MeshGpu,
+    /// GPU buffers for every catalog mesh, indexed by [`MeshKind::index`].
+    meshes: Vec<MeshGpu>,
 }
 
 impl fmt::Debug for RisographRenderer {
@@ -281,42 +198,10 @@ impl RisographRenderer {
             .create_vertex_array()
             .ok_or("failed to create fullscreen VAO")?;
 
-        let die_mesh = upload_mesh(&gl, &build_die_mesh())?;
-        let pond_bed_mesh = upload_mesh(
-            &gl,
-            &build_pond_bed_mesh(POND_BED_HALF_EXTENT, POND_BED_SEGMENTS),
-        )?;
-        let water_skin_mesh = upload_mesh(
-            &gl,
-            &build_water_skin_mesh(WATER_SKIN_HALF_EXTENT, WATER_SKIN_SEGMENTS),
-        )?;
-        let stone_ring_mesh = upload_mesh(&gl, &build_stone_ring_mesh())?;
-        let koi_mesh = upload_mesh(&gl, &build_koi_mesh())?;
-        let minnow_mesh = upload_mesh(&gl, &build_minnow_mesh())?;
-        let turtle_mesh = upload_mesh(&gl, &build_turtle_mesh())?;
-        let leviathan_mesh = upload_mesh(&gl, &build_leviathan_mesh())?;
-        let lantern_mesh = upload_mesh(&gl, &build_lantern_mesh())?;
-        let lily_pad_mesh = upload_mesh(&gl, &build_lily_pad_mesh())?;
-        let kelp_mesh = upload_mesh(&gl, &build_kelp_mesh())?;
-        let eelgrass_mesh = upload_mesh(&gl, &build_eelgrass_mesh())?;
-        let hornwort_mesh = upload_mesh(&gl, &build_hornwort_mesh())?;
-        let cattail_mesh = upload_mesh(&gl, &build_cattail_mesh())?;
-        let water_fern_mesh = upload_mesh(&gl, &build_water_fern_mesh())?;
-        let river_fan_mesh = upload_mesh(&gl, &build_river_fan_mesh())?;
-        let spore_pod_mesh = upload_mesh(&gl, &build_spore_pod_mesh())?;
-        let duckweed_mesh = upload_mesh(&gl, &build_duckweed_mesh())?;
-        let river_boulders_mesh = upload_mesh(&gl, &build_river_boulders_mesh())?;
-        let sunken_driftwood_mesh = upload_mesh(&gl, &build_sunken_driftwood_mesh())?;
-        let stepped_stones_mesh = upload_mesh(&gl, &build_stepped_stones_mesh())?;
-        let grotto_arch_mesh = upload_mesh(&gl, &build_grotto_arch_mesh())?;
-        let sunken_obelisk_mesh = upload_mesh(&gl, &build_sunken_obelisk_mesh())?;
-        let sunken_gate_mesh = upload_mesh(&gl, &build_sunken_gate_mesh())?;
-        let tide_dial_mesh = upload_mesh(&gl, &build_tide_dial_mesh())?;
-        let pellet_mesh = upload_mesh(&gl, &build_pellet_mesh())?;
-        let bubble_mesh = upload_mesh(&gl, &build_bubble_mesh())?;
-        let mote_speck_mesh = upload_mesh(&gl, &build_mote_speck_mesh())?;
-        let mote_petal_mesh = upload_mesh(&gl, &build_mote_petal_mesh())?;
-        let mote_spore_mesh = upload_mesh(&gl, &build_mote_spore_mesh())?;
+        let meshes = MeshKind::ALL
+            .iter()
+            .map(|kind| upload_mesh(&gl, &kind.build()))
+            .collect::<Result<Vec<_>, _>>()?;
 
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);
         gl.bind_texture(GL::TEXTURE_2D, None);
@@ -338,36 +223,7 @@ impl RisographRenderer {
             riso_program,
             riso_uniforms,
             fullscreen_vao,
-            die_mesh,
-            pond_bed_mesh,
-            water_skin_mesh,
-            stone_ring_mesh,
-            koi_mesh,
-            minnow_mesh,
-            turtle_mesh,
-            leviathan_mesh,
-            lantern_mesh,
-            lily_pad_mesh,
-            kelp_mesh,
-            eelgrass_mesh,
-            hornwort_mesh,
-            cattail_mesh,
-            water_fern_mesh,
-            river_fan_mesh,
-            spore_pod_mesh,
-            duckweed_mesh,
-            river_boulders_mesh,
-            sunken_driftwood_mesh,
-            stepped_stones_mesh,
-            grotto_arch_mesh,
-            sunken_obelisk_mesh,
-            sunken_gate_mesh,
-            tide_dial_mesh,
-            pellet_mesh,
-            bubble_mesh,
-            mote_speck_mesh,
-            mote_petal_mesh,
-            mote_spore_mesh,
+            meshes,
         };
 
         renderer.allocate_scene_targets(width, height)?;
@@ -470,39 +326,8 @@ impl RisographRenderer {
         Ok(())
     }
 
-    const fn mesh_gpu(&self, kind: MeshKind) -> &MeshGpu {
-        match kind {
-            MeshKind::Die => &self.die_mesh,
-            MeshKind::PondBed => &self.pond_bed_mesh,
-            MeshKind::WaterSkin => &self.water_skin_mesh,
-            MeshKind::StoneRing => &self.stone_ring_mesh,
-            MeshKind::Koi => &self.koi_mesh,
-            MeshKind::Minnow => &self.minnow_mesh,
-            MeshKind::Turtle => &self.turtle_mesh,
-            MeshKind::Leviathan => &self.leviathan_mesh,
-            MeshKind::Lantern => &self.lantern_mesh,
-            MeshKind::LilyPad => &self.lily_pad_mesh,
-            MeshKind::Kelp => &self.kelp_mesh,
-            MeshKind::Eelgrass => &self.eelgrass_mesh,
-            MeshKind::Hornwort => &self.hornwort_mesh,
-            MeshKind::Cattail => &self.cattail_mesh,
-            MeshKind::WaterFern => &self.water_fern_mesh,
-            MeshKind::RiverFan => &self.river_fan_mesh,
-            MeshKind::SporePod => &self.spore_pod_mesh,
-            MeshKind::Duckweed => &self.duckweed_mesh,
-            MeshKind::RiverBoulders => &self.river_boulders_mesh,
-            MeshKind::SunkenDriftwood => &self.sunken_driftwood_mesh,
-            MeshKind::SteppedStones => &self.stepped_stones_mesh,
-            MeshKind::GrottoArch => &self.grotto_arch_mesh,
-            MeshKind::SunkenObelisk => &self.sunken_obelisk_mesh,
-            MeshKind::SunkenGate => &self.sunken_gate_mesh,
-            MeshKind::TideDial => &self.tide_dial_mesh,
-            MeshKind::Pellet => &self.pellet_mesh,
-            MeshKind::Bubble => &self.bubble_mesh,
-            MeshKind::MoteSpeck => &self.mote_speck_mesh,
-            MeshKind::MotePetal => &self.mote_petal_mesh,
-            MeshKind::MoteSpore => &self.mote_spore_mesh,
-        }
+    fn mesh_gpu(&self, kind: MeshKind) -> &MeshGpu {
+        &self.meshes[kind.index()]
     }
 
     /// Executes the 3-pass risograph render pipeline from a backend-agnostic [`RenderFrame`].
@@ -761,10 +586,10 @@ impl RisographRenderer {
             false,
             &frame.pond_bed_model.to_cols_array(),
         );
-        gl.bind_vertex_array(Some(&self.pond_bed_mesh.vao));
+        gl.bind_vertex_array(Some(&self.mesh_gpu(MeshKind::PondBed).vao));
         gl.draw_elements_with_i32(
             GL::TRIANGLES,
-            self.pond_bed_mesh.index_count,
+            self.mesh_gpu(MeshKind::PondBed).index_count,
             GL::UNSIGNED_INT,
             0,
         );
@@ -832,10 +657,10 @@ impl RisographRenderer {
             false,
             &frame.die_model.to_cols_array(),
         );
-        gl.bind_vertex_array(Some(&self.die_mesh.vao));
+        gl.bind_vertex_array(Some(&self.mesh_gpu(MeshKind::Die).vao));
         gl.draw_elements_with_i32(
             GL::TRIANGLES,
-            self.die_mesh.index_count,
+            self.mesh_gpu(MeshKind::Die).index_count,
             GL::UNSIGNED_INT,
             0,
         );
@@ -858,10 +683,10 @@ impl RisographRenderer {
             false,
             &frame.water_skin_model.to_cols_array(),
         );
-        gl.bind_vertex_array(Some(&self.water_skin_mesh.vao));
+        gl.bind_vertex_array(Some(&self.mesh_gpu(MeshKind::WaterSkin).vao));
         gl.draw_elements_with_i32(
             GL::TRIANGLES,
-            self.water_skin_mesh.index_count,
+            self.mesh_gpu(MeshKind::WaterSkin).index_count,
             GL::UNSIGNED_INT,
             0,
         );
@@ -904,117 +729,5 @@ impl RisographRenderer {
         gl.bind_vertex_array(Some(&self.fullscreen_vao));
         gl.draw_arrays(GL::TRIANGLES, 0, 3);
         gl.bind_vertex_array(None);
-    }
-}
-
-fn upload_mesh(gl: &GL, mesh: &DieMesh) -> Result<MeshGpu, String> {
-    let vao = gl
-        .create_vertex_array()
-        .ok_or("failed to create mesh VAO")?;
-    let vbo = gl.create_buffer().ok_or("failed to create mesh VBO")?;
-    let ibo = gl.create_buffer().ok_or("failed to create mesh IBO")?;
-
-    gl.bind_vertex_array(Some(&vao));
-
-    gl.bind_buffer(GL::ARRAY_BUFFER, Some(&vbo));
-    #[expect(
-        unsafe_code,
-        reason = "js_sys::Float32Array::view borrows WASM linear memory directly for zero-copy WebGL buffer upload"
-    )]
-    // SAFETY: No WASM memory allocation occurs between creating `view` and finishing the
-    // synchronous `buffer_data_with_array_buffer_view` copy, and `view` is dropped immediately.
-    unsafe {
-        let view = Float32Array::view(&mesh.vertices);
-        gl.buffer_data_with_array_buffer_view(GL::ARRAY_BUFFER, &view, GL::STATIC_DRAW);
-    }
-
-    gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(&ibo));
-    #[expect(
-        unsafe_code,
-        reason = "js_sys::Uint32Array::view borrows WASM linear memory directly for zero-copy WebGL index upload"
-    )]
-    // SAFETY: No WASM memory allocation occurs between creating `view` and finishing the
-    // synchronous `buffer_data_with_array_buffer_view` copy, and `view` is dropped immediately.
-    unsafe {
-        let view = Uint32Array::view(&mesh.indices);
-        gl.buffer_data_with_array_buffer_view(GL::ELEMENT_ARRAY_BUFFER, &view, GL::STATIC_DRAW);
-    }
-
-    let f32_size =
-        i32::try_from(size_of::<f32>()).map_err(|_| "f32 size overflows i32".to_owned())?;
-    let stride = i32::try_from(VERTEX_STRIDE_FLOATS * size_of::<f32>())
-        .map_err(|_| "vertex stride overflows i32".to_owned())?;
-    let index_count = i32::try_from(mesh.indices.len())
-        .map_err(|_| "mesh index count overflows i32".to_owned())?;
-
-    gl.enable_vertex_attrib_array(0);
-    gl.vertex_attrib_pointer_with_i32(0, 3, GL::FLOAT, false, stride, 0);
-
-    gl.enable_vertex_attrib_array(1);
-    gl.vertex_attrib_pointer_with_i32(1, 3, GL::FLOAT, false, stride, 3 * f32_size);
-
-    gl.enable_vertex_attrib_array(2);
-    gl.vertex_attrib_pointer_with_i32(2, 3, GL::FLOAT, false, stride, 6 * f32_size);
-
-    gl.enable_vertex_attrib_array(3);
-    gl.vertex_attrib_pointer_with_i32(3, 1, GL::FLOAT, false, stride, 9 * f32_size);
-
-    gl.bind_vertex_array(None);
-
-    Ok(MeshGpu {
-        vao,
-        _vbo: vbo,
-        _ibo: ibo,
-        index_count,
-    })
-}
-
-fn compile_shader(gl: &GL, shader_type: u32, source: &str) -> Result<WebGlShader, String> {
-    let shader = gl
-        .create_shader(shader_type)
-        .ok_or("failed to create WebGL shader")?;
-    gl.shader_source(&shader, source);
-    gl.compile_shader(&shader);
-
-    if gl
-        .get_shader_parameter(&shader, GL::COMPILE_STATUS)
-        .as_bool()
-        .unwrap_or(false)
-    {
-        Ok(shader)
-    } else {
-        let log = gl
-            .get_shader_info_log(&shader)
-            .unwrap_or_else(|| "unknown shader compile error".to_owned());
-        gl.delete_shader(Some(&shader));
-        Err(log)
-    }
-}
-
-fn link_program(gl: &GL, vert_src: &str, frag_src: &str) -> Result<WebGlProgram, String> {
-    let vert = compile_shader(gl, GL::VERTEX_SHADER, vert_src)?;
-    let frag = compile_shader(gl, GL::FRAGMENT_SHADER, frag_src)?;
-    let program = gl
-        .create_program()
-        .ok_or("failed to create WebGL program")?;
-    gl.attach_shader(&program, &vert);
-    gl.attach_shader(&program, &frag);
-    gl.link_program(&program);
-
-    gl.delete_shader(Some(&vert));
-    gl.delete_shader(Some(&frag));
-
-    if gl
-        .get_program_parameter(&program, GL::LINK_STATUS)
-        .as_bool()
-        .unwrap_or(false)
-    {
-        Ok(program)
-    } else {
-        let log = gl
-            .get_program_info_log(&program)
-            .unwrap_or_else(|| "unknown program link error".to_owned());
-        gl.delete_program(Some(&program));
-        Err(log)
     }
 }
