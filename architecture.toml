@@ -122,6 +122,39 @@ host = ["app", "adapter"]
 layers = ["domain", "presentation", "app"]
 forbidden = ["web-sys", "js-sys", "wasm-bindgen", "getrandom", "console_error_panic_hook"]
 
+# Functional-core crates: pure by construction, and checked to be.
+#
+# For every crate listed here `scripts/check_arch.py` requires that:
+# - it is `#![no_std]` and `#![forbid(unsafe_code)]`, so the compiler rules out clocks, I/O,
+#   threads, environment access and `static mut`;
+# - no `pub` function, and no trait method it implements, takes `&mut`: state goes in by value
+#   or shared reference and comes back as a return value;
+# - it declares no `static` and no `thread_local!`, and carries the shared `clippy-fp.toml`
+#   as its `clippy.toml`, which bans the interior-mutability types `no_std` still leaves;
+# - it has no unit tests (`[lib] test = false`, no `#[test]` under `src/`): tests live in
+#   `tests/` and can only use the public API, so nothing is testable only through a back door;
+# - its workspace dependencies are themselves functional-core crates, and everything it
+#   reaches on crates.io, transitively, is in `external_closure`.
+#
+# `make purity` additionally builds each of them alone for `no_std_target`, which has no `std`.
+[fp]
+crates = [
+    "one-die-kernel",
+    "one-die-terrain",
+    "one-die-die",
+    "one-die-surface",
+    "one-die-pond",
+    "one-die-sim-core",
+]
+no_std_target = "thumbv6m-none-eabi"
+external_closure = ["glam", "libm", "num-traits", "autocfg"]
+
+# Crate-private helpers that still take `&mut`, counted per crate. They cannot be reached from
+# outside the crate, so the public API stays pure, but each is a function that cannot be tested
+# as value in, value out. Ratchet: lower or delete, never raise.
+[fp.legacy_private_mut]
+"one-die-pond" = 20
+
 [limits]
 # Hard ceiling for any `crates/**/*.rs` file (tests included).
 max_lines = 800
