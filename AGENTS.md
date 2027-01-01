@@ -35,7 +35,7 @@ Everything above the adapters is pure Rust (no `web-sys`, `wasm-bindgen`, `js-sy
 - **No file over 800 lines.** `[limits]` caps every `crates/**/*.rs` file; split the module rather than adding a `[limits.legacy]` entry (legacy ceilings may only be lowered).
 - **Keep the kernel tiny.** `one-die-kernel` and `one-die-terrain` hold shared vocabulary and stateless math only; anything with behavior belongs in a context.
 - **Determinism.** `clippy.toml` disallows wall clocks (`Instant`, `SystemTime`) and randomly ordered hash containers; the domain runs on `SimTick` and explicit seeds.
-- **Golden trace.** `crates/one-die-app/tests/golden_trace.rs` hashes every sim event/snapshot, audio command, and render frame of a scripted session. CI asserts the session is deterministic; because float results differ between machines, the hashes are compared between commits rather than hard-coded. For any change meant to be a pure refactor, run `make golden BASE=origin/main` and include the result in the PR: it must report the trace unchanged.
+- **Golden trace.** `crates/one-die-app/tests/golden_trace.rs` hashes every sim event/snapshot, audio command, and render frame of a scripted session. CI asserts the session is deterministic; because float results differ between machines, the hashes are compared between commits rather than hard-coded. For any change meant to be a pure refactor, run `make golden BASE=origin/main` and include the result in the PR: it must report the trace unchanged. A refactor that renames published types, fields, or data-carrying variants changes the `Debug`-based trace by construction; prove those with `make golden BASE=origin/main MODE=values`, which compares the same trace with names stripped.
 
 ## Git & Pull Request Workflow
 
@@ -93,7 +93,7 @@ Installs the `rustfmt` and `clippy` components, the `wasm32-unknown-unknown` tar
 | `make ci` | `./scripts/ci.sh` | Full CI suite: `arch`, `fmt-check`, `test`, `clippy-native`, `clippy-wasm`, `doc`, `build` |
 | `make check` | `./scripts/ci.sh check` | Everything in CI except the release Trunk build |
 | `make arch` | `./scripts/ci.sh arch` | `python3 scripts/check_arch.py`: crate graph, layers, purity, and file-size limits vs `architecture.toml` |
-| `make golden BASE=<ref>` | `./scripts/golden.sh <ref>` | Records the golden trace of `<ref>` locally and requires the working tree to reproduce it (not part of `make ci`) |
+| `make golden BASE=<ref> [MODE=values]` | `./scripts/golden.sh <ref> [exact\|values]` | Records the golden trace of `<ref>` locally and requires the working tree to reproduce it; `MODE=values` compares the name-blind values trace for renames (not part of `make ci`) |
 | `make fmt` | `./scripts/ci.sh fmt` | `cargo fmt --all` |
 | `make fmt-check` | `./scripts/ci.sh fmt-check` | `cargo fmt --all -- --check` |
 | `make test` | `./scripts/ci.sh test` | `cargo test --locked` (the pure `default-members`) |

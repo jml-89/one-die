@@ -15,8 +15,8 @@ check: ## Run all format, test, Clippy, and rustdoc checks without the release W
 arch: ## Check crate boundaries and file-size limits against architecture.toml (CI step)
 	@./scripts/ci.sh arch
 
-golden: ## Prove a refactor is behavior-preserving vs a base ref (make golden BASE=origin/main)
-	@./scripts/golden.sh $(or $(BASE),origin/main)
+golden: ## Prove a refactor is behavior-preserving vs a base ref (make golden BASE=origin/main [MODE=values])
+	@./scripts/golden.sh $(or $(BASE),origin/main) $(or $(MODE),exact)
 
 fmt: ## Auto-format all Rust code
 	@./scripts/ci.sh fmt
