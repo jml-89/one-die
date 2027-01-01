@@ -15,26 +15,26 @@
 layer = "domain"
 summary = "Multi-rate time kernel, deterministic RNG, canonical die geometry."
 internal = []
-external = ["glam"]
+external = ["glam", "num-traits"]
 
 [crates.one-die-terrain]
 layer = "domain"
 summary = "Stateless pond medium: bed, basins, biomes, water-skin surface and flow fields."
 internal = []
-external = ["glam"]
+external = ["glam", "num-traits"]
 
 # --- Bounded contexts (never depend on each other) -----------------------------------------
 [crates.one-die-die]
 layer = "domain"
 summary = "Rigid-body die physics, faces, toss/impact/settle."
 internal = ["one-die-kernel", "one-die-terrain"]
-external = ["glam"]
+external = ["glam", "num-traits"]
 
 [crates.one-die-pond]
 layer = "domain"
 summary = "Pond ecology, rites, and mystery beneath the water-skin."
 internal = ["one-die-kernel", "one-die-terrain"]
-external = ["glam"]
+external = ["glam", "num-traits"]
 
 [crates.one-die-surface]
 layer = "domain"
