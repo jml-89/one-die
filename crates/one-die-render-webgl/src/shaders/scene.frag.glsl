@@ -28,6 +28,12 @@ uniform vec4 u_portal_clarity;
 uniform vec4 u_portal_hearth;
 // Portal Face 2 Twin Current: xy = center xz, zw = dir_xz * strength.
 uniform vec4 u_portal_current;
+// Unseen colossal Deep Drifter: a = (pos_x, pos_z, heading, phase), b = (presence, reveal, mystery_resonance, awake_norm).
+uniform vec4 u_drifter_a;
+uniform vec4 u_drifter_b;
+// Nearest Sunken Relic seal & ley-line: a = (pos_x, pos_z, attuned_face, awake_glow), b = (ley_x, ley_z, reveal, pulse).
+uniform vec4 u_relic_seal_a;
+uniform vec4 u_relic_seal_b;
 // Near-surface creature underside dimples: xy = world xz, z = strength (0..1), w = radius.
 uniform vec4 u_surface_dimples[8];
 // Luminous Lantern fish underwater light pools: xyz = world pos, w = glow intensity.
@@ -184,6 +190,174 @@ vec2 eval_micro_motes(vec3 world_pos, float hearth_pool, float lantern_glow) {
     }
 
     return clamp(vec2(lit_mote, warm_mote), 0.0, 1.0);
+}
+
+// Etched sunken stone-ring seal with 1..6 attuned-face pip-constellation nodes and an awakening
+// ley-line thread curving softly across the lakebed toward the nearest Spiral Basin.
+// Returns vec3(ring_glow, pip_glow, ley_glow).
+vec3 eval_relic_seal(vec2 wp, float extra_vis) {
+    float face_f = u_relic_seal_a.z;
+    if (face_f < 0.5) {
+        return vec3(0.0);
+    }
+    vec2 center = u_relic_seal_a.xy;
+    float awake = clamp(u_relic_seal_a.w, 0.0, 1.0);
+    float reveal = clamp(u_relic_seal_b.z, 0.0, 1.0);
+    float pulse = clamp(u_relic_seal_b.w, 0.0, 1.0);
+    float vis = clamp(max(max(reveal, awake), max(pulse, extra_vis)), 0.0, 1.0);
+    if (vis < 0.03) {
+        return vec3(0.0);
+    }
+
+    vec2 rel = wp - center;
+    float d = length(rel);
+    float ring_glow = 0.0;
+    float pip_glow = 0.0;
+    float ley_glow = 0.0;
+
+    if (d < 2.2) {
+        float seal_r = 1.18;
+        float ang = atan(rel.y, rel.x);
+        float dash = 0.58 + 0.42 * sin(ang * 12.0 - u_time * (0.25 + awake * 0.45));
+        float outer_ring = exp(-pow((d - seal_r) / 0.068, 2.0)) * (0.55 + 0.45 * dash);
+        float inner_ring = exp(-pow((d - 0.86) / 0.052, 2.0)) * (0.35 + awake * 0.45);
+        ring_glow = (outer_ring + inner_ring * 0.55) * vis;
+
+        // 1..6 symmetric pip-constellation nodes etched along the seal ring.
+        int pip_count = int(clamp(floor(face_f + 0.5), 1.0, 6.0));
+        float spin = u_time * (0.04 + awake * 0.16);
+        for (int i = 0; i < 6; i++) {
+            if (i >= pip_count) {
+                break;
+            }
+            float pa = spin + (float(i) / float(pip_count)) * 6.2831853 + 0.35;
+            vec2 p_pos = vec2(cos(pa), sin(pa)) * seal_r;
+            float pd = length(rel - p_pos);
+            float pip = exp(-(pd * pd) / (0.088 * 0.088));
+            float halo = exp(-(pd * pd) / (0.20 * 0.20)) * (0.35 + awake * 0.40);
+            pip_glow = max(pip_glow, (pip + halo) * vis);
+        }
+    }
+
+    // Awakened gossamer ley-line ribbon drifting across the lakebed toward the nearest Spiral Basin.
+    if (awake > 0.05) {
+        vec2 target = u_relic_seal_b.xy;
+        vec2 seg = target - center;
+        float seg_len = length(seg);
+        if (seg_len > 1.5) {
+            vec2 dir = seg / seg_len;
+            vec2 perp = vec2(-dir.y, dir.x);
+            float along = dot(rel, dir);
+            if (along > 1.05 && along < seg_len - 1.2) {
+                float meander = sin(along * 0.65 - u_time * 0.55) * 0.24;
+                float across = abs(dot(rel, perp) - meander);
+                float line = exp(-pow(across / 0.13, 2.0));
+                float travel = 0.45 + 0.55 * pow(max(sin(along * 1.45 - u_time * 1.85), 0.0), 3.0);
+                float end_fade = smoothstep(1.05, 2.2, along) * (1.0 - smoothstep(seg_len - 2.6, seg_len - 1.2, along));
+                ley_glow = line * travel * end_fade * awake * 0.72;
+            }
+        }
+    }
+
+    return clamp(vec3(ring_glow, pip_glow, ley_glow), 0.0, 1.0);
+}
+
+// Unseen colossal Deep Drifter gliding slowly across the abyssal lakebed.
+// Returns vec2(velvet_abyss_shadow, dorsal_star_pips).
+vec2 eval_deep_drifter(vec2 wp, float light_reveal) {
+    float presence = clamp(u_drifter_b.x, 0.0, 1.0);
+    if (presence < 0.015) {
+        return vec2(0.0);
+    }
+    vec2 rel = wp - u_drifter_a.xy;
+    if (dot(rel, rel) > 58.0) {
+        return vec2(0.0);
+    }
+
+    float h = u_drifter_a.z;
+    float phase = u_drifter_a.w;
+    vec2 fwd = vec2(cos(h), -sin(h));
+    vec2 side = vec2(-fwd.y, fwd.x);
+    float along = dot(rel, fwd);
+    float across_raw = dot(rel, side);
+
+    // Slow, majestic serpentine undulation growing gently from head toward ribbon tail.
+    float tail_flex = clamp((1.6 - along) / 5.2, 0.0, 1.35);
+    float wave = sin(along * 0.58 - phase * 1.25) * (0.14 + 0.52 * tail_flex * tail_flex);
+    float across = across_raw - wave;
+
+    // Tapered elongated head & torso + sweeping manta-like pectoral wings + long ribbon tail.
+    float body_t = clamp((along + 5.2) / 7.3, 0.0, 1.0);
+    float torso_w = (0.16 + 0.88 * pow(sin(body_t * 3.14159), 1.35)) * smoothstep(-5.6, -4.4, along)
+        * (1.0 - smoothstep(1.35, 2.25, along));
+    // Sweeping curved wings flanking the upper mantle.
+    float wing_env = exp(-pow((along - 0.15) / 1.15, 2.0));
+    float wing_sweep = abs(across) * 0.42;
+    float wing_al = along + wing_sweep;
+    float wing_w = exp(-pow((wing_al - 0.25) / 1.05, 2.0)) * 2.15 * wing_env;
+
+    float half_w = max(torso_w, wing_w);
+    float edge_org = 0.86 + 0.28 * organic_noise(wp * 1.15 + vec2(phase * 0.2));
+    float body_mask = (1.0 - smoothstep(half_w * 0.52, half_w * 1.18 + 0.25, abs(across)))
+        * smoothstep(-5.5, -4.2, along)
+        * (1.0 - smoothstep(1.45, 2.35, along))
+        * edge_org;
+
+    // Faint bioluminescent dorsal star-pips unveiled only by Mirror Window, Hearth, Lanterns, or Deep Bell.
+    float dorsal = 0.0;
+    float rev = clamp(max(u_drifter_b.y, light_reveal), 0.0, 1.0);
+    if (rev > 0.06 && body_mask > 0.08) {
+        for (int i = 0; i < 5; i++) {
+            float node_al = 1.15 - float(i) * 0.92;
+            float dx = along - node_al;
+            float dy = across;
+            float dot_r = 0.15 - float(i) * 0.014;
+            float spark = exp(-(dx * dx + dy * dy) / (dot_r * dot_r));
+            float tw = 0.68 + 0.32 * sin(u_time * 2.2 + float(i) * 1.45);
+            dorsal = max(dorsal, spark * tw);
+        }
+        dorsal *= rev * presence;
+    }
+
+    return clamp(vec2(body_mask * presence, dorsal), 0.0, 1.0);
+}
+
+// Impossible twilight starlight & faint crescent reflection shimmering on still water-skin.
+// Returns vec2(paper_starlight, vermilion_glint).
+vec2 eval_celestial_reflection(
+    vec2 wp,
+    vec2 flow_warp,
+    float mirror_t,
+    float wave_energy,
+    float mystery_res
+) {
+    float calm_mirror = clamp(mirror_t, 0.0, 1.0) * exp(-wave_energy * 2.4);
+    if (calm_mirror < 0.04) {
+        return vec2(0.0);
+    }
+
+    // Parallaxed reflection coordinates shifted by view vector as if mirroring a hidden twilight sky.
+    vec2 sky_uv = wp * 0.62 - (u_camera_pos.xz - wp) * 0.24 + flow_warp * (0.24 + wave_energy * 0.90);
+    vec2 cell = floor(sky_uv * 1.65);
+    vec2 f = fract(sky_uv * 1.65) - 0.5;
+    vec2 j = vec2(hash21(cell + vec2(5.1, 13.7)), hash21(cell + vec2(21.3, 4.9))) - 0.5;
+    float d = length(f - j * 0.64);
+    float seed = hash21(cell + vec2(17.2, 31.6));
+    float threshold = mix(0.84, 0.75, mystery_res);
+    float is_star = step(threshold, seed);
+    float twinkle = 0.52 + 0.48 * sin(u_time * (1.8 + seed * 1.4) + seed * 6.28318);
+    float star = smoothstep(0.072, 0.014, d) * is_star * twinkle;
+    float is_warm = step(0.92 - mystery_res * 0.08, seed);
+
+    // Subtle gossamer celestial arc echoing an unseen crescent/astrolabe in deep stillness.
+    vec2 arc_p = (wp - u_die_pos.xz) * 0.48 - (u_camera_pos.xz - wp) * 0.14 + flow_warp * 0.18;
+    float arc_r = length(arc_p - vec2(-0.55, 0.42));
+    float arc_cut = smoothstep(0.45, 0.95, length(arc_p - vec2(-0.22, 0.62)));
+    float crescent = exp(-pow((arc_r - 1.15) / 0.065, 2.0)) * arc_cut * (0.22 + mystery_res * 0.36);
+
+    float paper = (star * 0.52 + crescent * 0.32) * calm_mirror;
+    float verm = (star * is_warm * 0.48 + crescent * mystery_res * 0.24) * calm_mirror;
+    return clamp(vec2(paper, verm), 0.0, 1.0);
 }
 
 // Warm 3D light pools cast by luminous Lantern fish gliding through murky depth.
@@ -741,6 +915,33 @@ void main() {
         veil_alpha = clamp(veil_alpha + moire * 0.26, 0.0, 0.80);
         vermilion += moire * 0.22;
 
+        // 9. Impossible twilight celestial reflection (stars & faint crescent) in deep stillness,
+        // inside the Quiet Eye, or through Face 5's Mirror Window — shattering softly across ripples!
+        float mystery_res = clamp(u_drifter_b.z, 0.0, 1.0);
+        float win_mirror = 0.0;
+        if (clarity_amt > 0.01) {
+            float c_d = length(wp - u_portal_clarity.xy);
+            win_mirror = (1.0 - smoothstep(1.8, 3.2, c_d)) * clarity_amt;
+        }
+        float mirror_t = clamp(
+            smoothstep(0.68, 0.96, calmness) * (0.46 + 0.54 * mystery_res)
+                + in_eye * (0.45 + eye_charge * 0.45)
+                + win_mirror * 0.65,
+            0.0,
+            1.0
+        );
+        vec2 sky_stars = eval_celestial_reflection(wp, flow_warp, mirror_t, wave_energy, mystery_res);
+        veil_alpha = clamp(veil_alpha + sky_stars.x * 0.48, 0.0, 0.85);
+        vermilion += sky_stars.y * 0.52;
+
+        // 10. Hushed silky stillness halo on the water-skin directly above a passing Deep Drifter.
+        if (u_drifter_b.x > 0.05) {
+            float dd = length(wp - u_drifter_a.xy);
+            float hush = exp(-(dd * dd) / (3.4 * 3.4)) * u_drifter_b.x;
+            cobalt += hush * 0.08;
+            veil_alpha = clamp(veil_alpha - hush * 0.04, 0.0, 0.85);
+        }
+
         out_inks = vec4(
             clamp(cobalt, 0.0, 1.0),
             clamp(vermilion, 0.0, 1.0),
@@ -760,7 +961,7 @@ void main() {
     float edge_vis = 1.0;
 
     if (v_face_id > 9.5) {
-        // === SCULPTED 3D UNDERWATER CREATURES, FRESH FLORA, STONE RING, PELLETS & BUBBLES ===
+        // === SCULPTED 3D UNDERWATER CREATURES, FRESH FLORA, STONE RING, RELICS, PELLETS & BUBBLES ===
         float win_d = length(v_world_pos.xz - u_portal_clarity.xy);
         float win_clear = (1.0 - smoothstep(2.0, 3.8, win_d)) * clamp(u_portal_clarity.z, 0.0, 1.0);
         float hearth_in = eval_hearth_lantern_cone(v_world_pos);
@@ -779,8 +980,12 @@ void main() {
         float silt_veil = murk_info.y;
         edge_vis = murk_info.z;
 
-        bool is_luminous = v_face_id > 13.5;
-        mask = is_luminous ? mix(0.95, 0.62, murk) : mix(0.88, 0.04, murk);
+        float pulse = u_prop_fx.x;
+        float variant = u_prop_fx.y;
+
+        bool is_relic_core = v_face_id > 14.5;
+        float lum_strength = is_relic_core ? clamp(pulse, 0.0, 1.0) : (v_face_id > 13.5 ? 1.0 : 0.0);
+        mask = mix(mix(0.88, 0.04, murk), mix(0.95, 0.62, murk), lum_strength);
 
         float ndl = dot(N, L);
         float ndl_fill = clamp(dot(N, L_fill) * 0.5 + 0.5, 0.0, 1.0);
@@ -791,9 +996,6 @@ void main() {
         // Die shadow glides across fish & flora beneath it!
         float cast_s = sample_shadow(v_light_space_pos, 1.8) * 0.36;
         float shade_s = clamp(shade + cast_s * 0.48, 0.0, 1.0);
-
-        float pulse = u_prop_fx.x;
-        float variant = u_prop_fx.y;
 
         if (v_face_id < 10.5) {
             // MAT_STOCK: Warm ivory fish bellies, koi flanks, sunlit eelgrass tips, bubbles, stone caps.
@@ -815,13 +1017,25 @@ void main() {
             black = clamp(0.76 + shade_s * 0.22, 0.0, 0.96);
             cobalt = 0.26 + shade_s * 0.18;
             vermilion = lit_rim * 0.10 + pulse * 0.14;
-        } else {
+        } else if (v_face_id < 14.5) {
             // MAT_LUMINOUS: Self-luminous Lantern fish bio-ember core, lure orb, and glowing veil tips!
             float ember = 0.80 + 0.20 * sin(u_time * 3.1 + variant * 6.28318);
             cobalt = 0.03 + shade_s * 0.06;
             vermilion = clamp(0.72 * ember + rim * 0.32 + pulse * 0.28, 0.0, 1.0);
             black = 0.0;
             edge_vis = max(edge_vis, 0.45);
+        } else {
+            // MAT_RELIC_CORE: Dark sleeping obsidian-cobalt gem when dormant, igniting into radiant
+            // living vermilion ember when awakened or touched by sonar/hearth/window!
+            float ember = 0.84 + 0.16 * sin(u_time * 2.4 + v_world_pos.x * 1.7 + v_world_pos.z * 1.3);
+            float dorm_cobalt = 0.56 + shade_s * 0.32;
+            float dorm_black = 0.42 + shade_s * 0.30;
+            float dorm_verm = lit_rim * 0.22 + variant * 0.34;
+
+            cobalt = mix(dorm_cobalt, 0.03 + shade_s * 0.05, lum_strength);
+            black = mix(dorm_black, 0.0, lum_strength);
+            vermilion = clamp(mix(dorm_verm, 0.82 * ember + rim * 0.28, lum_strength), 0.0, 1.0);
+            edge_vis = max(edge_vis, mix(0.20, 0.55, lum_strength));
         }
 
         // Sunlit caustic shimmer + Face-4 Warm Lantern Hearth cone + dynamic Lantern fish ember lighting!
@@ -839,16 +1053,16 @@ void main() {
 
         // Volumetric risographic murky extinction:
         // Objects sink through parallaxed cobalt silt curtains into velvety Prussian-indigo-plum abyss,
-        // while MAT_LUMINOUS embers resist extinction to glow mysteriously from the unseen!
-        float eff_murk = is_luminous ? murk * 0.26 : murk;
+        // while MAT_LUMINOUS & awakened MAT_RELIC_CORE embers resist extinction to glow from the unseen!
+        float eff_murk = mix(murk, murk * 0.26, lum_strength);
         float deep_abyss = smoothstep(0.42, 1.0, eff_murk);
         float target_cobalt = mix(0.64, 0.91, deep_abyss);
         float target_black = mix(0.10, 0.44, deep_abyss);
         float target_vermilion = mix(0.05, 0.09, deep_abyss);
 
         cobalt = mix(cobalt, target_cobalt, eff_murk * 0.94);
-        cobalt = clamp(cobalt + silt_veil * (is_luminous ? 0.04 : 0.10), 0.0, 0.96);
-        vermilion = mix(vermilion, target_vermilion, eff_murk * (is_luminous ? 0.25 : 0.92));
+        cobalt = clamp(cobalt + silt_veil * mix(0.10, 0.04, lum_strength), 0.0, 0.96);
+        vermilion = mix(vermilion, target_vermilion, eff_murk * mix(0.92, 0.25, lum_strength));
         black = mix(black, target_black, eff_murk * 0.90);
 
         // Face-6 Deep Bell sonar ink-etch: briefly traces hidden silhouettes & pulses right through murky ink!
@@ -1031,6 +1245,16 @@ void main() {
             * (1.0 - smoothstep(0.45, 0.90, floor_shadow))
             * 0.075 * shadow_strength;
 
+        // 5B. The Unseen Below: Colossal Deep Drifter shadow gliding slowly across the lakebed!
+        float drifter_light_rev = max(max(win_clear, hearth_pool * 0.90), max(sonar_etch, lantern_glow * 0.65));
+        vec2 drifter_fx = eval_deep_drifter(wp, drifter_light_rev);
+        if (drifter_fx.x > 0.01) {
+            float d_sh = drifter_fx.x;
+            cobalt = clamp(cobalt + d_sh * 0.48, 0.0, 0.96);
+            black = clamp(black + d_sh * 0.34, 0.0, 0.92);
+            vermilion = max(vermilion - d_sh * 0.16, 0.0);
+        }
+
         // 6. Luminous Lantern fish ember pools dancing across terraced shelves & silt below!
         if (lantern_glow > 0.01) {
             cobalt = max(cobalt - lantern_glow * 0.38, 0.08);
@@ -1079,6 +1303,28 @@ void main() {
         cobalt = max(cobalt - micro_motes.x * 0.24, 0.04);
         black = max(black - micro_motes.x * 0.14, 0.01);
         vermilion = clamp(vermilion + micro_motes.y * 0.48, 0.0, 1.0);
+
+        // 8C. Ancient Sunken Relic pip-constellation seal & awakened ley-line thread piercing the murk!
+        float seal_extra_vis = max(max(win_clear, hearth_pool * 0.85), max(sonar_etch, lantern_glow * 0.55));
+        vec3 relic_seal = eval_relic_seal(wp, seal_extra_vis);
+        float seal_luma = clamp(relic_seal.x * 0.52 + relic_seal.y * 0.95 + relic_seal.z * 0.65, 0.0, 1.0);
+        if (seal_luma > 0.01) {
+            float murk_pierce = mix(1.0, 0.55, deep_abyss);
+            cobalt = max(cobalt - seal_luma * 0.48 * murk_pierce, 0.06);
+            black = max(black - seal_luma * 0.30 * murk_pierce, 0.01);
+            vermilion = clamp(
+                vermilion + (relic_seal.x * 0.42 + relic_seal.y * 0.88 + relic_seal.z * 0.60) * murk_pierce,
+                0.0,
+                1.0
+            );
+        }
+
+        // 8D. Faint bioluminescent dorsal star-pips across the Deep Drifter when unveiled by light or sonar!
+        if (drifter_fx.y > 0.01) {
+            cobalt = max(cobalt - drifter_fx.y * 0.52, 0.08);
+            black = max(black - drifter_fx.y * 0.32, 0.02);
+            vermilion = clamp(vermilion + drifter_fx.y * 0.86, 0.0, 1.0);
+        }
 
         // 9. Face-6 Deep Bell sonar bathymetry etch: briefly prints glowing contours of unseen shelves & abyss!
         if (sonar_etch > 0.02) {

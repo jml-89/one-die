@@ -6,10 +6,10 @@
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use one_die_sim::{
-    bed_gradient, bed_y, BiomeKind, CreatureKind, CreatureMood, CreatureSnapshot, EnvProp,
-    EnvPropKind, FloraKind, FoodPellet, HabitatSnapshot, MoteKind, PondBubble, RenderAlpha,
-    SimSnapshot, WaterMote, LILY_PAD_Y, MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TABLE_WAVES,
-    RAIN_DURATION,
+    bed_gradient, bed_y, nearest_basin, BiomeKind, CreatureKind, CreatureMood, CreatureSnapshot,
+    EnvProp, EnvPropKind, FloraKind, FoodPellet, HabitatSnapshot, MoteKind, PondBubble, RelicKind,
+    RenderAlpha, SimSnapshot, SunkenRelic, WaterMote, LILY_PAD_Y, MAX_POND_RIPPLES, MAX_RIPPLES,
+    MAX_TABLE_WAVES, RAIN_DURATION,
 };
 
 use crate::camera::DieCamera;
@@ -56,6 +56,9 @@ pub enum MeshKind {
     SunkenDriftwood,
     SteppedStones,
     GrottoArch,
+    SunkenObelisk,
+    SunkenGate,
+    TideDial,
     Pellet,
     Bubble,
     MoteSpeck,
@@ -152,6 +155,29 @@ pub struct PortalFieldsFrame {
     pub current: [f32; 4],
 }
 
+/// Nearest Sunken Relic's etched lakebed pip-constellation seal and ley-line beacon parameters.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RelicSealFrame {
+    pub pos_xz: Vec2,
+    /// Target Spiral Basin center toward which an awakened relic projects its faint ley-thread.
+    pub ley_target_xz: Vec2,
+    /// Attuned die face (`1..=6`), or `0` when no relic is within seal visibility range.
+    pub attuned_face: u8,
+    pub awake_glow: f32,
+    pub reveal: f32,
+    pub pulse: f32,
+}
+
+/// Interpolated unseen abyssal Deep Drifter parameters projected onto the lakebed and water-skin.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DeepDrifterFrame {
+    pub pos_xz: Vec2,
+    pub heading: f32,
+    pub phase: f32,
+    pub presence: f32,
+    pub reveal: f32,
+}
+
 /// Meniscus bulge produced by a near-surface creature brushing beneath the water-skin.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SurfaceDimple {
@@ -228,8 +254,12 @@ pub struct RenderFrame {
     pub calmness: f32,
     pub basin_eye_charge: f32,
     pub basin_awakening_pulse: f32,
+    pub mystery_resonance: f32,
+    pub awakened_relic_count: u8,
     pub basin: BasinRenderInfo,
     pub portal: PortalFieldsFrame,
+    pub relic_seal: RelicSealFrame,
+    pub drifter: DeepDrifterFrame,
     pub surface_dimples: [SurfaceDimple; MAX_SURFACE_DIMPLES],
     pub lantern_lights: [LanternLight; MAX_LANTERN_LIGHTS],
     pub ripples: [InkRippleFrame; RENDER_MAX_RIPPLES],
@@ -239,7 +269,7 @@ pub struct RenderFrame {
     pub water_skin_model: Mat4,
     /// Instances drawn into Pass 1 (shadow map), including the hero die and nearby underwater life.
     pub shadow_casters: Vec<DrawInstance>,
-    /// Instances drawn into Pass 2 beneath the water-skin (stone ring, landmarks, flora, creatures, pellets, bubbles).
+    /// Instances drawn into Pass 2 beneath the water-skin (stone ring, landmarks, relics, flora, creatures, pellets, bubbles).
     pub underwater_draws: Vec<DrawInstance>,
     /// Suspended 3D water motes drawn into Pass 2D.5 (ink-only, depth-tested without heavy Sobel outlines).
     pub mote_draws: Vec<DrawInstance>,
@@ -399,6 +429,71 @@ impl SceneExtractor {
             underwater_draws.push(prop_inst);
         }
 
+        // Ancient Sunken Relics (Obelisk, Gate, TideDial) + nearest lakebed pip-constellation seal.
+        let mut relic_light_candidates: Vec<(f32, LanternLight)> = Vec::new();
+        let mut best_seal: Option<(f32, RelicSealFrame)> = None;
+        for r_curr in &curr.world.relics {
+            let r = prev
+                .world
+                .relics
+                .iter()
+                .find(|r_prev| r_prev.id == r_curr.id)
+                .map_or(*r_curr, |r_prev| interpolate_relic(r_prev, r_curr, a));
+            let dist_sq = r.pos_xz.distance_squared(focus_xz);
+            if dist_sq > 300.0 {
+                continue;
+            }
+
+            let core_glow = r.awake_glow.max(r.pulse * 0.92).clamp(0.0, 1.0);
+            let relic_inst = DrawInstance {
+                mesh: relic_mesh_kind(r.kind),
+                model: relic_model_matrix(&r, sim_time_sec),
+                anim: AnimParams::RIGID,
+                prop_fx: [core_glow, r.stillness_charge.max(r.reveal * 0.45)],
+            };
+            if dist_sq <= 156.0 {
+                shadow_casters.push(relic_inst);
+            }
+            underwater_draws.push(relic_inst);
+
+            if core_glow > 0.14 && dist_sq <= 225.0 {
+                let floor_y = bed_y(r.pos_xz);
+                let breath = 0.88 + 0.12 * (sim_time_sec * 1.65 + r.yaw * 2.1).sin();
+                let intensity = (core_glow * 0.96 * breath).clamp(0.0, 1.15);
+                let light_y = match r.kind {
+                    RelicKind::SunkenObelisk => floor_y + 1.35 * r.scale,
+                    RelicKind::SunkenGate | RelicKind::TideDial => floor_y + 0.80 * r.scale,
+                };
+                relic_light_candidates.push((
+                    dist_sq,
+                    LanternLight {
+                        pos: Vec3::new(r.pos_xz.x, light_y.min(-0.38), r.pos_xz.y),
+                        intensity,
+                    },
+                ));
+            }
+
+            if dist_sq <= 210.0 {
+                // Favor nearby relics that are actively revealed or awakened for the primary lakebed seal.
+                let score = dist_sq - (r.reveal * 18.0 + r.awake_glow * 14.0);
+                if best_seal.is_none_or(|(best_s, _)| score < best_s) {
+                    let target_basin = nearest_basin(r.pos_xz);
+                    best_seal = Some((
+                        score,
+                        RelicSealFrame {
+                            pos_xz: r.pos_xz,
+                            ley_target_xz: target_basin.center,
+                            attuned_face: r.attuned_face,
+                            awake_glow: r.awake_glow,
+                            reveal: r.reveal,
+                            pulse: r.pulse,
+                        },
+                    ));
+                }
+            }
+        }
+        let relic_seal = best_seal.map_or_else(RelicSealFrame::default, |(_, s)| s);
+
         // Habitats (stratified miniature-biome flora, floating lotus pads, and duckweed drifts).
         let mut spore_light_candidates: Vec<(f32, LanternLight)> = Vec::new();
         for (idx, h_curr) in curr.world.habitats.iter().enumerate() {
@@ -538,14 +633,24 @@ impl SceneExtractor {
             surface_dimples[slot] = item;
         }
 
-        // Prioritize luminous Lantern fish first; fill any spare light slots with nearby SporePod groves.
+        // Prioritize luminous Lantern fish first, then awakened Sunken Relics, then SporePod groves.
         lantern_candidates.sort_by(|lhs, rhs| lhs.0.total_cmp(&rhs.0));
+        relic_light_candidates.sort_by(|lhs, rhs| lhs.0.total_cmp(&rhs.0));
         spore_light_candidates.sort_by(|lhs, rhs| lhs.0.total_cmp(&rhs.0));
         let mut lantern_lights = [LanternLight::default(); MAX_LANTERN_LIGHTS];
         let mut light_slot = 0usize;
         for (_, item) in lantern_candidates.into_iter().take(MAX_LANTERN_LIGHTS) {
             lantern_lights[light_slot] = item;
             light_slot += 1;
+        }
+        if light_slot < MAX_LANTERN_LIGHTS {
+            for (_, item) in relic_light_candidates
+                .into_iter()
+                .take(MAX_LANTERN_LIGHTS - light_slot)
+            {
+                lantern_lights[light_slot] = item;
+                light_slot += 1;
+            }
         }
         if light_slot < MAX_LANTERN_LIGHTS {
             for (_, item) in spore_light_candidates
@@ -738,6 +843,35 @@ impl SceneExtractor {
             ],
         };
 
+        let drifter = if curr.world.drifter.active {
+            let d_curr = curr.world.drifter;
+            let d_prev = prev.world.drifter;
+            if d_prev.active && d_curr.age >= d_prev.age {
+                DeepDrifterFrame {
+                    pos_xz: d_prev.pos_xz.lerp(d_curr.pos_xz, a),
+                    heading: lerp_angle(d_prev.heading, d_curr.heading, a),
+                    phase: lerp(d_prev.phase, d_curr.phase, a),
+                    presence: lerp(d_prev.presence, d_curr.presence, a),
+                    reveal: lerp(d_prev.reveal, d_curr.reveal, a),
+                }
+            } else {
+                DeepDrifterFrame {
+                    pos_xz: d_curr.pos_xz,
+                    heading: d_curr.heading,
+                    phase: d_curr.phase,
+                    presence: d_curr.presence,
+                    reveal: d_curr.reveal,
+                }
+            }
+        } else {
+            DeepDrifterFrame::default()
+        };
+        let mystery_resonance = lerp(
+            prev.world.mystery_resonance,
+            curr.world.mystery_resonance,
+            a,
+        );
+
         RenderFrame {
             sim_time_sec,
             presentation_time_sec: pres_time_f32,
@@ -754,12 +888,16 @@ impl SceneExtractor {
             calmness,
             basin_eye_charge,
             basin_awakening_pulse,
+            mystery_resonance,
+            awakened_relic_count: curr.world.awakened_relic_count,
             basin: BasinRenderInfo {
                 center_xz: basin.center,
                 eye_radius: basin.eye_radius,
                 spin: basin.spin,
             },
             portal,
+            relic_seal,
+            drifter,
             surface_dimples,
             lantern_lights,
             ripples,
@@ -820,6 +958,16 @@ fn interpolate_habitat(prev: &HabitatSnapshot, curr: &HabitatSnapshot, t: f32) -
     }
 }
 
+fn interpolate_relic(prev: &SunkenRelic, curr: &SunkenRelic, t: f32) -> SunkenRelic {
+    SunkenRelic {
+        awake_glow: lerp(prev.awake_glow, curr.awake_glow, t),
+        pulse: lerp(prev.pulse, curr.pulse, t),
+        reveal: lerp(prev.reveal, curr.reveal, t),
+        stillness_charge: lerp(prev.stillness_charge, curr.stillness_charge, t),
+        ..*curr
+    }
+}
+
 const fn creature_mesh_kind(kind: CreatureKind) -> MeshKind {
     match kind {
         CreatureKind::Koi => MeshKind::Koi,
@@ -851,6 +999,14 @@ const fn env_prop_mesh_kind(kind: EnvPropKind) -> MeshKind {
     }
 }
 
+const fn relic_mesh_kind(kind: RelicKind) -> MeshKind {
+    match kind {
+        RelicKind::SunkenObelisk => MeshKind::SunkenObelisk,
+        RelicKind::SunkenGate => MeshKind::SunkenGate,
+        RelicKind::TideDial => MeshKind::TideDial,
+    }
+}
+
 const fn mote_mesh_kind(kind: MoteKind) -> MeshKind {
     match kind {
         MoteKind::SiltSpeck => MeshKind::MoteSpeck,
@@ -867,6 +1023,37 @@ const fn biome_color_variant(biome: BiomeKind) -> f32 {
         BiomeKind::LanternGrotto => 0.72,
         BiomeKind::BasinSanctuary => 0.88,
     }
+}
+
+fn relic_model_matrix(r: &SunkenRelic, time: f32) -> Mat4 {
+    let floor_y = bed_y(r.pos_xz);
+    let grad = bed_gradient(r.pos_xz);
+    // Ancient relics tilt ever so slightly with the lakebed slope; awakened TideDials slowly revolve!
+    let slope_follow = match r.kind {
+        RelicKind::SunkenObelisk => 0.18,
+        RelicKind::SunkenGate => 0.14,
+        RelicKind::TideDial => 0.22,
+    };
+    let pitch = (grad.y * slope_follow).clamp(-0.20, 0.20);
+    let roll = (-grad.x * slope_follow).clamp(-0.20, 0.20);
+    let dial_spin = if r.kind == RelicKind::TideDial {
+        time * (0.04 + r.awake_glow * 0.28)
+    } else {
+        0.0
+    };
+    let rot = Quat::from_rotation_x(pitch)
+        * Quat::from_rotation_z(roll)
+        * Quat::from_rotation_y(r.yaw + dial_spin);
+    let y_scale = match r.kind {
+        RelicKind::SunkenObelisk => r.scale * 1.12,
+        RelicKind::SunkenGate => r.scale * 1.08,
+        RelicKind::TideDial => r.scale,
+    };
+    Mat4::from_scale_rotation_translation(
+        Vec3::new(r.scale, y_scale, r.scale),
+        rot,
+        Vec3::new(r.pos_xz.x, floor_y, r.pos_xz.y),
+    )
 }
 
 fn env_prop_model_matrix(p: &EnvProp) -> Mat4 {
@@ -1223,12 +1410,20 @@ mod tests {
             MeshKind::SunkenDriftwood,
             MeshKind::SteppedStones,
             MeshKind::GrottoArch,
+            MeshKind::SunkenObelisk,
+            MeshKind::SunkenGate,
+            MeshKind::TideDial,
         ] {
             assert!(
                 frame.underwater_draws.iter().any(|d| d.mesh == expected),
                 "expected {expected:?} in underwater draw list"
             );
         }
+        assert!(
+            (1..=6).contains(&frame.relic_seal.attuned_face),
+            "expected a nearby Sunken Relic seal to be extracted, got {:?}",
+            frame.relic_seal
+        );
         assert!(
             frame.mote_draws.len() >= 20,
             "expected active suspended water motes in mote_draws, found {}",
