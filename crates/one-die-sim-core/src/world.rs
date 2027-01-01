@@ -17,10 +17,11 @@ use one_die_die::{
 use one_die_kernel::time::{SimTick, PHYSICS_DT};
 use one_die_pond::{Floater, PassingWave, PondState, RiteCall};
 use one_die_surface::{Footprint, Splash, WaterSkin};
-use one_die_terrain::{attractor_flow, depth_norm, surface_height, surface_normal};
+use one_die_terrain::{attractor_flow, depth_norm};
 
 use crate::language::{SimCommand, SimEvent, SimSnapshot};
 use crate::portal::Portal;
+use crate::waters::{surface_height, surface_normal};
 
 /// Momentary jolt a tap on the water-skin sends through the die resting on it.
 const TAP_JOLT: f32 = 0.06;
@@ -103,8 +104,8 @@ impl World {
 
 /// The living water-skin over the pond bed at one instant, as the footing the die asks for.
 ///
-/// The die declares [`Footing`] without knowing what fills it; this is where the terrain's
-/// swell, depth and basin flow are fitted to that shape.
+/// The die declares [`Footing`] without knowing what fills it; this is where the skin's swell
+/// and the terrain's depth and basin flow are fitted to that shape.
 #[derive(Clone, Copy)]
 struct SkinBeneathDie {
     sim_time_sec: f32,

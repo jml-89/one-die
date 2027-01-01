@@ -1,4 +1,4 @@
-//! Continuous analytical bathymetry, Spiral Basin weird attractors, and living water-skin swells.
+//! Continuous analytical bathymetry, Spiral Basin weird attractors, and the flow they stir.
 //!
 //! This crate is the only place the shape of the pond is written down. Presentation does not
 //! re-derive it: `one-die-scene` samples these functions onto grids and hands backends the
@@ -18,7 +18,7 @@
 
 use num_traits::Float;
 
-use glam::{Vec2, Vec3};
+use glam::Vec2;
 
 /// Nominal shallow floor depth near the starting sunlit shoal.
 pub const SHALLOW_BED_Y: f32 = -1.85;
@@ -369,57 +369,6 @@ pub fn attractor_flow(pos_xz: Vec2, time: f32) -> AttractorSample {
         outer_pull,
         in_eye,
     }
-}
-
-/// Living water-skin vertical swell height `y` around `0.0`.
-///
-/// Gentle and organic so the resting die visibly breathes on surface tension; flattens to
-/// mirror-calm inside a Spiral Basin's Quiet Eye and grows slightly choppier when rushed.
-#[must_use]
-pub fn surface_height(pos_xz: Vec2, time: f32, calmness: f32) -> f32 {
-    surface_height_with_basin(pos_xz, nearest_basin(pos_xz), time, calmness)
-}
-
-/// [`surface_height`] given the Spiral Basin nearest to `pos_xz`, for callers that sample many
-/// times at a fixed point and can look the basin up once.
-#[must_use]
-pub fn surface_height_with_basin(
-    pos_xz: Vec2,
-    basin: SpiralBasin,
-    time: f32,
-    calmness: f32,
-) -> f32 {
-    let bd = pos_xz.distance(basin.center);
-    let in_eye = 1.0 - smoothstep(basin.eye_radius * 0.45, basin.eye_radius * 1.15, bd);
-    let agitation = 1.0 - calmness.clamp(0.0, 1.0);
-
-    // Slow primary aqueous breath + cross-swell weft.
-    let swell1 = (pos_xz.x * 0.48 + pos_xz.y * 0.31 + time * 1.15).sin();
-    let swell2 = (pos_xz.x * -0.34 + pos_xz.y * 0.56 - time * 0.88).cos();
-    let chop = (pos_xz.x * 1.35 - pos_xz.y * 1.18 + time * 2.9).sin() * agitation * 0.45;
-
-    // Subtle concentric spiral ridge along the basin rim.
-    let rim_ring = (-(bd - basin.eye_radius * 1.55).powi(2) / (basin.eye_radius * 1.1).powi(2))
-        .exp()
-        * (bd * 2.4 - time * 1.55).sin()
-        * 0.35;
-
-    let amp = (0.022 + agitation * 0.016) * (1.0 - in_eye * 0.78);
-    (swell1 * 0.52 + swell2 * 0.38 + chop + rim_ring) * amp
-}
-
-/// Approximate upward unit normal of the living water-skin at `(pos_xz, time)`.
-#[must_use]
-pub fn surface_normal(pos_xz: Vec2, time: f32, calmness: f32) -> Vec3 {
-    let eps = 0.18;
-    let hx = (surface_height(pos_xz + Vec2::new(eps, 0.0), time, calmness)
-        - surface_height(pos_xz - Vec2::new(eps, 0.0), time, calmness))
-        / (2.0 * eps);
-    let hz = (surface_height(pos_xz + Vec2::new(0.0, eps), time, calmness)
-        - surface_height(pos_xz - Vec2::new(0.0, eps), time, calmness))
-        / (2.0 * eps);
-    // Keep surface tilt subtle so the die never looks jittery, just gently cradled on swells.
-    Vec3::new(-hx * 1.4, 1.0, -hz * 1.4).normalize()
 }
 
 /// Subtle organic noise helper exported for world-space micro-variations.
