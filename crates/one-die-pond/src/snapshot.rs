@@ -3,11 +3,12 @@
 use glam::{Vec2, Vec3};
 use one_die_terrain::{BiomeKind, SpiralBasin};
 
-use crate::world::{
+use crate::entities::{
     CreatureKind, CreatureMood, DeepDrifter, EnvProp, FloraKind, FoodPellet, PondBubble,
-    PondCreature, PondHabitat, PondRipple, SunkenRelic, WaterMote, WorldState, MAX_BUBBLES,
-    MAX_MOTES, MAX_PELLETS, MAX_POND_RIPPLES,
+    PondCreature, PondHabitat, PondRipple, SunkenRelic, WaterMote, MAX_BUBBLES, MAX_MOTES,
+    MAX_PELLETS, MAX_POND_RIPPLES,
 };
+use crate::state::WorldState;
 
 /// Immutable creature state captured at a discrete simulation tick.
 #[derive(Clone, Copy, Debug)]
