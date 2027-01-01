@@ -26,7 +26,7 @@ pub struct Splash {
 }
 
 /// A fading ink ring left on the skin by a [`Splash`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InkRipple {
     pub pos_xz: Vec2,
     pub age: f32,
@@ -38,7 +38,7 @@ pub struct InkRipple {
 /// An expanding wave launched by tapping the water-skin.
 ///
 /// Its crest travels outward at [`TAP_WAVE_SPEED`] for [`TAP_WAVE_MAX_AGE`] seconds.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TapWave {
     pub origin_xz: Vec2,
     pub age: f32,

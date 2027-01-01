@@ -2,9 +2,12 @@
 //!
 //! A tap on the water-skin launches a [`TapWave`] that travels outward and reports a
 //! [`WaveArrival`] when its crest reaches whatever floats on the skin; anything striking the
-//! skin leaves an [`InkRipple`]. The live [`WaterSkin`] is private state: other contexts feed
-//! it taps and [`Splash`]es, hear arrivals and [`WaveFront`]s, and read it only through the
-//! immutable [`WaterSkinSnapshot`].
+//! skin leaves an [`InkRipple`].
+//!
+//! This crate is a functional core. [`WaterSkin`] is the skin's whole state as a plain value
+//! with public fields; tapping, splashing and stepping each consume a skin and return the
+//! skin that results. Nothing here holds state between calls. Presentation still reads the
+//! skin only through the [`WaterSkinSnapshot`] that `one-die-sim` publishes.
 //!
 //! This crate knows neither the die nor the pond. It sees a [`Footprint`] resting on it;
 //! `one-die-sim` mediates. The *shape* of the skin (its swell height and normal) is stateless

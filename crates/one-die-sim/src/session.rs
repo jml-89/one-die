@@ -229,7 +229,7 @@ impl Simulation {
                 SimCommand::Roll { tap_world_dir } => {
                     let (die, launch) = self.die.clone().roll(tap_world_dir);
                     self.die = die;
-                    self.surface.splash(splash_on_skin(launch.splash));
+                    self.surface = self.surface.clone().splash(splash_on_skin(launch.splash));
                     events.push(SimEvent::Toss(launch.feedback));
                 }
                 SimCommand::TapDie {
@@ -238,11 +238,11 @@ impl Simulation {
                 } => {
                     let (die, launch) = self.die.clone().tap_die(world_point, world_normal);
                     self.die = die;
-                    self.surface.splash(splash_on_skin(launch.splash));
+                    self.surface = self.surface.clone().splash(splash_on_skin(launch.splash));
                     events.push(SimEvent::Toss(launch.feedback));
                 }
                 SimCommand::TapWaterSkin { world_xz } => {
-                    self.surface.tap(world_xz);
+                    self.surface = self.surface.clone().tap(world_xz);
                     self.die = self.die.clone().with_impact_jolt(TAP_JOLT);
                     events.push(SimEvent::WaterSkinTap {
                         depth_norm: depth_norm(world_xz),
@@ -264,15 +264,15 @@ impl Simulation {
             under_nudge_lift: self.pond.under_nudge_lift(),
             under_nudge_tilt: self.pond.under_nudge_tilt(),
         };
-        let strikes: Vec<WaveStrike> = self
-            .surface
-            .step(
-                PHYSICS_DT,
-                Footprint {
-                    center_xz: die_xz,
-                    radius: DIE_FOOTPRINT_RADIUS,
-                },
-            )
+        let (surface, arrivals) = self.surface.clone().step(
+            PHYSICS_DT,
+            Footprint {
+                center_xz: die_xz,
+                radius: DIE_FOOTPRINT_RADIUS,
+            },
+        );
+        self.surface = surface;
+        let strikes: Vec<WaveStrike> = arrivals
             .into_iter()
             .map(|arrival| WaveStrike {
                 origin_xz: arrival.origin_xz,
@@ -282,7 +282,7 @@ impl Simulation {
         let (die, die_out) = self.die.clone().step_fixed(PHYSICS_DT, env, &strikes);
         self.die = die;
         for &splash in &die_out.splashes {
-            self.surface.splash(splash_on_skin(splash));
+            self.surface = self.surface.clone().splash(splash_on_skin(splash));
         }
         die_out
     }
