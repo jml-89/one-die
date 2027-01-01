@@ -6,10 +6,11 @@ use one_die_meshes::{
 };
 use one_die_sim::{
     bed_y, face_of_rite, nearest_basin, CreatureKind, FloraKind, FoodPellet, PondBubble, RelicKind,
-    RenderAlpha, SimSnapshot, WaterMote, RAIN_DURATION,
+    RenderAlpha, SimSnapshot, WaterMote, RAIN_DURATION, TAP_WAVE_SPEED,
 };
 use one_die_view::DieCamera;
 
+use crate::fields::FieldBaker;
 use crate::frame::{
     AnimParams, BasinRenderInfo, DeepDrifterFrame, DiePose, DrawInstance, InkRippleFrame,
     LanternLight, PondRippleFrame, PortalFieldsFrame, RelicSealFrame, RenderFrame, SurfaceDimple,
@@ -26,10 +27,35 @@ use crate::transforms::{
 };
 
 /// Translates double-buffered [`SimSnapshot`]s into interpolated [`RenderFrame`]s.
-#[derive(Clone, Debug, Default)]
-pub struct SceneExtractor;
+///
+/// The extractor remembers which terrain field samples it has already handed out, so frames
+/// must be consumed in order by a single backend.
+#[derive(Clone, Debug)]
+pub struct SceneExtractor {
+    fields: FieldBaker,
+}
+
+impl Default for SceneExtractor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SceneExtractor {
+    /// Creates an extractor that has sent no terrain fields yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            fields: FieldBaker::new(),
+        }
+    }
+
+    /// Makes the next frame carry both terrain fields whole, for a backend that has lost its
+    /// copy (a new renderer, or a restored graphics context).
+    pub const fn resend_fields(&mut self) {
+        self.fields.reset();
+    }
+
     /// Returns the interpolated world pose of the hero die between `prev` and `curr`.
     #[must_use]
     pub fn interpolated_die_pose(
@@ -52,6 +78,7 @@ impl SceneExtractor {
         reason = "interpolates all domain entities and populates shadow + underwater render lists in one pass"
     )]
     pub fn extract(
+        &mut self,
         prev: &SimSnapshot,
         curr: &SimSnapshot,
         alpha: RenderAlpha,
@@ -113,6 +140,14 @@ impl SceneExtractor {
         let skin_snap_x = (camera.focus.x / skin_step).floor() * skin_step;
         let skin_snap_z = (camera.focus.z / skin_step).floor() * skin_step;
         let water_skin_model = Mat4::from_translation(Vec3::new(skin_snap_x, 0.0, skin_snap_z));
+
+        // Sample the terrain under both grids; the backend displaces them from these samples.
+        let bed_field = self
+            .fields
+            .bake_bed(Vec2::new(camera.focus.x, camera.focus.z));
+        let skin_field =
+            self.fields
+                .bake_skin(Vec2::new(skin_snap_x, skin_snap_z), sim_time_sec, calmness);
 
         let basin = curr.pond.active_basin;
         let basin_floor_y = bed_y(basin.center);
@@ -642,8 +677,11 @@ impl SceneExtractor {
             ripples,
             tap_waves,
             pond_ripples,
+            tap_wave_speed: TAP_WAVE_SPEED,
             pond_bed_model,
             water_skin_model,
+            bed_field,
+            skin_field,
             shadow_casters,
             underwater_draws,
             mote_draws,

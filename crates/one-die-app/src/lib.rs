@@ -40,6 +40,7 @@ pub struct App {
     sim: Simulation,
     step_driver: FixedStepDriver,
     camera: DieCamera,
+    scene: SceneExtractor,
     audio_planner: AudioPlanner,
     input_queue: VecDeque<HostInput>,
     last_alpha: RenderAlpha,
@@ -65,6 +66,7 @@ impl App {
             sim,
             step_driver: FixedStepDriver::default(),
             camera,
+            scene: SceneExtractor::new(),
             audio_planner: AudioPlanner::new(),
             input_queue: VecDeque::new(),
             last_alpha: RenderAlpha::ONE,
@@ -107,7 +109,7 @@ impl App {
         );
 
         // Extract an interpolated backend-agnostic RenderFrame.
-        let render = SceneExtractor::extract(
+        let render = self.scene.extract(
             self.sim.prev_snapshot(),
             self.sim.curr_snapshot(),
             step.alpha,

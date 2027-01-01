@@ -1,8 +1,8 @@
 //! Continuous analytical bathymetry, Spiral Basin weird attractors, and living water-skin swells.
 //!
-//! **Published Language note:** `bed_y_with_basin` and `surface_height` are mirrored in
-//! `one-die-render-webgl`'s `scene.vert.glsl` so GPU terrain/surface displacement stays
-//! geometrically locked to the simulation's contact and ecology fields.
+//! This crate is the only place the shape of the pond is written down. Presentation does not
+//! re-derive it: `one-die-scene` samples these functions onto grids and hands backends the
+//! samples, so a change here reaches the screen without touching a shader.
 
 use glam::{Vec2, Vec3};
 
@@ -59,10 +59,6 @@ pub struct AttractorSample {
 }
 
 /// Distinct miniature freshwater biomes emerging organically across depth bands and regional shifts.
-///
-/// **Published Language note:** `biome_climate` is mirrored in `one-die-render-webgl`'s
-/// `scene.frag.glsl` so lakebed ground textures, pebble bars, mossy flats, and grotto lichen match
-/// the simulation's ecological biomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BiomeKind {
     /// Sunlit warm pebble & lotus-pad shallows with cattails, water ferns, and basking river stones.
@@ -176,7 +172,6 @@ pub fn nearest_basin(pos_xz: Vec2) -> SpiralBasin {
 }
 
 /// Continuous analytical lakebed elevation `y` (negative below the `y = 0` water-skin).
-/// Matches the vertex & per-fragment bathymetry formula in `scene.vert.glsl` and `scene.frag.glsl`!
 ///
 /// - Sunlit gravel/sand shoals (`-1.50` to `-2.35`): starting shelf and braided bars.
 /// - Stepped terraced drop-offs (`-2.35` to `-5.40`): dramatic cut shelves & meandering channels.
@@ -250,7 +245,7 @@ pub fn depth_norm(pos_xz: Vec2) -> f32 {
     ((-y - 1.85) / 6.25).clamp(0.0, 1.0)
 }
 
-/// Smooth organic `[0.0, 1.0]` miniature-biome variation field (mirrored in `scene.frag.glsl`).
+/// Smooth organic `[0.0, 1.0]` miniature-biome variation field.
 #[must_use]
 pub fn biome_climate(pos_xz: Vec2) -> f32 {
     let wx = pos_xz.x + (pos_xz.y * 0.14 + 0.8).sin() * 1.65;
@@ -368,7 +363,18 @@ pub fn attractor_flow(pos_xz: Vec2, time: f32) -> AttractorSample {
 /// mirror-calm inside a Spiral Basin's Quiet Eye and grows slightly choppier when rushed.
 #[must_use]
 pub fn surface_height(pos_xz: Vec2, time: f32, calmness: f32) -> f32 {
-    let basin = nearest_basin(pos_xz);
+    surface_height_with_basin(pos_xz, nearest_basin(pos_xz), time, calmness)
+}
+
+/// [`surface_height`] given the Spiral Basin nearest to `pos_xz`, for callers that sample many
+/// times at a fixed point and can look the basin up once.
+#[must_use]
+pub fn surface_height_with_basin(
+    pos_xz: Vec2,
+    basin: SpiralBasin,
+    time: f32,
+    calmness: f32,
+) -> f32 {
     let bd = pos_xz.distance(basin.center);
     let in_eye = 1.0 - smoothstep(basin.eye_radius * 0.45, basin.eye_radius * 1.15, bd);
     let agitation = 1.0 - calmness.clamp(0.0, 1.0);

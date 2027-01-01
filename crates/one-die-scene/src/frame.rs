@@ -2,6 +2,8 @@
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use one_die_meshes::MeshKind;
+
+use crate::fields::FieldFrame;
 use one_die_sim::{MAX_POND_RIPPLES, MAX_RIPPLES, MAX_TAP_WAVES};
 
 /// Maximum number of near-surface creatures contributing meniscus dimples to the water-skin shader.
@@ -84,7 +86,8 @@ pub struct DrawInstance {
     pub prop_fx: [f32; 2],
 }
 
-/// Nearest Spiral Basin parameters required by the bathymetry and water-skin shaders.
+/// The Spiral Basin nearest the die, for the basin's own decorative effects (its shape is
+/// already part of the terrain fields).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BasinRenderInfo {
     pub center_xz: Vec2,
@@ -213,8 +216,15 @@ pub struct RenderFrame {
     pub ripples: [InkRippleFrame; RENDER_MAX_RIPPLES],
     pub tap_waves: [TapWaveFrame; RENDER_MAX_TAP_WAVES],
     pub pond_ripples: Vec<PondRippleFrame>,
+    /// Crest speed of every tap wave in world units per second (radius = `age * speed`).
+    pub tap_wave_speed: f32,
     pub pond_bed_model: Mat4,
     pub water_skin_model: Mat4,
+    /// This frame's updates to the bed field (`[bed height, biome climate]` per texel), which
+    /// the pond-bed grid is displaced and shaded from.
+    pub bed_field: FieldFrame,
+    /// This frame's water-skin height field, which the water-skin grid is displaced from.
+    pub skin_field: FieldFrame,
     /// Instances drawn into Pass 1 (shadow map), including the hero die and nearby underwater life.
     pub shadow_casters: Vec<DrawInstance>,
     /// Instances drawn into Pass 2 beneath the water-skin (stone ring, landmarks, relics, flora, creatures, pellets, bubbles).
