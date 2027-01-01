@@ -91,7 +91,8 @@ impl PondState {
         let lev_ang = region_hash(cx, cz, 11) * core::f32::consts::TAU;
         let lev_xz = basin.center + Vec2::new(lev_ang.cos(), -lev_ang.sin()) * 1.1;
         let lev_y = (bed_y(lev_xz) + 1.45).clamp(-6.8, -3.2);
-        self.spawn_native_creature(
+        self.shoal.spawn_native(
+            &mut self.rng,
             CreatureKind::Leviathan,
             Vec3::new(lev_xz.x, lev_y, lev_xz.y),
             basin.center,
@@ -104,7 +105,8 @@ impl PondState {
         let turt_ang = region_hash(cx, cz, 21) * core::f32::consts::TAU;
         let turt_r = basin.eye_radius * (1.1 + region_hash(cx, cz, 22) * 1.2);
         let turt_xz = basin.center + Vec2::new(turt_ang.cos(), -turt_ang.sin()) * turt_r;
-        self.spawn_native_creature(
+        self.shoal.spawn_native(
+            &mut self.rng,
             CreatureKind::Turtle,
             Vec3::new(turt_xz.x, -0.95, turt_xz.y),
             basin.center,
@@ -119,7 +121,8 @@ impl PondState {
             let lr = basin.eye_radius * (1.9 + region_hash(cx, cz, 26 + l * 3) * 2.2);
             let l_xz = basin.center + Vec2::new(la.cos(), -la.sin()) * lr;
             let l_y = (bed_y(l_xz) * 0.52).clamp(-2.85, -1.25);
-            self.spawn_native_creature(
+            self.shoal.spawn_native(
+                &mut self.rng,
                 CreatureKind::Lantern,
                 Vec3::new(l_xz.x, l_y, l_xz.y),
                 l_xz,
@@ -134,7 +137,8 @@ impl PondState {
             let a = region_hash(cx, cz, 30 + k * 3) * core::f32::consts::TAU;
             let r = basin.eye_radius * (2.6 + region_hash(cx, cz, 31 + k * 3) * 1.9);
             let k_xz = basin.center + Vec2::new(a.cos(), -a.sin()) * r;
-            self.spawn_native_creature(
+            self.shoal.spawn_native(
+                &mut self.rng,
                 CreatureKind::Koi,
                 Vec3::new(k_xz.x, -0.92, k_xz.y),
                 k_xz,
@@ -151,7 +155,8 @@ impl PondState {
         for m in 0..3u32 {
             let ma = shoal_ang + (m as f32 - 1.0) * 0.65;
             let m_xz = shoal_center + Vec2::new(ma.cos(), -ma.sin()) * (0.45 + m as f32 * 0.25);
-            self.spawn_native_creature(
+            self.shoal.spawn_native(
+                &mut self.rng,
                 CreatureKind::Minnow,
                 Vec3::new(m_xz.x, -0.74 - m as f32 * 0.05, m_xz.y),
                 shoal_center,
@@ -206,7 +211,7 @@ impl PondState {
                 }
             };
 
-            self.push_env_prop_capped(
+            self.flora.push_env_prop_capped(
                 EnvProp {
                     pos_xz: anchor,
                     cell,
@@ -257,7 +262,7 @@ impl PondState {
                 } else {
                     Vec2::ZERO
                 };
-                self.push_habitat_capped(
+                self.flora.push_habitat_capped(
                     PondHabitat {
                         pos_xz: spot,
                         kelp_offset_xz: kelp_off,
@@ -303,7 +308,7 @@ impl PondState {
                 [usize::from(((region_hash(cx, cz, salt + 3) * 6.0).floor() as u8).clamp(0, 5))];
             let id = Self::relic_id(cell, r_idx);
             let awakened = self.reliquary.awakened_ids.contains(&id);
-            self.push_relic_capped(
+            self.reliquary.push_capped(
                 SunkenRelic {
                     id,
                     pos_xz: r_xz,
@@ -323,44 +328,6 @@ impl PondState {
         }
     }
 
-    pub(crate) fn push_habitat_capped(&mut self, hab: PondHabitat, focus_xz: Vec2) {
-        if self.flora.habitats.len() >= MAX_HABITATS {
-            if let Some((far_idx, _)) =
-                self.flora
-                    .habitats
-                    .iter()
-                    .enumerate()
-                    .max_by(|(_, a), (_, b)| {
-                        a.pos_xz
-                            .distance_squared(focus_xz)
-                            .total_cmp(&b.pos_xz.distance_squared(focus_xz))
-                    })
-            {
-                self.flora.habitats.remove(far_idx);
-            }
-        }
-        self.flora.habitats.push(hab);
-    }
-
-    pub(crate) fn push_env_prop_capped(&mut self, prop: EnvProp, focus_xz: Vec2) {
-        if self.flora.env_props.len() >= MAX_ENV_PROPS {
-            if let Some((far_idx, _)) =
-                self.flora
-                    .env_props
-                    .iter()
-                    .enumerate()
-                    .max_by(|(_, a), (_, b)| {
-                        a.pos_xz
-                            .distance_squared(focus_xz)
-                            .total_cmp(&b.pos_xz.distance_squared(focus_xz))
-                    })
-            {
-                self.flora.env_props.remove(far_idx);
-            }
-        }
-        self.flora.env_props.push(prop);
-    }
-
     pub(crate) fn relic_id(cell: (i32, i32), local_idx: u32) -> u64 {
         let a = i64::from(cell.0)
             .cast_unsigned()
@@ -370,44 +337,5 @@ impl PondState {
             .wrapping_mul(0xBF58_476D_1CE4_E5B9);
         let c = u64::from(local_idx).wrapping_mul(0x94D0_49BB_1331_11EB);
         a ^ b.rotate_left(23) ^ c.rotate_left(41) ^ 0x71E0_C0DE_51A7_9921
-    }
-
-    pub(crate) fn push_relic_capped(&mut self, relic: SunkenRelic, focus_xz: Vec2) {
-        if self
-            .reliquary
-            .relics
-            .iter()
-            .any(|existing| existing.id == relic.id)
-        {
-            return;
-        }
-        if self.reliquary.relics.len() >= MAX_RELICS {
-            if let Some((far_idx, _)) = self
-                .reliquary
-                .relics
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| !r.awakened)
-                .max_by(|(_, a), (_, b)| {
-                    a.pos_xz
-                        .distance_squared(focus_xz)
-                        .total_cmp(&b.pos_xz.distance_squared(focus_xz))
-                })
-                .or_else(|| {
-                    self.reliquary
-                        .relics
-                        .iter()
-                        .enumerate()
-                        .max_by(|(_, a), (_, b)| {
-                            a.pos_xz
-                                .distance_squared(focus_xz)
-                                .total_cmp(&b.pos_xz.distance_squared(focus_xz))
-                        })
-                })
-            {
-                self.reliquary.relics.remove(far_idx);
-            }
-        }
-        self.reliquary.relics.push(relic);
     }
 }

@@ -26,3 +26,30 @@ impl UnderNudge {
         }
     }
 }
+
+impl UnderNudge {
+    /// Advances the damped spring by `dt` seconds.
+    #[must_use]
+    pub fn step(mut self, dt: f32) -> Self {
+        let lift_acc = -self.lift * 28.0 - self.lift_vel * 6.8;
+        self.lift_vel += lift_acc * dt;
+        self.lift = (self.lift + self.lift_vel * dt).clamp(-0.025, 0.055);
+
+        let tilt_acc = -self.tilt * 22.0 - self.tilt_vel * 5.8;
+        self.tilt_vel += tilt_acc * dt;
+        self.tilt += self.tilt_vel * dt;
+        if self.tilt.length() > 0.10 {
+            self.tilt = self.tilt.normalize() * 0.10;
+        }
+        self
+    }
+
+    /// The spring after something brushes the underside at horizontal offset direction
+    /// `off_dir` from the floater's center with the given `strength` (`0..1`).
+    #[must_use]
+    pub fn pushed(mut self, off_dir: Vec2, strength: f32) -> Self {
+        self.lift_vel += 0.22 * strength;
+        self.tilt_vel += Vec2::new(-off_dir.x, -off_dir.y) * (0.42 * strength);
+        self
+    }
+}

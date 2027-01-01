@@ -28,10 +28,10 @@
 
 extern crate alloc;
 
-mod ambient;
 mod behavior;
 mod bubbles;
-mod creatures;
+mod chance;
+mod drifter;
 mod entities;
 mod events;
 mod eye;
@@ -39,20 +39,26 @@ mod fields;
 mod flora;
 mod kinematics;
 mod larder;
+mod math;
 mod mood;
 mod motes;
 mod nudge;
 mod population;
-mod portal;
 mod reliquary;
 mod ripples;
 mod rite;
+mod rites;
 mod shoal;
 mod snapshot;
 mod state;
 mod tick;
+mod waters;
 
 pub use bubbles::Bubbles;
+pub use chance::Lcg;
+pub use drifter::{
+    glide, illuminated as drifter_illuminated, rung_by_call as drifter_rung_by_call,
+};
 pub use entities::{
     CreatureKind, CreatureMood, DeepDrifter, EnvProp, EnvPropKind, FloraKind, FoodPellet, MoteKind,
     PondBubble, PondCreature, PondHabitat, PondRipple, RelicKind, SteeringIntent, SunkenRelic,
@@ -68,9 +74,10 @@ pub use larder::Larder;
 pub use mood::Mood;
 pub use motes::Motes;
 pub use nudge::UnderNudge;
-pub use reliquary::Reliquary;
-pub use ripples::Ripples;
+pub use reliquary::{Reliquary, SonarReply};
+pub use ripples::{RippleFront, Ripples};
 pub use rite::{Floater, PassingWave, Rite, RiteCall};
-pub use shoal::Shoal;
+pub use shoal::{CallAnswer, Nudge, Shoal, Surroundings, Swim};
 pub use snapshot::{CreatureSnapshot, HabitatSnapshot, PondSnapshot};
 pub use state::PondState;
+pub use waters::{BubbleSeed, Glow, RippleSeed, Stir, Sweep};

@@ -1,13 +1,12 @@
 //! The pond aggregate: its private live state, construction, and cheap field queries.
 
 use alloc::vec::Vec;
-use num_traits::Euclid;
-use num_traits::Float;
 
 use glam::Vec2;
 use one_die_terrain::nearest_basin;
 
 use crate::bubbles::Bubbles;
+use crate::chance::Lcg;
 use crate::entities::{CreatureKind, DeepDrifter};
 use crate::eye::QuietEye;
 use crate::fields::RiteFields;
@@ -51,19 +50,18 @@ pub struct PondState {
     pub total_creations: u64,
     /// Macro-cells whose native inhabitants have been streamed in.
     pub populated_cells: Vec<(i32, i32)>,
-    pub prng_state: u64,
+    /// The pond's single stream of chance.
+    pub rng: Lcg,
     /// Set by a discrete event that should refresh creature decisions before the next
     /// scheduled behavior pass.
     pub behavior_dirty: bool,
 }
 
 impl PondState {
-    pub(crate) const DEFAULT_PRNG_SEED: u64 = 0x51A7_9E37_4B2C_1D0F;
-
     /// Creates a new pond world using the canonical deterministic default seed.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_seed(Self::DEFAULT_PRNG_SEED)
+        Self::with_seed(Lcg::DEFAULT_SEED)
     }
 
     /// Creates a new pond world seeded deterministically from `seed`, with its native ecology
@@ -72,7 +70,12 @@ impl PondState {
     pub fn with_seed(seed: u64) -> Self {
         let mut world = Self::barren(seed);
         world.sync_native_ecology(Vec2::ZERO);
-        world.seed_initial_motes(Vec2::ZERO);
+        let reliquary = &world.reliquary;
+        let (motes, rng) = world
+            .motes
+            .seeded(world.rng, Vec2::ZERO, |xz| reliquary.awake_within(xz, 3.6));
+        world.motes = motes;
+        world.rng = rng;
         world
     }
 
@@ -97,11 +100,7 @@ impl PondState {
             nudge: UnderNudge::at_rest(),
             total_creations: 0,
             populated_cells: Vec::new(),
-            prng_state: if seed == 0 {
-                Self::DEFAULT_PRNG_SEED
-            } else {
-                seed
-            },
+            rng: Lcg::from_seed(seed),
             behavior_dirty: true,
         }
     }
@@ -124,66 +123,37 @@ impl PondState {
         self.nudge.tilt
     }
 
-    /// Gentle horizontal portal current velocity at `pos_xz` (from Face 2's Twin Current).
+    /// Horizontal flow of the open portal current at `pos_xz`.
     #[must_use]
     pub fn portal_current_flow(&self, pos_xz: Vec2) -> Vec2 {
-        if self.fields.current_strength < 0.01 {
-            return Vec2::ZERO;
-        }
-        let rel = pos_xz - self.fields.current_center_xz;
-        let d = rel.length();
-        let falloff = (-(d * d) / (7.5 * 7.5)).exp() * self.fields.current_strength;
-        if falloff < 0.005 {
-            return Vec2::ZERO;
-        }
-        let perp = Vec2::new(-self.fields.current_dir.y, self.fields.current_dir.x);
-        let side = if rel.dot(perp) >= 0.0 { 1.0 } else { -1.0 };
-        let tang = if d > 0.15 {
-            Vec2::new(-rel.y, rel.x) / d * side
-        } else {
-            Vec2::ZERO
-        };
-        (self.fields.current_dir * 1.15 + tang * 0.65) * falloff
+        self.fields.current_flow(pos_xz)
     }
 
-    /// Subtle silk-drift applied to the resting die itself when riding Face 2's Twin Current.
+    /// Horizontal drift the open portal current imparts to a floater resting at `floater_xz`.
     #[must_use]
     pub fn floater_drift(&self, floater_xz: Vec2) -> Vec2 {
         self.portal_current_flow(floater_xz) * 0.18
     }
 
-    /// Local current intensity around a habitat for swaying kelp reeds.
+    /// How strongly the open portal current bends flora rooted at `pos_xz` (`0..1`).
     #[must_use]
     pub fn habitat_current_boost(&self, pos_xz: Vec2) -> f32 {
         self.portal_current_flow(pos_xz).length().clamp(0.0, 1.0)
     }
 
-    /// Smooth `0..1` rising thermal updraft strength at `pos_xz` inside Face 4's Warm Lantern Hearth.
+    /// Strength of the hearth's warm updraft at `pos_xz` (`0..1`).
     #[must_use]
     pub fn thermal_updraft_at(&self, pos_xz: Vec2) -> f32 {
-        if self.fields.hearth_glow < 0.01 {
-            return 0.0;
-        }
-        let d2 = pos_xz.distance_squared(self.fields.hearth_center_xz);
-        (-d2 / (3.4 * 3.4)).exp() * self.fields.hearth_glow.clamp(0.0, 1.0)
+        self.fields.updraft_at(pos_xz)
     }
 
     /// The pond after hearing a user tap/roll cadence event at canonical `sim_time_sec`.
     #[must_use]
     pub fn on_tap(mut self, sim_time_sec: f64) -> Self {
-        let since_last = (sim_time_sec - self.mood.last_tap_time_sec).max(0.0);
-        self.mood.last_tap_time_sec = sim_time_sec;
-        self.mood.floater_still_time = 0.0;
-        let agitation = if since_last < 0.55 {
-            0.24
-        } else if since_last < 1.35 {
-            0.12
-        } else {
-            0.05
-        };
-        self.mood.calmness = (self.mood.calmness - agitation).clamp(0.08, 1.0);
+        let (mood, since_last) = self.mood.on_tap(sim_time_sec);
+        self.mood = mood;
         if since_last < 0.85 {
-            self.eye.charge *= 0.45;
+            self.eye = self.eye.disturbed();
         }
         self
     }
@@ -191,7 +161,7 @@ impl PondState {
     /// Number of currently active uneaten food pellets in the pond.
     #[must_use]
     pub fn active_pellet_count(&self) -> usize {
-        self.larder.pellets.iter().filter(|p| p.active).count()
+        self.larder.active_count()
     }
 
     /// Local pond life richness around `pos_xz` (`0..1`) so the camera breathes gently wider
@@ -233,29 +203,8 @@ impl PondState {
     /// Steps the damped two-way portal under-surface nudge spring at the 120 Hz physics rate.
     #[must_use]
     pub fn step_under_nudge_spring(mut self, dt: f32) -> Self {
-        let lift_acc = -self.nudge.lift * 28.0 - self.nudge.lift_vel * 6.8;
-        self.nudge.lift_vel += lift_acc * dt;
-        self.nudge.lift = (self.nudge.lift + self.nudge.lift_vel * dt).clamp(-0.025, 0.055);
-
-        let tilt_acc = -self.nudge.tilt * 22.0 - self.nudge.tilt_vel * 5.8;
-        self.nudge.tilt_vel += tilt_acc * dt;
-        self.nudge.tilt += self.nudge.tilt_vel * dt;
-        if self.nudge.tilt.length() > 0.10 {
-            self.nudge.tilt = self.nudge.tilt.normalize() * 0.10;
-        }
+        self.nudge = self.nudge.step(dt);
         self
-    }
-
-    pub(crate) fn next_rand(&mut self) -> f32 {
-        self.prng_state = self
-            .prng_state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((self.prng_state >> 40) as f32) / ((1u32 << 24) as f32)
-    }
-
-    pub(crate) fn rand_range(&mut self, min: f32, max: f32) -> f32 {
-        min + (max - min) * self.next_rand()
     }
 }
 
@@ -263,9 +212,4 @@ impl Default for PondState {
     fn default() -> Self {
         Self::new()
     }
-}
-
-pub(crate) fn wrap_angle(a: f32) -> f32 {
-    Euclid::rem_euclid(&(a + core::f32::consts::PI), &core::f32::consts::TAU)
-        - core::f32::consts::PI
 }
