@@ -58,6 +58,25 @@ pub struct AttractorSample {
     pub in_eye: f32,
 }
 
+/// Distinct miniature freshwater biomes emerging organically across depth bands and regional shifts.
+///
+/// **Published Language note:** `biome_climate` is mirrored in `one-die-render-webgl`'s
+/// `scene.frag.glsl` so lakebed ground textures, pebble bars, mossy flats, and grotto lichen match
+/// the simulation's ecological biomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BiomeKind {
+    /// Sunlit warm pebble & lotus-pad shallows with cattails, water ferns, and basking river stones.
+    LotusShallows,
+    /// Lush mid-shallow driftwood flats & mossy meadows carpeted with hornwort, water ferns, and reeds.
+    ReedMeadow,
+    /// Current-swept terraced drop-off banks draped in tall eelgrass ribbons, kelp, and lacy river fans.
+    EelgrassTerrace,
+    /// Sheltered murky channels & stone overhangs softly lit by bioluminescent spore-pods and Lantern fish.
+    LanternGrotto,
+    /// Deep sacred Spiral Basin collar & Quiet Eye ringed by ancient stones, spore-reeds, and orbiting dust.
+    BasinSanctuary,
+}
+
 fn hash21(x: f32, z: f32) -> f32 {
     let mut px = (x * 123.34).fract();
     let mut pz = (z * 456.21).fract();
@@ -229,6 +248,56 @@ pub fn bed_y(pos_xz: Vec2) -> f32 {
 pub fn depth_norm(pos_xz: Vec2) -> f32 {
     let y = bed_y(pos_xz);
     ((-y - 1.85) / 6.25).clamp(0.0, 1.0)
+}
+
+/// Smooth organic `[0.0, 1.0]` miniature-biome variation field (mirrored in `scene.frag.glsl`).
+#[must_use]
+pub fn biome_climate(pos_xz: Vec2) -> f32 {
+    let wx = pos_xz.x + (pos_xz.y * 0.14 + 0.8).sin() * 1.65;
+    let wz = pos_xz.y + (pos_xz.x * 0.13 - 0.5).cos() * 1.65;
+    let s1 = (wx * 0.165 + wz * 0.115 + 0.35).sin();
+    let s2 = (wx * 0.095 - wz * 0.185 + 1.45).cos();
+    (0.5 + 0.30 * s1 + 0.22 * s2).clamp(0.0, 1.0)
+}
+
+/// Evaluates the miniature underwater biome at `pos_xz` given its nearest [`SpiralBasin`].
+#[must_use]
+pub fn biome_at_with_basin(pos_xz: Vec2, basin: SpiralBasin) -> BiomeKind {
+    let bd = pos_xz.distance(basin.center);
+    if bd < basin.eye_radius * 2.55 {
+        return BiomeKind::BasinSanctuary;
+    }
+
+    let y = bed_y_with_basin(pos_xz, basin);
+    let dn = ((-y - 1.85) / 6.25).clamp(0.0, 1.0);
+    let climate = biome_climate(pos_xz);
+
+    if dn < 0.22 {
+        if pos_xz.length() < 3.6 || climate < 0.50 {
+            BiomeKind::LotusShallows
+        } else {
+            BiomeKind::ReedMeadow
+        }
+    } else if dn < 0.46 {
+        if climate < 0.36 {
+            BiomeKind::ReedMeadow
+        } else if climate < 0.72 {
+            BiomeKind::EelgrassTerrace
+        } else {
+            BiomeKind::LanternGrotto
+        }
+    } else if climate < 0.42 {
+        BiomeKind::EelgrassTerrace
+    } else {
+        BiomeKind::LanternGrotto
+    }
+}
+
+/// Convenience wrapper sampling [`BiomeKind`] using the nearest [`SpiralBasin`].
+#[must_use]
+pub fn biome_at(pos_xz: Vec2) -> BiomeKind {
+    let basin = nearest_basin(pos_xz);
+    biome_at_with_basin(pos_xz, basin)
 }
 
 /// Spatial gradient `∇bed_y(x, z)` pointing toward *shallower* water.
@@ -502,6 +571,36 @@ mod tests {
         assert!(
             max_y > -2.1 && min_y < -6.0,
             "lakebed should span sunlit shallows to deep murky cuts: [{min_y}, {max_y}]"
+        );
+    }
+
+    #[test]
+    fn miniature_biomes_span_all_five_habitats_within_initial_region() {
+        assert_eq!(biome_at(Vec2::ZERO), BiomeKind::LotusShallows);
+        let b0 = basin_in_cell(0, 0);
+        assert_eq!(biome_at(b0.center), BiomeKind::BasinSanctuary);
+
+        let mut saw_lotus = false;
+        let mut saw_meadow = false;
+        let mut saw_terrace = false;
+        let mut saw_grotto = false;
+        let mut saw_sanctuary = false;
+
+        for iz in -10..=10 {
+            for ix in -10..=10 {
+                let p = Vec2::new(ix as f32 * 1.4, iz as f32 * 1.4);
+                match biome_at(p) {
+                    BiomeKind::LotusShallows => saw_lotus = true,
+                    BiomeKind::ReedMeadow => saw_meadow = true,
+                    BiomeKind::EelgrassTerrace => saw_terrace = true,
+                    BiomeKind::LanternGrotto => saw_grotto = true,
+                    BiomeKind::BasinSanctuary => saw_sanctuary = true,
+                }
+            }
+        }
+        assert!(
+            saw_lotus && saw_meadow && saw_terrace && saw_grotto && saw_sanctuary,
+            "expected all 5 miniature biomes in initial region: lotus={saw_lotus}, meadow={saw_meadow}, terrace={saw_terrace}, grotto={saw_grotto}, sanctuary={saw_sanctuary}"
         );
     }
 }

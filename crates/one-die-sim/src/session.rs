@@ -15,11 +15,12 @@ use crate::die::{
     DiePhysics, ImpactEvent, InkRipple, SettleEvent, TableWave, TossFeedback, WaterSkinEnv,
     MAX_RIPPLES, MAX_TABLE_WAVES,
 };
-use crate::pond_field::{depth_norm, SpiralBasin};
+use crate::pond_field::{depth_norm, BiomeKind, SpiralBasin};
 use crate::time::{FixedStepDriver, RenderAlpha, SimClock, SimTick, KINEMATICS_DT, PHYSICS_DT};
 use crate::world::{
-    CreatureKind, CreatureMood, FloraKind, FoodPellet, PondBubble, PondCreature, PondHabitat,
-    PondRipple, WorldEvent, WorldState, MAX_BUBBLES, MAX_PELLETS, MAX_POND_RIPPLES,
+    CreatureKind, CreatureMood, EnvProp, FloraKind, FoodPellet, PondBubble, PondCreature,
+    PondHabitat, PondRipple, WaterMote, WorldEvent, WorldState, MAX_BUBBLES, MAX_MOTES,
+    MAX_PELLETS, MAX_POND_RIPPLES,
 };
 
 /// World-space domain commands accepted by [`Simulation`].
@@ -126,6 +127,7 @@ impl CreatureSnapshot {
 pub struct HabitatSnapshot {
     pub pos_xz: Vec2,
     pub kelp_offset_xz: Vec2,
+    pub biome: BiomeKind,
     pub yaw: f32,
     pub scale: f32,
     pub rise: f32,
@@ -143,6 +145,7 @@ impl HabitatSnapshot {
         Self {
             pos_xz: h.pos_xz,
             kelp_offset_xz: h.kelp_offset_xz,
+            biome: h.biome,
             yaw: h.yaw,
             scale: h.scale,
             rise: h.rise,
@@ -163,7 +166,9 @@ pub struct WorldSnapshot {
     pub creatures: Vec<CreatureSnapshot>,
     pub pellets: [FoodPellet; MAX_PELLETS],
     pub habitats: Vec<HabitatSnapshot>,
+    pub env_props: Vec<EnvProp>,
     pub bubbles: [PondBubble; MAX_BUBBLES],
+    pub motes: [WaterMote; MAX_MOTES],
     pub pond_ripples: [PondRipple; MAX_POND_RIPPLES],
     pub last_settled_face: u8,
     pub camera_awe: f32,
@@ -200,7 +205,9 @@ impl WorldSnapshot {
                 .iter()
                 .map(|h| HabitatSnapshot::capture(h, world))
                 .collect(),
+            env_props: world.env_props.clone(),
             bubbles: world.bubbles,
+            motes: world.motes,
             pond_ripples: world.pond_ripples,
             last_settled_face: world.last_settled_face,
             camera_awe: world.camera_awe,

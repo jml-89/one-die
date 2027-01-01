@@ -131,6 +131,61 @@ vec3 eval_bed_normal(vec2 wp, vec4 basin) {
     return normalize(vec3(-(hx + rx), 1.0, -(hz + rz)));
 }
 
+// Exact match with `pond_field::biome_climate` so lakebed ground textures align with miniature biomes.
+float eval_biome_climate(vec2 wp) {
+    float wx = wp.x + sin(wp.y * 0.14 + 0.8) * 1.65;
+    float wz = wp.y + cos(wp.x * 0.13 - 0.5) * 1.65;
+    float s1 = sin(wx * 0.165 + wz * 0.115 + 0.35);
+    float s2 = cos(wx * 0.095 - wz * 0.185 + 1.45);
+    return clamp(0.5 + 0.30 * s1 + 0.22 * s2, 0.0, 1.0);
+}
+
+// Two parallaxed drifting strata of delicate suspended micro-motes in the underwater column,
+// catching sunlight in shallows and warm ember light inside Lantern fish & Face-4 Hearth pools.
+vec2 eval_micro_motes(vec3 world_pos, float hearth_pool, float lantern_glow) {
+    vec3 ray = world_pos - u_camera_pos;
+    float under_y = max(-world_pos.y, 0.0);
+    if (under_y < 0.45 || ray.y >= -0.05) {
+        return vec2(0.0);
+    }
+    vec2 cur_drift = u_portal_current.zw * 0.35;
+    float lit_mote = 0.0;
+    float warm_mote = 0.0;
+
+    // Upper sunlit plankton/silt plane (y = -0.68)
+    if (under_y > 0.72) {
+        float t1 = (-0.68 - u_camera_pos.y) / ray.y;
+        vec2 p1 = u_camera_pos.xz + ray.xz * t1 + vec2(u_time * 0.075, -u_time * 0.052) - cur_drift * u_time * 0.08;
+        vec2 cell1 = floor(p1 * 1.95);
+        vec2 f1 = fract(p1 * 1.95) - 0.5;
+        vec2 j1 = vec2(hash21(cell1 + vec2(3.1, 7.4)), hash21(cell1 + vec2(17.9, 5.2))) - 0.5;
+        j1 += vec2(sin(u_time * 0.75 + hash21(cell1) * 6.28), cos(u_time * 0.62 + hash21(cell1 + 4.0) * 6.28)) * 0.14;
+        float d1 = length(f1 - j1 * 0.55);
+        float present1 = step(0.68, hash21(cell1 + vec2(9.7, 23.1)));
+        float speck1 = smoothstep(0.075, 0.018, d1) * present1 * smoothstep(0.72, 1.35, under_y);
+        lit_mote += speck1 * 0.55;
+        warm_mote += speck1 * (hearth_pool * 0.85 + lantern_glow * 0.55);
+    }
+
+    // Mid-depth suspended snow/spore plane (y = -1.85)
+    if (under_y > 1.90) {
+        float t2 = (-1.85 - u_camera_pos.y) / ray.y;
+        vec2 p2 = u_camera_pos.xz + ray.xz * t2 + vec2(-u_time * 0.055, u_time * 0.068) - cur_drift * u_time * 0.06;
+        vec2 cell2 = floor(p2 * 1.55 + vec2(13.2, 6.7));
+        vec2 f2 = fract(p2 * 1.55 + vec2(13.2, 6.7)) - 0.5;
+        vec2 j2 = vec2(hash21(cell2 + vec2(11.3, 2.9)), hash21(cell2 + vec2(4.6, 19.8))) - 0.5;
+        j2 += vec2(cos(u_time * 0.58 + hash21(cell2) * 6.28), sin(u_time * 0.64 + hash21(cell2 + 8.0) * 6.28)) * 0.16;
+        float d2 = length(f2 - j2 * 0.55);
+        float present2 = step(0.72, hash21(cell2 + vec2(15.4, 8.9)));
+        float twinkle = 0.55 + 0.45 * sin(u_time * 2.1 + hash21(cell2) * 6.28);
+        float speck2 = smoothstep(0.085, 0.022, d2) * present2 * smoothstep(1.90, 2.70, under_y) * twinkle;
+        lit_mote += speck2 * 0.45;
+        warm_mote += speck2 * (0.30 + hearth_pool * 0.80 + lantern_glow * 0.90);
+    }
+
+    return clamp(vec2(lit_mote, warm_mote), 0.0, 1.0);
+}
+
 // Warm 3D light pools cast by luminous Lantern fish gliding through murky depth.
 float eval_lantern_glow(vec3 world_pos) {
     float glow = 0.0;
@@ -877,24 +932,34 @@ void main() {
         float slope_steep = clamp(1.0 - clamp(bed_n.y, 0.0, 1.0), 0.0, 1.0);
 
         // Stratified clay/limestone shelf banding & crisp topographic riso contour rings on drop-offs!
+        float climate = eval_biome_climate(wp);
+        float meadow_t = smoothstep(0.42, 0.68, climate) * (1.0 - smoothstep(0.18, 0.50, depth_t))
+            * smoothstep(2.4, 4.2, length(wp));
+        float grotto_t = smoothstep(0.24, 0.52, depth_t) * smoothstep(0.54, 0.78, climate);
+
         float bed_detail = organic_noise(wp * 0.92 + vec2(14.3, 2.7));
         float silt_grain = organic_noise(wp * 2.65 + vec2(3.1, 19.4));
+        float moss_patch = smoothstep(0.48, 0.80, organic_noise(wp * 1.35 + vec2(6.2, -9.4))) * meadow_t;
         float contour_line = exp(-pow(abs(fract(depth * 1.45) - 0.5) / 0.052, 2.0));
         float fine_strata = exp(-pow(abs(fract(depth * 4.2 + bed_detail * 0.35) - 0.5) / 0.085, 2.0));
-        float bank_hatch = (contour_line * (0.10 + slope_steep * 0.56) + fine_strata * slope_steep * 0.34)
+        float bank_hatch = (contour_line * (0.10 + slope_steep * 0.58) + fine_strata * slope_steep * 0.36)
             * (0.68 + calmness * 0.32 + win_clear * 0.45 + hearth_pool * 0.25);
 
         // Flowing sand-bar ripple texture across sunlit gravel shallows.
         float sand_ripple = sin(wp.x * 2.9 + wp.y * 1.45 + bed_detail * 3.8) * 0.5 + 0.5;
-        float sand_band = smoothstep(0.62, 0.92, sand_ripple) * shallow_t * 0.075;
+        float sand_band = smoothstep(0.62, 0.92, sand_ripple) * shallow_t * (1.0 - meadow_t * 0.55) * 0.075;
 
-        // Base un-obscured lakebed inks: warm paper shoals -> terraced cobalt banks -> dark silt floor.
+        // Base un-obscured lakebed inks: warm paper shoals -> mossy meadow flats -> terraced cobalt banks -> grotto silt.
         cobalt = mix(0.17, 0.68, pow(depth_t, 0.78))
             + bed_detail * (0.065 * shallow_t + 0.03)
             + sand_band
+            + moss_patch * 0.14
+            + grotto_t * 0.08
             + slope_shade
             + bank_hatch;
         black = smoothstep(0.32, 0.95, depth_t) * 0.24
+            + moss_patch * 0.07
+            + grotto_t * 0.09
             + slope_shade * 0.34
             + bank_hatch * 0.28
             + slope_steep * silt_grain * 0.14;
@@ -931,6 +996,19 @@ void main() {
 
             cobalt += ring1 + fill1 + grav;
             black += ring1 * 0.28 + grav * 0.22;
+        }
+
+        // 3B. Subtle glowing mineral / spore-lichen pinpoints nestled along LanternGrotto floors.
+        if (grotto_t > 0.05) {
+            vec2 gc = floor(wp * 1.35 + vec2(4.2, 11.7));
+            vec2 gf = fract(wp * 1.35 + vec2(4.2, 11.7)) - 0.5;
+            vec2 gj = vec2(hash21(gc), hash21(gc + vec2(8.3, 14.1))) - 0.5;
+            float gd = length(gf - gj * 0.54);
+            float g_has = step(0.78, hash21(gc + vec2(3.7, 19.2)));
+            float g_twinkle = 0.60 + 0.40 * sin(u_time * 1.7 + hash21(gc) * 6.28);
+            float lichen = smoothstep(0.11, 0.025, gd) * g_has * g_twinkle * grotto_t;
+            vermilion += lichen * (0.28 + lantern_glow * 0.45 + hearth_pool * 0.35);
+            cobalt = max(cobalt - lichen * 0.18, 0.06);
         }
 
         // 4. Sacred Spiral Basin floor resonance halo around the Sunken Stone Ring!
@@ -982,7 +1060,7 @@ void main() {
         // Subtle warm paper specks so sunlit shoals feel authentically risograph-printed.
         float dust_v = organic_noise(wp * 4.4 + vec2(27.2, 11.8))
             * organic_noise(wp * 13.8 + vec2(8.6, 21.4));
-        vermilion += smoothstep(0.66, 0.88, dust_v) * (0.07 * shallow_t + 0.02);
+        vermilion += smoothstep(0.66, 0.88, dust_v) * (0.07 * shallow_t + 0.02 + meadow_t * 0.04);
 
         // 8. Volumetric risographic murky extinction across the lakebed!
         // Shallow bars remain bright warm cotton; deep channels & Spiral Basins vanish into rich velvety indigo-plum!
@@ -995,6 +1073,12 @@ void main() {
         cobalt = clamp(cobalt + silt_veil * 0.11, 0.0, 0.96);
         vermilion = mix(vermilion, abyss_vermilion, murk * 0.90);
         black = mix(black, abyss_black, murk * 0.90);
+
+        // 8B. Parallaxed suspended micro-motes glinting gently in the water column above the bed!
+        vec2 micro_motes = eval_micro_motes(v_world_pos, hearth_pool, lantern_glow);
+        cobalt = max(cobalt - micro_motes.x * 0.24, 0.04);
+        black = max(black - micro_motes.x * 0.14, 0.01);
+        vermilion = clamp(vermilion + micro_motes.y * 0.48, 0.0, 1.0);
 
         // 9. Face-6 Deep Bell sonar bathymetry etch: briefly prints glowing contours of unseen shelves & abyss!
         if (sonar_etch > 0.02) {

@@ -7,8 +7,8 @@ use glam::{Vec2, Vec3};
 
 use crate::die::TABLE_WAVE_SPEED;
 use crate::pond_field::{
-    attractor_flow, basin_in_cell, bed_gradient, bed_y, cell_coords, depth_norm, nearest_basin,
-    region_hash, SpiralBasin, BASIN_CELL_SIZE,
+    attractor_flow, basin_in_cell, bed_gradient, bed_y, biome_at, biome_at_with_basin, cell_coords,
+    depth_norm, nearest_basin, region_hash, BiomeKind, SpiralBasin, BASIN_CELL_SIZE,
 };
 
 /// Nominal shallow pond floor depth constant (actual depth varies continuously via `pond_field::bed_y`).
@@ -20,8 +20,10 @@ pub const LILY_PAD_Y: f32 = -0.14;
 
 pub const MAX_CREATURES: usize = 48;
 pub const MAX_PELLETS: usize = 24;
-pub const MAX_HABITATS: usize = 56;
+pub const MAX_HABITATS: usize = 96;
+pub const MAX_ENV_PROPS: usize = 48;
 pub const MAX_BUBBLES: usize = 56;
+pub const MAX_MOTES: usize = 96;
 pub const MAX_POND_RIPPLES: usize = 16;
 /// Maximum number of creatures simultaneously in [`CreatureMood::Curious`] around the die.
 const MAX_CURIOUS_VISITORS: usize = 3;
@@ -106,7 +108,7 @@ pub enum CreatureMood {
     Summoned,
 }
 
-/// Native freshwater aquaculture flora thriving across depth bands.
+/// Native freshwater aquaculture flora thriving across miniature underwater biomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloraKind {
     /// Rooted pond kelp / broad aquatic stems commonly paired with floating lotus lily pads.
@@ -117,6 +119,36 @@ pub enum FloraKind {
     Hornwort,
     /// Sunlit shallow-shoal sedge reeds & cattail flower spikes reaching close to the water-skin.
     Cattail,
+    /// Low rosette water-fern (`Anubias` / Java fern) fronds hugging boulders and driftwood flats.
+    WaterFern,
+    /// Delicate lacy dichotomous river-fan fronds swaying across terraced drop-off currents.
+    RiverFan,
+    /// Curved deep-grotto stalked spore-pods tipped with softly glowing bio-luminous buds.
+    SporePod,
+}
+
+/// Rigid benthic environment formations anchoring miniature underwater biomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvPropKind {
+    /// Clustered smooth faceted river boulders & mossy cobbles in sunlit shallows.
+    RiverBoulders,
+    /// Weathered gnarled submerged driftwood branch arching over gravel bars and reed meadows.
+    SunkenDriftwood,
+    /// Terraced flat limestone/shale ledges jutting naturally along drop-off banks.
+    SteppedStones,
+    /// Mossy sunken grotto stone arch with faint luminous spore-lichen flecks in deep channels.
+    GrottoArch,
+}
+
+/// Suspended underwater mote variety shaped by the surrounding miniature biome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoteKind {
+    /// Fine sunlit silt & plankton fleck suspended throughout the water column.
+    SiltSpeck,
+    /// Delicate drifting water-blossom pollen / tiny petal speck near lotus shallows & reed meadows.
+    PollenPetal,
+    /// Softly pulsing bioluminescent micro-spore rising in lantern grottos and deep basin sanctuaries.
+    BioSpore,
 }
 
 /// Steering target computed at the 15 Hz AI behavior cadence and followed smoothly at 60 Hz kinematics.
@@ -321,6 +353,7 @@ pub struct PondHabitat {
     pub pos_xz: Vec2,
     pub kelp_offset_xz: Vec2,
     pub cell: (i32, i32),
+    pub biome: BiomeKind,
     pub yaw: f32,
     pub scale: f32,
     pub rise: f32,
@@ -336,6 +369,19 @@ pub struct PondHabitat {
     pub has_duckweed: bool,
 }
 
+/// A grounded rigid benthic formation (river boulders, driftwood arch, stepped stone shelf, or grotto arch).
+#[derive(Clone, Copy, Debug)]
+pub struct EnvProp {
+    pub pos_xz: Vec2,
+    pub cell: (i32, i32),
+    pub kind: EnvPropKind,
+    pub biome: BiomeKind,
+    pub yaw: f32,
+    pub scale: f32,
+    /// Decaying 0..1 reactive highlight pulse (Deep Bell sonar, Warm Hearth, or impact wave).
+    pub pulse: f32,
+}
+
 /// Tiny faceted air bubble rising through the pond until it clings briefly and pops under the surface.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PondBubble {
@@ -346,6 +392,36 @@ pub struct PondBubble {
     pub age: f32,
     pub glass_cling: f32,
     pub active: bool,
+}
+
+/// Suspended 3D underwater mote (silt/plankton speck, drifting pollen petal, or luminous bio-spore).
+#[derive(Clone, Copy, Debug)]
+pub struct WaterMote {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub kind: MoteKind,
+    pub base_scale: f32,
+    pub drift_seed: f32,
+    pub age: f32,
+    pub max_age: f32,
+    pub pulse: f32,
+    pub active: bool,
+}
+
+impl Default for WaterMote {
+    fn default() -> Self {
+        Self {
+            pos: Vec3::ZERO,
+            vel: Vec3::ZERO,
+            kind: MoteKind::SiltSpeck,
+            base_scale: 0.025,
+            drift_seed: 0.0,
+            age: 0.0,
+            max_age: 10.0,
+            pulse: 0.0,
+            active: false,
+        }
+    }
 }
 
 /// Expanding underwater/under-surface ripple ring.
@@ -372,8 +448,10 @@ pub struct WorldState {
     pub pellets: [FoodPellet; MAX_PELLETS],
     pellet_cursor: usize,
     pub habitats: Vec<PondHabitat>,
+    pub env_props: Vec<EnvProp>,
     pub bubbles: [PondBubble; MAX_BUBBLES],
     bubble_cursor: usize,
+    pub motes: [WaterMote; MAX_MOTES],
     pub pond_ripples: [PondRipple; MAX_POND_RIPPLES],
     ripple_cursor: usize,
     /// Last settled face (`1..=6`, or `0` before first roll) used to detect opposite-face harmony.
@@ -447,8 +525,10 @@ impl WorldState {
             pellets: [FoodPellet::default(); MAX_PELLETS],
             pellet_cursor: 0,
             habitats: Vec::with_capacity(MAX_HABITATS),
+            env_props: Vec::with_capacity(MAX_ENV_PROPS),
             bubbles: [PondBubble::default(); MAX_BUBBLES],
             bubble_cursor: 0,
+            motes: [WaterMote::default(); MAX_MOTES],
             pond_ripples: [PondRipple::default(); MAX_POND_RIPPLES],
             ripple_cursor: 0,
             last_settled_face: 0,
@@ -492,6 +572,7 @@ impl WorldState {
             behavior_dirty: true,
         };
         world.sync_native_ecology(Vec2::ZERO);
+        world.seed_initial_motes(Vec2::ZERO);
         world
     }
 
@@ -603,7 +684,13 @@ impl WorldState {
         for h in &self.habitats {
             let d = h.pos_xz.distance(pos_xz);
             if d < 5.5 {
-                score += (1.0 - d / 5.5) * 0.09;
+                score += (1.0 - d / 5.5) * 0.065;
+            }
+        }
+        for p in &self.env_props {
+            let d = p.pos_xz.distance(pos_xz);
+            if d < 5.2 {
+                score += (1.0 - d / 5.2) * 0.055;
             }
         }
         let pellet_bonus = (self.active_pellet_count() as f32 * 0.05).min(0.24);
@@ -649,6 +736,34 @@ impl WorldState {
                 let falloff = 1.0 - d / 3.2;
                 h.bob_vel -= falloff * intensity * 0.95;
                 h.pulse = h.pulse.max(falloff * intensity * 0.65);
+            }
+        }
+        for p in &mut self.env_props {
+            let d = p.pos_xz.distance(hit_xz);
+            if d < 3.4 {
+                let falloff = 1.0 - d / 3.4;
+                p.pulse = p.pulse.max(falloff * intensity * 0.50);
+            }
+        }
+        // Gently swirl nearby suspended silt & pollen motes outward/upward like a pebble splash.
+        if intensity > 0.16 {
+            for m in &mut self.motes {
+                if !m.active {
+                    continue;
+                }
+                let mxz = Vec2::new(m.pos.x, m.pos.z);
+                let delta = mxz - hit_xz;
+                let dist = delta.length();
+                if dist < 3.6 {
+                    let falloff = (1.0 - dist / 3.6) * intensity;
+                    let away = if dist > 1e-3 { delta / dist } else { Vec2::X };
+                    let swirl = Vec2::new(-away.y, away.x) * 0.45;
+                    let kick = (away * 0.78 + swirl) * (falloff * 0.95);
+                    m.vel.x += kick.x;
+                    m.vel.z += kick.y;
+                    m.vel.y += falloff * 0.24;
+                    m.pulse = m.pulse.max(falloff * 0.72);
+                }
             }
         }
 
@@ -889,6 +1004,22 @@ impl WorldState {
                         h.bob_vel += 0.35;
                         pearling_spots.push(h.pos_xz);
                         warmed = warmed.saturating_add(1);
+                    }
+                }
+                for p in &mut self.env_props {
+                    let d = p.pos_xz.distance(pos_xz);
+                    if d < 7.2 {
+                        p.pulse = p.pulse.max((1.0 - d / 7.2) * 0.85);
+                    }
+                }
+                for m in &mut self.motes {
+                    if !m.active {
+                        continue;
+                    }
+                    let d = Vec2::new(m.pos.x, m.pos.z).distance(pos_xz);
+                    if d < 4.5 {
+                        m.pulse = m.pulse.max((1.0 - d / 4.5) * 0.90);
+                        m.vel.y += 0.16 * (1.0 - d / 4.5);
                     }
                 }
                 for spot in pearling_spots {
@@ -1988,7 +2119,7 @@ impl WorldState {
             }
         }
 
-        // 2. Update native habitats + react to water-skin tap waves.
+        // 2. Update native habitats & benthic formations + react to water-skin tap waves.
         for h in &mut self.habitats {
             h.age += dt;
             h.rise = (h.rise + dt * 1.65).min(1.0);
@@ -1997,6 +2128,12 @@ impl WorldState {
             let spring_acc = -h.bob * 22.0 - h.bob_vel * 4.5;
             h.bob_vel += spring_acc * dt;
             h.bob = (h.bob + h.bob_vel * dt).clamp(-0.22, 0.08);
+        }
+        for p in &mut self.env_props {
+            p.pulse *= (-2.0 * dt).exp();
+            if p.pulse < 0.003 {
+                p.pulse = 0.0;
+            }
         }
 
         for &(origin_xz, age, active) in table_waves {
@@ -2010,6 +2147,12 @@ impl WorldState {
                 if d >= r_prev && d <= r_now {
                     h.bob_vel -= 0.65;
                     h.pulse = h.pulse.max(0.70);
+                }
+            }
+            for p in &mut self.env_props {
+                let d = p.pos_xz.distance(origin_xz);
+                if d >= r_prev && d <= r_now {
+                    p.pulse = p.pulse.max(0.45);
                 }
             }
             for c in &mut self.creatures {
@@ -2047,6 +2190,21 @@ impl WorldState {
                                 step: rip.echo_count,
                             });
                         }
+                    }
+                }
+                for p in &mut self.env_props {
+                    let d = p.pos_xz.distance(rip.origin_xz);
+                    if d > prev_r && d <= cur_r {
+                        p.pulse = 1.0;
+                    }
+                }
+                for m in &mut self.motes {
+                    if !m.active {
+                        continue;
+                    }
+                    let d = Vec2::new(m.pos.x, m.pos.z).distance(rip.origin_xz);
+                    if d > prev_r && d <= cur_r {
+                        m.pulse = 1.0;
                     }
                 }
                 for c in &mut self.creatures {
@@ -2127,6 +2285,9 @@ impl WorldState {
         for spot in pop_spots {
             self.spawn_pond_ripple(spot, 0, 1.35, 0.55, 0.28);
         }
+
+        // 6. Advance suspended 3D underwater motes (silt specks, pollen petals, luminous bio-spores).
+        self.step_motes(dt, die_xz, sim_time_sec);
 
         events
     }
@@ -2378,17 +2539,21 @@ impl WorldState {
             self.populated_cells.retain(|&cell| {
                 self.creatures.iter().any(|c| c.home_cell == cell)
                     || self.habitats.iter().any(|h| h.cell == cell)
+                    || self.env_props.iter().any(|p| p.cell == cell)
             });
         }
-        if self.habitats.len() > MAX_HABITATS - 10 {
+        if self.habitats.len() > MAX_HABITATS - 16 {
             self.habitats
                 .retain(|h| h.pos_xz.distance(die_xz) < 32.0 || h.bloom > 0.72);
+        }
+        if self.env_props.len() > MAX_ENV_PROPS - 10 {
+            self.env_props.retain(|p| p.pos_xz.distance(die_xz) < 32.0);
         }
     }
 
     #[expect(
         clippy::too_many_lines,
-        reason = "deterministic regional ecology hydration for origin shelf and procedural macro-cells"
+        reason = "deterministic regional miniature-biome ecology hydration for origin shelf and procedural macro-cells"
     )]
     fn hydrate_region(&mut self, cell: (i32, i32)) {
         struct FloraSeed {
@@ -2400,6 +2565,12 @@ impl WorldState {
             flora: FloraKind,
             has_lily_pad: bool,
             has_duckweed: bool,
+        }
+        struct PropSeed {
+            pos: (f32, f32),
+            yaw: f32,
+            scale: f32,
+            kind: EnvPropKind,
         }
 
         self.populated_cells.push(cell);
@@ -2509,10 +2680,102 @@ impl WorldState {
                 1.0,
             );
 
-            // Thriving stratified freshwater aquaculture flora across cell (0, 0):
-            // floating lotus pads + duckweed, shallow cattail sedges, mid-shelf hornwort, and tall drop-off eelgrass.
+            // Grounded miniature-biome landmarks across cell (0, 0):
+            // sunlit river cobbles, driftwood arches, terraced shale ledges, and deep lantern grotto arches.
+            let initial_props = [
+                // LotusShallows cove framing the starting shoal
+                PropSeed {
+                    pos: (-2.05, 1.10),
+                    yaw: 0.45,
+                    scale: 0.95,
+                    kind: EnvPropKind::RiverBoulders,
+                },
+                PropSeed {
+                    pos: (2.45, -1.55),
+                    yaw: -0.72,
+                    scale: 1.02,
+                    kind: EnvPropKind::SunkenDriftwood,
+                },
+                PropSeed {
+                    pos: (0.85, 2.55),
+                    yaw: 1.85,
+                    scale: 0.88,
+                    kind: EnvPropKind::RiverBoulders,
+                },
+                // ReedMeadow driftwood & mossy boulder flats
+                PropSeed {
+                    pos: (-3.55, 2.25),
+                    yaw: 1.15,
+                    scale: 1.08,
+                    kind: EnvPropKind::SunkenDriftwood,
+                },
+                PropSeed {
+                    pos: (3.75, 2.35),
+                    yaw: 2.40,
+                    scale: 1.05,
+                    kind: EnvPropKind::RiverBoulders,
+                },
+                // EelgrassTerrace drop-off stone ledges
+                PropSeed {
+                    pos: (4.15, -2.65),
+                    yaw: -0.55,
+                    scale: 1.06,
+                    kind: EnvPropKind::SteppedStones,
+                },
+                PropSeed {
+                    pos: (6.15, -4.45),
+                    yaw: 0.78,
+                    scale: 1.16,
+                    kind: EnvPropKind::SteppedStones,
+                },
+                // LanternGrotto channel stone arches (haunts of luminous Lantern fish!)
+                PropSeed {
+                    pos: (-4.45, -3.15),
+                    yaw: 0.92,
+                    scale: 1.08,
+                    kind: EnvPropKind::GrottoArch,
+                },
+                PropSeed {
+                    pos: (2.15, -6.15),
+                    yaw: -1.35,
+                    scale: 1.12,
+                    kind: EnvPropKind::GrottoArch,
+                },
+                // BasinSanctuary approach waystones framing the Spiral Basin rim
+                PropSeed {
+                    pos: (6.85, -6.45),
+                    yaw: 0.32,
+                    scale: 1.14,
+                    kind: EnvPropKind::SteppedStones,
+                },
+                PropSeed {
+                    pos: (9.95, -5.65),
+                    yaw: 2.15,
+                    scale: 1.12,
+                    kind: EnvPropKind::GrottoArch,
+                },
+            ];
+            for prop in initial_props {
+                let p_xz = Vec2::new(prop.pos.0, prop.pos.1);
+                self.push_env_prop_capped(
+                    EnvProp {
+                        pos_xz: p_xz,
+                        cell,
+                        kind: prop.kind,
+                        biome: biome_at_with_basin(p_xz, basin),
+                        yaw: prop.yaw,
+                        scale: prop.scale,
+                        pulse: 0.0,
+                    },
+                    Vec2::ZERO,
+                );
+            }
+
+            // Thriving stratified miniature-biome flora across cell (0, 0):
+            // floating lotus pads + duckweed, sunlit cattails & water-fern groundcover,
+            // mid-shelf hornwort, terraced river-fans & eelgrass, and deep glowing spore-pods.
             let initial_flora = [
-                // Sheltered sunlit shallows: Lotus Lily Pads + Kelp + Duckweed drifts
+                // LotusShallows: Lotus Lily Pads + Kelp + Duckweed drifts
                 FloraSeed {
                     pos: (-1.75, -1.35),
                     kelp_off: (0.42, 0.35),
@@ -2542,6 +2805,57 @@ impl WorldState {
                     flora: FloraKind::Kelp,
                     has_lily_pad: true,
                     has_duckweed: true,
+                },
+                // Sunlit shoal & driftwood groundcover: low rosette WaterFerns
+                FloraSeed {
+                    pos: (-1.58, 1.48),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 0.35,
+                    scale: 1.05,
+                    bloom: 0.28,
+                    flora: FloraKind::WaterFern,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (1.95, -1.22),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 2.10,
+                    scale: 0.96,
+                    bloom: 0.26,
+                    flora: FloraKind::WaterFern,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (1.32, 2.22),
+                    kelp_off: (0.0, 0.0),
+                    yaw: -0.95,
+                    scale: 1.02,
+                    bloom: 0.25,
+                    flora: FloraKind::WaterFern,
+                    has_lily_pad: false,
+                    has_duckweed: true,
+                },
+                FloraSeed {
+                    pos: (-3.15, 2.55),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 1.45,
+                    scale: 1.12,
+                    bloom: 0.26,
+                    flora: FloraKind::WaterFern,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (3.42, 2.65),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 0.60,
+                    scale: 1.08,
+                    bloom: 0.24,
+                    flora: FloraKind::WaterFern,
+                    has_lily_pad: false,
+                    has_duckweed: false,
                 },
                 // Sunlit shoal gravel bars: emergent Cattail / Sedge reeds
                 FloraSeed {
@@ -2574,7 +2888,7 @@ impl WorldState {
                     has_lily_pad: false,
                     has_duckweed: true,
                 },
-                // Mid-depth banks & shoal transitions: feathery Hornwort spires
+                // Mid-depth ReedMeadow & shoal transitions: feathery Hornwort spires
                 FloraSeed {
                     pos: (-3.45, -0.55),
                     kelp_off: (0.0, 0.0),
@@ -2612,6 +2926,57 @@ impl WorldState {
                     scale: 1.06,
                     bloom: 0.25,
                     flora: FloraKind::Hornwort,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (-4.05, 1.85),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 2.35,
+                    scale: 1.06,
+                    bloom: 0.26,
+                    flora: FloraKind::Hornwort,
+                    has_lily_pad: false,
+                    has_duckweed: true,
+                },
+                // EelgrassTerrace drop-off slopes: lacy RiverFan fronds swaying in currents
+                FloraSeed {
+                    pos: (3.72, -3.35),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 0.72,
+                    scale: 1.05,
+                    bloom: 0.25,
+                    flora: FloraKind::RiverFan,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (5.45, -3.92),
+                    kelp_off: (0.0, 0.0),
+                    yaw: -0.92,
+                    scale: 1.12,
+                    bloom: 0.24,
+                    flora: FloraKind::RiverFan,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (-3.75, -3.68),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 1.65,
+                    scale: 1.04,
+                    bloom: 0.24,
+                    flora: FloraKind::RiverFan,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (7.25, -4.15),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 2.48,
+                    scale: 1.10,
+                    bloom: 0.22,
+                    flora: FloraKind::RiverFan,
                     has_lily_pad: false,
                     has_duckweed: false,
                 },
@@ -2676,13 +3041,66 @@ impl WorldState {
                     has_lily_pad: false,
                     has_duckweed: false,
                 },
+                // LanternGrotto & BasinSanctuary: bioluminescent SporePod stalks glimmering in the murk
+                FloraSeed {
+                    pos: (-4.05, -2.62),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 0.55,
+                    scale: 1.04,
+                    bloom: 0.34,
+                    flora: FloraKind::SporePod,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (-5.05, -3.55),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 2.30,
+                    scale: 1.10,
+                    bloom: 0.30,
+                    flora: FloraKind::SporePod,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (2.68, -5.68),
+                    kelp_off: (0.0, 0.0),
+                    yaw: -0.78,
+                    scale: 1.08,
+                    bloom: 0.32,
+                    flora: FloraKind::SporePod,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (7.38, -5.92),
+                    kelp_off: (0.0, 0.0),
+                    yaw: 1.15,
+                    scale: 1.14,
+                    bloom: 0.35,
+                    flora: FloraKind::SporePod,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
+                FloraSeed {
+                    pos: (10.32, -6.25),
+                    kelp_off: (0.0, 0.0),
+                    yaw: -1.95,
+                    scale: 1.12,
+                    bloom: 0.32,
+                    flora: FloraKind::SporePod,
+                    has_lily_pad: false,
+                    has_duckweed: false,
+                },
             ];
             for seed in initial_flora {
+                let pos_xz = Vec2::new(seed.pos.0, seed.pos.1);
                 self.push_habitat_capped(
                     PondHabitat {
-                        pos_xz: Vec2::new(seed.pos.0, seed.pos.1),
+                        pos_xz,
                         kelp_offset_xz: Vec2::new(seed.kelp_off.0, seed.kelp_off.1),
                         cell,
+                        biome: biome_at_with_basin(pos_xz, basin),
                         yaw: seed.yaw,
                         scale: seed.scale,
                         rise: 1.0,
@@ -2775,60 +3193,279 @@ impl WorldState {
             );
         }
 
-        // Populate ecological freshwater flora stratified by local depth & shelf gradient.
-        for h in 0..9u32 {
-            let ha = region_hash(cx, cz, 50 + h * 6) * std::f32::consts::TAU;
-            let hr = basin.eye_radius * (1.85 + region_hash(cx, cz, 51 + h * 6) * 3.25);
-            let spot = basin.center + Vec2::new(ha.cos(), -ha.sin()) * hr;
-            let dn = depth_norm(spot);
-            if dn > 0.78 {
+        // Populate 6 curated miniature-biome vignettes per procedural macro-cell:
+        // each vignette anchors a benthic formation surrounded by 2-3 layered biome-native flora.
+        for v in 0..6u32 {
+            let base_salt = 50 + v * 19;
+            let va = region_hash(cx, cz, base_salt) * std::f32::consts::TAU;
+            let vr = basin.eye_radius * (1.75 + region_hash(cx, cz, base_salt + 1) * 3.65);
+            let anchor = basin.center + Vec2::new(va.cos(), -va.sin()) * vr;
+            let dn = depth_norm(anchor);
+            if dn > 0.84 {
                 continue;
             }
-            let grad = bed_gradient(spot).length();
-            let roll = region_hash(cx, cz, 52 + h * 6);
-            let (flora, has_lily_pad, has_duckweed) = if dn < 0.18 {
-                if roll < 0.48 {
-                    (FloraKind::Cattail, false, roll > 0.22)
-                } else {
-                    (FloraKind::Kelp, true, roll > 0.68)
+            let biome = biome_at_with_basin(anchor, basin);
+            let prop_roll = region_hash(cx, cz, base_salt + 2);
+            let prop_kind = match biome {
+                BiomeKind::LotusShallows => {
+                    if prop_roll < 0.60 {
+                        EnvPropKind::RiverBoulders
+                    } else {
+                        EnvPropKind::SunkenDriftwood
+                    }
                 }
-            } else if dn < 0.36 && grad < 0.42 {
-                if roll < 0.42 {
-                    (FloraKind::Kelp, true, roll > 0.24)
-                } else {
-                    (FloraKind::Hornwort, false, false)
+                BiomeKind::ReedMeadow => {
+                    if prop_roll < 0.58 {
+                        EnvPropKind::SunkenDriftwood
+                    } else {
+                        EnvPropKind::RiverBoulders
+                    }
                 }
-            } else if dn < 0.56 && roll < 0.42 {
-                (FloraKind::Hornwort, false, false)
-            } else {
-                (FloraKind::Eelgrass, false, false)
+                BiomeKind::EelgrassTerrace => {
+                    if prop_roll < 0.72 {
+                        EnvPropKind::SteppedStones
+                    } else {
+                        EnvPropKind::RiverBoulders
+                    }
+                }
+                BiomeKind::LanternGrotto | BiomeKind::BasinSanctuary => {
+                    if prop_roll < 0.64 {
+                        EnvPropKind::GrottoArch
+                    } else {
+                        EnvPropKind::SteppedStones
+                    }
+                }
             };
 
-            let ka = region_hash(cx, cz, 53 + h * 6) * std::f32::consts::TAU;
-            let kelp_off = if has_lily_pad {
-                Vec2::new(ka.cos(), -ka.sin()) * 0.44
-            } else {
-                Vec2::ZERO
-            };
-            self.push_habitat_capped(
-                PondHabitat {
-                    pos_xz: spot,
-                    kelp_offset_xz: kelp_off,
+            self.push_env_prop_capped(
+                EnvProp {
+                    pos_xz: anchor,
                     cell,
-                    yaw: region_hash(cx, cz, 54 + h * 6) * std::f32::consts::TAU,
-                    scale: 0.88 + region_hash(cx, cz, 55 + h * 6) * 0.30,
-                    rise: 1.0,
-                    age: 4.0,
-                    bob: 0.0,
-                    bob_vel: 0.0,
+                    kind: prop_kind,
+                    biome,
+                    yaw: region_hash(cx, cz, base_salt + 3) * std::f32::consts::TAU,
+                    scale: 0.90 + region_hash(cx, cz, base_salt + 4) * 0.28,
                     pulse: 0.0,
-                    bloom: 0.20 + roll * 0.22,
-                    flora,
-                    has_lily_pad,
-                    has_duckweed,
                 },
                 basin.center,
             );
+
+            // Layer 2-3 companion flora species around the landmark matching its miniature biome.
+            let plant_count = if prop_roll > 0.42 { 3u32 } else { 2u32 };
+            for p in 0..plant_count {
+                let ps = base_salt + 5 + p * 4;
+                let pa = va + (p as f32) * 2.15 + region_hash(cx, cz, ps) * 0.9;
+                let pr = 0.62 + region_hash(cx, cz, ps + 1) * 0.78;
+                let spot = anchor + Vec2::new(pa.cos(), -pa.sin()) * pr;
+                let roll = region_hash(cx, cz, ps + 2);
+                let (flora, has_lily_pad, has_duckweed) = match (biome, p) {
+                    (BiomeKind::LotusShallows, 0) => (FloraKind::Kelp, true, roll > 0.35),
+                    (BiomeKind::LotusShallows, 1) => (FloraKind::WaterFern, false, roll > 0.60),
+                    (BiomeKind::LotusShallows, _) => (FloraKind::Cattail, false, roll > 0.45),
+                    (BiomeKind::ReedMeadow, 0) => (FloraKind::Hornwort, false, roll > 0.50),
+                    (BiomeKind::ReedMeadow, 1) => (FloraKind::WaterFern, false, false),
+                    (BiomeKind::ReedMeadow, _) => (FloraKind::Cattail, roll < 0.35, roll > 0.40),
+                    (BiomeKind::EelgrassTerrace, 0)
+                    | (BiomeKind::BasinSanctuary, 1)
+                    | (BiomeKind::LanternGrotto, 2..) => (FloraKind::Eelgrass, false, false),
+                    (BiomeKind::EelgrassTerrace | BiomeKind::LanternGrotto, 1)
+                    | (BiomeKind::BasinSanctuary, 2..) => (FloraKind::RiverFan, false, false),
+                    (BiomeKind::EelgrassTerrace, _) => {
+                        if roll < 0.55 {
+                            (FloraKind::Hornwort, false, false)
+                        } else {
+                            (FloraKind::Kelp, false, false)
+                        }
+                    }
+                    (BiomeKind::LanternGrotto | BiomeKind::BasinSanctuary, 0) => {
+                        (FloraKind::SporePod, false, false)
+                    }
+                };
+
+                let ka = pa + 1.4;
+                let kelp_off = if has_lily_pad {
+                    Vec2::new(ka.cos(), -ka.sin()) * 0.42
+                } else {
+                    Vec2::ZERO
+                };
+                self.push_habitat_capped(
+                    PondHabitat {
+                        pos_xz: spot,
+                        kelp_offset_xz: kelp_off,
+                        cell,
+                        biome,
+                        yaw: region_hash(cx, cz, ps + 3) * std::f32::consts::TAU,
+                        scale: 0.88 + roll * 0.30,
+                        rise: 1.0,
+                        age: 4.0,
+                        bob: 0.0,
+                        bob_vel: 0.0,
+                        pulse: 0.0,
+                        bloom: 0.22 + roll * 0.22,
+                        flora,
+                        has_lily_pad,
+                        has_duckweed,
+                    },
+                    basin.center,
+                );
+            }
+        }
+    }
+
+    fn seed_initial_motes(&mut self, center_xz: Vec2) {
+        for i in 0..MAX_MOTES {
+            self.respawn_mote(i, center_xz, true);
+        }
+    }
+
+    fn respawn_mote(&mut self, slot: usize, center_xz: Vec2, stagger_age: bool) {
+        let ang = self.rand_range(0.0, std::f32::consts::TAU);
+        // Area-uniform radial sampling across the visible pond cylinder around the die.
+        let r = self.next_rand().sqrt() * 9.8 + 0.35;
+        let mxz = center_xz + Vec2::new(ang.cos(), -ang.sin()) * r;
+        let floor_y = bed_y(mxz);
+        let biome = biome_at(mxz);
+        let kind_roll = self.next_rand();
+        let kind = match biome {
+            BiomeKind::LotusShallows => {
+                if kind_roll < 0.54 {
+                    MoteKind::SiltSpeck
+                } else {
+                    MoteKind::PollenPetal
+                }
+            }
+            BiomeKind::ReedMeadow => {
+                if kind_roll < 0.50 {
+                    MoteKind::SiltSpeck
+                } else if kind_roll < 0.90 {
+                    MoteKind::PollenPetal
+                } else {
+                    MoteKind::BioSpore
+                }
+            }
+            BiomeKind::EelgrassTerrace => {
+                if kind_roll < 0.66 {
+                    MoteKind::SiltSpeck
+                } else if kind_roll < 0.84 {
+                    MoteKind::PollenPetal
+                } else {
+                    MoteKind::BioSpore
+                }
+            }
+            BiomeKind::LanternGrotto => {
+                if kind_roll < 0.32 {
+                    MoteKind::SiltSpeck
+                } else {
+                    MoteKind::BioSpore
+                }
+            }
+            BiomeKind::BasinSanctuary => {
+                if kind_roll < 0.36 {
+                    MoteKind::SiltSpeck
+                } else {
+                    MoteKind::BioSpore
+                }
+            }
+        };
+
+        let min_y = (floor_y + 0.24).clamp(-5.2, -0.45);
+        let y = match kind {
+            MoteKind::PollenPetal => self.rand_range(min_y.max(-1.35), -0.14),
+            MoteKind::SiltSpeck => self.rand_range(min_y.max(-3.60), -0.18),
+            MoteKind::BioSpore => self.rand_range(min_y, -0.42),
+        };
+        let base_scale = match kind {
+            MoteKind::SiltSpeck => self.rand_range(0.017, 0.030),
+            MoteKind::PollenPetal => self.rand_range(0.022, 0.038),
+            MoteKind::BioSpore => self.rand_range(0.020, 0.036),
+        };
+        let max_age = self.rand_range(7.5, 16.0);
+        let age = if stagger_age {
+            self.rand_range(0.0, max_age)
+        } else {
+            0.0
+        };
+        let drift_seed = self.next_rand();
+
+        self.motes[slot] = WaterMote {
+            pos: Vec3::new(mxz.x, y, mxz.y),
+            vel: Vec3::ZERO,
+            kind,
+            base_scale,
+            drift_seed,
+            age,
+            max_age,
+            pulse: 0.0,
+            active: true,
+        };
+    }
+
+    fn step_motes(&mut self, dt: f32, die_xz: Vec2, sim_time_sec: f32) {
+        let calm = self.calmness;
+        let hearth_center = self.hearth_center_xz;
+
+        for i in 0..MAX_MOTES {
+            if !self.motes[i].active {
+                self.respawn_mote(i, die_xz, false);
+                continue;
+            }
+            let mxz = Vec2::new(self.motes[i].pos.x, self.motes[i].pos.z);
+            let attr_flow = attractor_flow(mxz, sim_time_sec).flow_xz;
+            let cur_flow = self.portal_current_flow(mxz);
+            let thermal = self.thermal_updraft_at(mxz);
+            let thermal_swirl = if thermal > 0.02 {
+                let rel = mxz - hearth_center;
+                let r_len = rel.length();
+                if r_len > 0.08 {
+                    Vec2::new(-rel.y, rel.x) / r_len * (0.24 * thermal)
+                } else {
+                    Vec2::ZERO
+                }
+            } else {
+                Vec2::ZERO
+            };
+
+            let m = &mut self.motes[i];
+            m.age += dt;
+            m.pulse *= (-2.0 * dt).exp();
+            if thermal > 0.15 {
+                m.pulse = m.pulse.max(thermal * 0.72);
+            }
+
+            let seed = m.drift_seed;
+            let meander = Vec2::new(
+                (sim_time_sec * 0.68 + seed * 19.7 + m.pos.y * 1.4).sin(),
+                (sim_time_sec * 0.54 + seed * 13.3 - m.pos.x * 0.9).cos(),
+            ) * (0.09 + (1.0 - calm) * 0.06);
+
+            let base_vy = match m.kind {
+                MoteKind::SiltSpeck => (sim_time_sec * 0.75 + seed * 11.1).sin() * 0.032,
+                MoteKind::PollenPetal => -0.012 + (sim_time_sec * 0.95 + seed * 15.7).cos() * 0.028,
+                MoteKind::BioSpore => 0.048 + (sim_time_sec * 1.15 + seed * 17.3).sin() * 0.026,
+            };
+
+            let target_vel = Vec3::new(
+                attr_flow.x * 0.58 + cur_flow.x * 1.55 + meander.x + thermal_swirl.x,
+                base_vy + thermal * 0.34,
+                attr_flow.y * 0.58 + cur_flow.y * 1.55 + meander.y + thermal_swirl.y,
+            );
+
+            let blend = 1.0 - (-2.8 * dt).exp();
+            m.vel += (target_vel - m.vel) * blend;
+            m.pos += m.vel * dt;
+
+            let new_xz = Vec2::new(m.pos.x, m.pos.z);
+            let floor_limit = bed_y(new_xz) + 0.16;
+            if m.pos.y < floor_limit {
+                m.pos.y = floor_limit;
+                m.vel.y = m.vel.y.max(0.02);
+            }
+
+            let too_far = new_xz.distance_squared(die_xz) > 10.8 * 10.8;
+            let surfaced = m.pos.y > -0.07;
+            if m.age >= m.max_age || too_far || surfaced {
+                self.respawn_mote(i, die_xz, false);
+            }
         }
     }
 
@@ -2944,6 +3581,21 @@ impl WorldState {
             }
         }
         self.habitats.push(hab);
+    }
+
+    fn push_env_prop_capped(&mut self, prop: EnvProp, focus_xz: Vec2) {
+        if self.env_props.len() >= MAX_ENV_PROPS {
+            if let Some((far_idx, _)) =
+                self.env_props.iter().enumerate().max_by(|(_, a), (_, b)| {
+                    a.pos_xz
+                        .distance_squared(focus_xz)
+                        .total_cmp(&b.pos_xz.distance_squared(focus_xz))
+                })
+            {
+                self.env_props.remove(far_idx);
+            }
+        }
+        self.env_props.push(prop);
     }
 
     fn drop_food_cluster(&mut self, center_xz: Vec2, count: usize, yaw: f32, local_depth: f32) {
@@ -3542,5 +4194,88 @@ mod tests {
         world.on_die_impact(Vec3::new(0.0, 0.5, 0.0), 0.9);
         assert!(world.creatures[0].die_affinity < pre_startle);
         assert!(world.creatures[0].curiosity_cooldown >= 4.5);
+    }
+
+    #[test]
+    fn miniature_biomes_populate_diverse_flora_and_benthic_landmarks() {
+        let world = WorldState::new();
+        for flora in [
+            FloraKind::Kelp,
+            FloraKind::Eelgrass,
+            FloraKind::Hornwort,
+            FloraKind::Cattail,
+            FloraKind::WaterFern,
+            FloraKind::RiverFan,
+            FloraKind::SporePod,
+        ] {
+            assert!(
+                world.habitats.iter().any(|h| h.flora == flora),
+                "expected native {flora:?} in cell (0, 0)"
+            );
+        }
+        for prop in [
+            EnvPropKind::RiverBoulders,
+            EnvPropKind::SunkenDriftwood,
+            EnvPropKind::SteppedStones,
+            EnvPropKind::GrottoArch,
+        ] {
+            assert!(
+                world.env_props.iter().any(|p| p.kind == prop),
+                "expected native benthic landmark {prop:?} in cell (0, 0)"
+            );
+        }
+        // Portal die never spawns benthic formations either.
+        let mut world = world;
+        let initial_props: Vec<Vec2> = world.env_props.iter().map(|p| p.pos_xz).collect();
+        for face in 1..=6u8 {
+            world.on_die_settled(face, Vec3::new(0.0, 0.5, 0.0), 0.4, Vec2::X, 0.0);
+        }
+        let after_props: Vec<Vec2> = world.env_props.iter().map(|p| p.pos_xz).collect();
+        assert_eq!(initial_props, after_props);
+    }
+
+    #[test]
+    fn water_motes_drift_with_currents_thermals_and_recenter_on_wander() {
+        let mut world = WorldState::new();
+        assert!(world.motes.iter().all(|m| m.active));
+        assert!(world.motes.iter().any(|m| m.kind == MoteKind::SiltSpeck));
+        assert!(world.motes.iter().any(|m| m.kind == MoteKind::PollenPetal));
+        assert!(world.motes.iter().any(|m| m.kind == MoteKind::BioSpore));
+
+        // Face 2 Twin Current should sweep nearby motes along the stream direction.
+        world.on_die_settled(2, Vec3::new(0.0, 0.5, 0.0), 0.0, Vec2::X, 0.0);
+        let dir = world.current_dir;
+        for step in 0..30u64 {
+            step_world_60hz(&mut world, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        }
+        let aligned_count = world
+            .motes
+            .iter()
+            .filter(|m| {
+                let d = Vec2::new(m.pos.x, m.pos.z).length();
+                d < 4.5 && Vec2::new(m.vel.x, m.vel.z).dot(dir) > 0.15
+            })
+            .count();
+        assert!(
+            aligned_count >= 5,
+            "expected motes near Face 2 current to drift with stream, found {aligned_count}"
+        );
+
+        // Wandering far away should smoothly recenter motes into the new active pond cylinder.
+        let far_die = Vec3::new(BASIN_CELL_SIZE, 0.5, 0.0);
+        for step in 30..120u64 {
+            step_world_60hz(&mut world, step, far_die, true, 0.0);
+        }
+        assert!(
+            world.motes.iter().all(|m| {
+                let d = Vec2::new(m.pos.x - far_die.x, m.pos.z - far_die.z).length();
+                m.active && d <= 11.2 && m.pos.y < -0.05
+            }),
+            "all water motes should stay submerged and recentered around the wandering die"
+        );
+        assert!(
+            world.env_props.iter().any(|p| p.cell == (1, 0)),
+            "wandering into cell (1, 0) should hydrate its procedural biome landmarks"
+        );
     }
 }
