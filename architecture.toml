@@ -13,9 +13,9 @@
 # --- Shared kernel -------------------------------------------------------------------------
 [crates.one-die-kernel]
 layer = "domain"
-summary = "Multi-rate time kernel, deterministic RNG, canonical die geometry."
+summary = "Multi-rate time kernel and deterministic RNG."
 internal = []
-external = ["glam", "num-traits"]
+external = ["num-traits"]
 
 [crates.one-die-terrain]
 layer = "domain"
@@ -60,7 +60,7 @@ external = ["glam"] # dev-dependency only: tests construct commands carrying vec
 [crates.one-die-meshes]
 layer = "presentation"
 summary = "Procedural CPU mesh authoring and the mesh catalog."
-internal = ["one-die-kernel"]
+internal = ["one-die-sim"]
 external = ["glam"]
 
 [crates.one-die-view]
