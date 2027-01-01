@@ -123,6 +123,15 @@ impl AudioPlanner {
                         self.push_under_surface_nudge(is_leviathan, &mut out);
                     }
                     WorldEvent::BasinAwakened => Self::push_basin_awakened(&mut out),
+                    WorldEvent::RelicSonarReply { attuned_face } => {
+                        Self::push_relic_sonar_reply(attuned_face, &mut out);
+                    }
+                    WorldEvent::RelicAwakened { total_awakened } => {
+                        Self::push_relic_awakened(total_awakened, &mut out);
+                    }
+                    WorldEvent::DeepPresence => {
+                        self.push_deep_presence(&mut out);
+                    }
                 },
             }
         }
@@ -467,6 +476,86 @@ impl AudioPlanner {
             Self::push_bloop(out, delay, f0, f1, 0.026, 0.12);
         }
     }
+
+    fn push_relic_sonar_reply(attuned_face: u8, out: &mut Vec<AudioCommand>) {
+        // Pentatonic stone-chime voices corresponding subtly to attuned faces 1..=6.
+        const ROOTS: [f32; 6] = [293.66, 329.63, 369.99, 440.00, 493.88, 587.33];
+        let idx = usize::from(attuned_face.saturating_sub(1)) % ROOTS.len();
+        let root = ROOTS[idx];
+        Self::push_tone(out, 0.0, root, 0.028, 0.85, Waveform::Sine, 1650.0);
+        Self::push_tone(
+            out,
+            0.055,
+            root * 1.5,
+            0.017,
+            0.78,
+            Waveform::Triangle,
+            2100.0,
+        );
+    }
+
+    fn push_relic_awakened(total_awakened: u8, out: &mut Vec<AudioCommand>) {
+        // Warm, luminous temple-stone chord that brightens gently as more relics awaken.
+        let shimmer_shift = 1.0 + f32::from(total_awakened.saturating_sub(1).min(4)) * 0.03;
+        Self::push_tone(out, 0.0, 146.83, 0.062, 2.0, Waveform::Sine, 540.0);
+        Self::push_tone(out, 0.07, 220.00, 0.044, 1.85, Waveform::Sine, 880.0);
+        Self::push_tone(
+            out,
+            0.16,
+            293.66 * shimmer_shift,
+            0.036,
+            1.65,
+            Waveform::Triangle,
+            1350.0,
+        );
+        Self::push_tone(
+            out,
+            0.28,
+            440.00 * shimmer_shift,
+            0.026,
+            1.45,
+            Waveform::Sine,
+            1900.0,
+        );
+        Self::push_tone(
+            out,
+            0.40,
+            587.33 * shimmer_shift,
+            0.019,
+            1.35,
+            Waveform::Sine,
+            2400.0,
+        );
+
+        for (i, &(f0, f1)) in [(320.0, 640.0), (410.0, 820.0), (520.0, 1020.0)]
+            .iter()
+            .enumerate()
+        {
+            Self::push_bloop(out, 0.18 + (i as f64) * 0.14, f0, f1, 0.022, 0.11);
+        }
+    }
+
+    fn push_deep_presence(&mut self, out: &mut Vec<AudioCommand>) {
+        // Hushed, velvety sub-aquatic presence swell as the unseen shadow passes far below.
+        out.push(AudioCommand::PitchSweep(PitchSweepSpec {
+            delay_sec: 0.0,
+            start_freq_hz: 73.42,
+            end_freq_hz: 58.27,
+            freq_ramp_sec: 1.75,
+            peak_gain: 0.048,
+            attack_sec: 0.32,
+            decay_sec: 1.95,
+            tail_pad_sec: 0.08,
+            waveform: Waveform::Sine,
+            filter: Some(FilterSpec {
+                kind: FilterKind::Lowpass,
+                cutoff_hz: 240.0,
+                q: None,
+            }),
+        }));
+        Self::push_tone(out, 0.18, 110.0, 0.018, 1.65, Waveform::Sine, 320.0);
+        self.push_water_swish(out, 0.08, 0.62, 0.016);
+    }
 }
 
 impl Default for AudioPlanner {
@@ -505,6 +594,9 @@ mod tests {
             SimEvent::World(WorldEvent::PortalResonance { axis: 1 }),
             SimEvent::World(WorldEvent::UnderSurfaceNudge { is_leviathan: true }),
             SimEvent::World(WorldEvent::BasinAwakened),
+            SimEvent::World(WorldEvent::RelicSonarReply { attuned_face: 4 }),
+            SimEvent::World(WorldEvent::RelicAwakened { total_awakened: 2 }),
+            SimEvent::World(WorldEvent::DeepPresence),
         ];
         for face in 1..=6u8 {
             events.push(SimEvent::World(WorldEvent::FaceSettled {
@@ -514,7 +606,7 @@ mod tests {
         }
 
         let cmds = planner.plan_events(&events);
-        assert!(cmds.len() >= 30);
+        assert!(cmds.len() >= 40);
         for cmd in cmds {
             match cmd {
                 AudioCommand::Tone(t) => {

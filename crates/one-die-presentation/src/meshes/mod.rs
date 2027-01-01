@@ -14,6 +14,7 @@ pub use world_meshes::{
     build_mote_petal_mesh, build_mote_speck_mesh, build_mote_spore_mesh, build_pellet_mesh,
     build_pond_bed_mesh, build_river_boulders_mesh, build_river_fan_mesh, build_spore_pod_mesh,
     build_stepped_stones_mesh, build_stone_ring_mesh, build_sunken_driftwood_mesh,
-    build_turtle_mesh, build_water_fern_mesh, build_water_skin_mesh, MAT_CHARCOAL, MAT_COBALT,
-    MAT_GLASS, MAT_LUMINOUS, MAT_STOCK, MAT_VERMILION,
+    build_sunken_gate_mesh, build_sunken_obelisk_mesh, build_tide_dial_mesh, build_turtle_mesh,
+    build_water_fern_mesh, build_water_skin_mesh, MAT_CHARCOAL, MAT_COBALT, MAT_GLASS,
+    MAT_LUMINOUS, MAT_RELIC_CORE, MAT_STOCK, MAT_VERMILION,
 };

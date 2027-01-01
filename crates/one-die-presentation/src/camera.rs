@@ -102,12 +102,14 @@ impl DieCamera {
             let deep_open = depth_norm(die_xz) * 0.85;
             let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
             let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.28;
+            let mystery_open = w.drifter.presence * 0.24 + w.mystery_resonance * 0.14;
             w.local_richness_at_die * 0.72
                 + w.feeding_excitement * 0.32
                 + w.camera_awe * 0.65
                 + deep_open
                 + eye_open
                 + portal_open
+                + mystery_open
         });
         let desired_zoom =
             (4.45 + airborne_boost + speed_boost + rest_lean_in + world_breath).clamp(3.95, 7.75);
