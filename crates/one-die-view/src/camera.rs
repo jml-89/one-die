@@ -103,7 +103,7 @@ impl DieCamera {
             let eye_open = w.basin_eye_charge * 0.45 + w.basin_awakening_pulse * 0.55;
             let portal_open = w.clarity_window * 0.42 + w.hearth_glow * 0.28;
             let mystery_open = w.drifter.presence * 0.24 + w.mystery_resonance * 0.14;
-            w.local_richness_at_die * 0.72
+            w.local_richness_at_floater * 0.72
                 + w.feeding_excitement * 0.32
                 + w.camera_awe * 0.65
                 + deep_open

@@ -5,6 +5,7 @@
 //! double-buffered [`SimSnapshot`]s out. Everything re-exported below is the published
 //! language of the domain; the live state of each context stays private to its own crate.
 
+mod portal;
 mod session;
 
 // The façade is deliberately narrow: it re-exports only what presentation crates consume or
@@ -24,9 +25,11 @@ pub use one_die_die::{
 pub use one_die_pond::{
     CreatureKind, CreatureMood, CreatureSnapshot, DeepDrifter, EnvProp, EnvPropKind, FloraKind,
     FoodPellet, HabitatSnapshot, MoteKind, PondBubble, PondEvent, PondRipple, PondSnapshot,
-    RelicKind, SunkenRelic, WaterMote, LILY_PAD_Y, MAX_BUBBLES, MAX_MOTES, MAX_PELLETS,
+    RelicKind, Rite, SunkenRelic, WaterMote, LILY_PAD_Y, MAX_BUBBLES, MAX_MOTES, MAX_PELLETS,
     MAX_POND_RIPPLES, RAIN_DURATION,
 };
 // Stateless terrain queries used to place the camera and scenery.
 pub use one_die_terrain::{bed_gradient, bed_y, depth_norm, nearest_basin, BiomeKind, SpiralBasin};
+// The portal rule: which face calls for which rite, and which rites resonate.
+pub use portal::{face_of_rite, rite_of_face, PortalSnapshot, ResonanceAxis};
 pub use session::{RealtimeStep, SimCommand, SimEvent, SimSnapshot, Simulation};

@@ -15,8 +15,8 @@ impl PondState {
     pub(crate) fn integrate_creatures(
         &mut self,
         dt: f32,
-        die_xz: Vec2,
-        die_is_resting: bool,
+        floater_xz: Vec2,
+        floater_is_resting: bool,
         sim_time_sec: f32,
         events: &mut Vec<PondEvent>,
     ) {
@@ -41,12 +41,12 @@ impl PondState {
                 c.curiosity_elapsed = 0.0;
             }
 
-            // Gently relax die_affinity toward a calm native baseline over time so creatures
+            // Gently relax floater_affinity toward a calm native baseline over time so creatures
             // don't stay permanently glued to the die after a few rolls.
-            if c.die_affinity > 0.22 {
-                let d2 = Vec2::new(c.pos.x, c.pos.z).distance_squared(die_xz);
+            if c.floater_affinity > 0.22 {
+                let d2 = Vec2::new(c.pos.x, c.pos.z).distance_squared(floater_xz);
                 let decay_rate = if d2 > 36.0 { 0.008 } else { 0.0035 };
-                c.die_affinity = (c.die_affinity - decay_rate * dt).max(0.22);
+                c.floater_affinity = (c.floater_affinity - decay_rate * dt).max(0.22);
             }
 
             // Follow latest 15 Hz steering intent smoothly at 60 Hz.
@@ -69,7 +69,7 @@ impl PondState {
                             self.pellets[p_idx].active = false;
                             c.meals_eaten = c.meals_eaten.saturating_add(1);
                             c.growth = (c.growth + 0.085).min(1.48);
-                            c.die_affinity = (c.die_affinity + 0.14).min(1.0);
+                            c.floater_affinity = (c.floater_affinity + 0.14).min(1.0);
                             c.pulse = 1.0;
                             c.mood = CreatureMood::HappyWiggle;
                             c.mood_timer = 0.65;
@@ -138,8 +138,8 @@ impl PondState {
             c.swim_phase += dt * phase_rate * wiggle_boost;
 
             // Two-way portal touch: creatures brushing beneath the resting die gently rock it.
-            if die_is_resting && c.nudge_cooldown <= 0.0 {
-                let d_now = c_xz.distance(die_xz);
+            if floater_is_resting && c.nudge_cooldown <= 0.0 {
+                let d_now = c_xz.distance(floater_xz);
                 let (nudge_r, nudge_y_min, strength) = match c.kind {
                     CreatureKind::Leviathan => (1.45, -1.12, 1.0),
                     CreatureKind::Turtle => (0.85, -0.52, 0.58),
@@ -153,7 +153,7 @@ impl PondState {
                     } else {
                         3.6
                     };
-                    let off = (c_xz - die_xz).normalize_or_zero();
+                    let off = (c_xz - floater_xz).normalize_or_zero();
                     pending_nudges.push((off, strength, c.kind == CreatureKind::Leviathan));
                     new_ripples.push((c_xz, 0, 1.85, 0.85, 0.48 * strength));
 
@@ -246,7 +246,7 @@ impl PondState {
                 .enumerate()
                 .filter(|(_, c)| {
                     (c.kind != CreatureKind::Leviathan || kind == CreatureKind::Leviathan)
-                        && c.die_affinity < 0.72
+                        && c.floater_affinity < 0.72
                 })
                 .max_by(|(_, a), (_, b)| {
                     let da = Vec2::new(a.pos.x, a.pos.z).distance_squared(pos_xz);
@@ -298,7 +298,7 @@ impl PondState {
             mood_timer: 0.0,
             wander_seed,
             preferred_depth,
-            die_affinity: 0.30,
+            floater_affinity: 0.30,
             color_variant,
             startle_cooldown: 0.6,
             nudge_cooldown: 1.8,

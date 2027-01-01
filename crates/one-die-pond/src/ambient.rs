@@ -107,13 +107,13 @@ impl PondState {
         };
     }
 
-    pub(crate) fn step_motes(&mut self, dt: f32, die_xz: Vec2, sim_time_sec: f32) {
+    pub(crate) fn step_motes(&mut self, dt: f32, floater_xz: Vec2, sim_time_sec: f32) {
         let calm = self.calmness;
         let hearth_center = self.hearth_center_xz;
 
         for i in 0..MAX_MOTES {
             if !self.motes[i].active {
-                self.respawn_mote(i, die_xz, false);
+                self.respawn_mote(i, floater_xz, false);
                 continue;
             }
             let mxz = Vec2::new(self.motes[i].pos.x, self.motes[i].pos.z);
@@ -168,10 +168,10 @@ impl PondState {
                 m.vel.y = m.vel.y.max(0.02);
             }
 
-            let too_far = new_xz.distance_squared(die_xz) > 10.8 * 10.8;
+            let too_far = new_xz.distance_squared(floater_xz) > 10.8 * 10.8;
             let surfaced = m.pos.y > -0.07;
             if m.age >= m.max_age || too_far || surfaced {
-                self.respawn_mote(i, die_xz, false);
+                self.respawn_mote(i, floater_xz, false);
             }
         }
     }
@@ -179,19 +179,19 @@ impl PondState {
     pub(crate) fn step_deep_drifter(
         &mut self,
         dt: f32,
-        die_xz: Vec2,
-        die_is_resting: bool,
+        floater_xz: Vec2,
+        floater_is_resting: bool,
         events: &mut Vec<PondEvent>,
     ) {
         if !self.drifter.active {
-            let rate = 1.0 + self.mystery_resonance * 0.55 + depth_norm(die_xz) * 0.45;
+            let rate = 1.0 + self.mystery_resonance * 0.55 + depth_norm(floater_xz) * 0.45;
             self.drifter.cooldown = (self.drifter.cooldown - dt * rate).max(0.0);
             if self.drifter.cooldown <= 0.0 && self.calmness > 0.54 {
                 let approach_ang = self.rand_range(0.0, std::f32::consts::TAU);
                 let forward = Vec2::new(approach_ang.cos(), -approach_ang.sin());
                 let side = Vec2::new(-forward.y, forward.x);
                 let lateral_offset = self.rand_range(-2.35, 2.35);
-                let spawn_pos = die_xz - forward * 9.5 + side * lateral_offset;
+                let spawn_pos = floater_xz - forward * 9.5 + side * lateral_offset;
                 self.drifter = DeepDrifter {
                     active: true,
                     pos_xz: spawn_pos,
@@ -245,12 +245,12 @@ impl PondState {
         }
 
         // Hushed sub-aquatic presence cue as the shadow glides beneath a calm die.
-        let dist_die = self.drifter.pos_xz.distance(die_xz);
+        let dist_floater = self.drifter.pos_xz.distance(floater_xz);
         if !self.drifter.announced
-            && dist_die < 4.2
+            && dist_floater < 4.2
             && self.drifter.presence > 0.42
             && self.calmness > 0.54
-            && die_is_resting
+            && floater_is_resting
         {
             self.drifter.announced = true;
             self.camera_awe = (self.camera_awe + 0.22).min(1.0);
@@ -258,7 +258,7 @@ impl PondState {
             events.push(PondEvent::DeepPresence);
         }
 
-        if self.drifter.age >= self.drifter.max_age || dist_die > 17.5 {
+        if self.drifter.age >= self.drifter.max_age || dist_floater > 17.5 {
             self.drifter.active = false;
             self.drifter.presence = 0.0;
             self.drifter.reveal = 0.0;

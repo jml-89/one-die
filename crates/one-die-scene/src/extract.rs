@@ -5,8 +5,8 @@ use one_die_meshes::{
     MeshKind, POND_BED_HALF_EXTENT, POND_BED_SEGMENTS, WATER_SKIN_HALF_EXTENT, WATER_SKIN_SEGMENTS,
 };
 use one_die_sim::{
-    bed_y, nearest_basin, CreatureKind, FloraKind, FoodPellet, PondBubble, RelicKind, RenderAlpha,
-    SimSnapshot, WaterMote, RAIN_DURATION,
+    bed_y, face_of_rite, nearest_basin, CreatureKind, FloraKind, FoodPellet, PondBubble, RelicKind,
+    RenderAlpha, SimSnapshot, WaterMote, RAIN_DURATION,
 };
 use one_die_view::DieCamera;
 
@@ -226,7 +226,7 @@ impl SceneExtractor {
                         RelicSealFrame {
                             pos_xz: r.pos_xz,
                             ley_target_xz: target_basin.center,
-                            attuned_face: r.attuned_face,
+                            attuned_face: face_of_rite(r.attuned_rite),
                             awake_glow: r.awake_glow,
                             reveal: r.reveal,
                             pulse: r.pulse,
@@ -622,7 +622,7 @@ impl SceneExtractor {
             die_pos: die_pose.position,
             die_model,
             settle_pulse,
-            settle_face: curr.pond.last_settled_face,
+            settle_face: curr.portal.last_rite.map_or(0, face_of_rite),
             impact_jolt,
             calmness,
             basin_eye_charge,

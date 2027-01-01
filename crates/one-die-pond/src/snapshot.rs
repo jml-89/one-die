@@ -98,7 +98,6 @@ pub struct PondSnapshot {
     pub bubbles: [PondBubble; MAX_BUBBLES],
     pub motes: [WaterMote; MAX_MOTES],
     pub pond_ripples: [PondRipple; MAX_POND_RIPPLES],
-    pub last_settled_face: u8,
     pub camera_awe: f32,
     pub feeding_excitement: f32,
     pub calmness: f32,
@@ -117,15 +116,15 @@ pub struct PondSnapshot {
     pub clarity_center_xz: Vec2,
     pub clarity_window: f32,
     pub resonance_pulse: f32,
-    pub local_richness_at_die: f32,
+    pub local_richness_at_floater: f32,
     pub total_creations: u64,
 }
 
 impl PondState {
-    /// Captures the published, immutable view of the pond. `die_xz` is where local richness
+    /// Captures the published, immutable view of the pond. `floater_xz` is where local richness
     /// is sampled for the presentation layer.
     #[must_use]
-    pub fn snapshot(&self, die_xz: Vec2) -> PondSnapshot {
+    pub fn snapshot(&self, floater_xz: Vec2) -> PondSnapshot {
         let pond = self;
         PondSnapshot {
             creatures: pond
@@ -145,7 +144,6 @@ impl PondState {
             bubbles: pond.bubbles,
             motes: pond.motes,
             pond_ripples: pond.pond_ripples,
-            last_settled_face: pond.last_settled_face,
             camera_awe: pond.camera_awe,
             feeding_excitement: pond.feeding_excitement,
             calmness: pond.calmness,
@@ -164,7 +162,7 @@ impl PondState {
             clarity_center_xz: pond.clarity_center_xz,
             clarity_window: pond.clarity_window,
             resonance_pulse: pond.resonance_pulse,
-            local_richness_at_die: pond.local_richness(die_xz),
+            local_richness_at_floater: pond.local_richness(floater_xz),
             total_creations: pond.total_creations,
         }
     }

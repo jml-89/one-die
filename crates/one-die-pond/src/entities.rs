@@ -3,6 +3,8 @@
 use glam::{Vec2, Vec3};
 use one_die_terrain::BiomeKind;
 
+use crate::rite::Rite;
+
 /// Nominal shallow pond floor depth constant (actual depth varies continuously via `one_die_terrain::bed_y`).
 pub const POND_BED_Y: f32 = -2.4;
 /// Vertical placement of the living water-skin plane just beneath the die's resting contact.
@@ -164,7 +166,7 @@ pub(crate) struct PondCreature {
     pub wander_seed: f32,
     pub preferred_depth: f32,
     /// 0..1 trust/attachment to the die (grows when fed, called, or met calmly, then decays gently).
-    pub die_affinity: f32,
+    pub floater_affinity: f32,
     /// 0..1 subtle per-creature color variation seed.
     pub color_variant: f32,
     /// Cooldown preventing rapid repeat startles from consecutive bounces.
@@ -245,10 +247,10 @@ impl PondCreature {
     pub(crate) fn curious_visit_duration(&self) -> f32 {
         match self.kind {
             CreatureKind::Minnow => 1.5 + self.wander_seed * 0.9,
-            CreatureKind::Koi => 5.2 + self.wander_seed * 1.6 + self.die_affinity * 1.0,
-            CreatureKind::Lantern => 5.8 + self.wander_seed * 1.6 + self.die_affinity * 1.0,
-            CreatureKind::Turtle => 10.5 + self.wander_seed * 2.5 + self.die_affinity * 1.5,
-            CreatureKind::Leviathan => 12.5 + self.wander_seed * 2.5 + self.die_affinity * 2.0,
+            CreatureKind::Koi => 5.2 + self.wander_seed * 1.6 + self.floater_affinity * 1.0,
+            CreatureKind::Lantern => 5.8 + self.wander_seed * 1.6 + self.floater_affinity * 1.0,
+            CreatureKind::Turtle => 10.5 + self.wander_seed * 2.5 + self.floater_affinity * 1.5,
+            CreatureKind::Leviathan => 12.5 + self.wander_seed * 2.5 + self.floater_affinity * 2.0,
         }
     }
 
@@ -263,7 +265,7 @@ impl PondCreature {
         }
     }
 
-    /// Max fraction that `die_affinity` can shift a creature's home territory toward the die,
+    /// Max fraction that `floater_affinity` can shift a creature's home territory toward the die,
     /// keeping native species rooted in their shoals, drop-offs, and Spiral Basins.
     pub(crate) const fn home_leash_weight(&self) -> f32 {
         match self.kind {
@@ -360,8 +362,8 @@ pub struct SunkenRelic {
     pub kind: RelicKind,
     pub yaw: f32,
     pub scale: f32,
-    /// Die face (`1..=6`) that harmonizes and awakens this relic when rolled nearby.
-    pub attuned_face: u8,
+    /// Rite that harmonizes and awakens this relic when performed nearby.
+    pub attuned_rite: Rite,
     /// Whether this relic has been permanently awakened.
     pub awakened: bool,
     /// Smooth `0..1` inner core glow (rises to `1.0` once awakened).

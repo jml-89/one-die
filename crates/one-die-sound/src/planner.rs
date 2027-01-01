@@ -1,6 +1,6 @@
 //! Plans procedural foley and musical cues from domain events.
 
-use one_die_sim::{CreatureKind, PondEvent, SimEvent};
+use one_die_sim::{CreatureKind, PondEvent, ResonanceAxis, Rite, SimEvent};
 
 use crate::commands::{
     AudioCommand, FilterKind, FilterSpec, PitchSweepSpec, ToneSpec, WaterSwishSpec, Waveform,
@@ -40,8 +40,9 @@ impl AudioPlanner {
                 }
                 SimEvent::Impact(ev) => self.push_impact(ev.intensity, ev.depth_norm, &mut out),
                 SimEvent::Settled(_) => {}
+                SimEvent::Resonance(axis) => Self::push_portal_resonance(axis, &mut out),
                 SimEvent::Pond(wev) => match wev {
-                    PondEvent::FaceSettled { face, .. } => self.push_face_settle(face, &mut out),
+                    PondEvent::RitePerformed { rite, .. } => self.push_rite(rite, &mut out),
                     PondEvent::FoodEaten { kind, meals_eaten } => {
                         self.push_food_eaten(kind, meals_eaten, &mut out);
                     }
@@ -54,15 +55,12 @@ impl AudioPlanner {
                     PondEvent::RainDrop { pitch_norm } => {
                         Self::push_rain_drop(pitch_norm, &mut out);
                     }
-                    PondEvent::PortalResonance { axis } => {
-                        Self::push_portal_resonance(axis, &mut out);
-                    }
                     PondEvent::UnderSurfaceNudge { is_leviathan } => {
                         self.push_under_surface_nudge(is_leviathan, &mut out);
                     }
                     PondEvent::BasinAwakened => Self::push_basin_awakened(&mut out),
-                    PondEvent::RelicSonarReply { attuned_face } => {
-                        Self::push_relic_sonar_reply(attuned_face, &mut out);
+                    PondEvent::RelicSonarReply { attuned_rite } => {
+                        Self::push_relic_sonar_reply(attuned_rite, &mut out);
                     }
                     PondEvent::RelicAwakened { total_awakened } => {
                         Self::push_relic_awakened(total_awakened, &mut out);
@@ -267,9 +265,9 @@ impl AudioPlanner {
         }));
     }
 
-    fn push_face_settle(&mut self, face: u8, out: &mut Vec<AudioCommand>) {
-        match face {
-            1 => {
+    fn push_rite(&mut self, rite: Rite, out: &mut Vec<AudioCommand>) {
+        match rite {
+            Rite::Offering => {
                 let drops = [
                     (0.00, 380.0, 740.0),
                     (0.045, 440.0, 860.0),
@@ -281,21 +279,21 @@ impl AudioPlanner {
                     Self::push_bloop(out, dt, f0, f1, 0.042, 0.085);
                 }
             }
-            2 => {
+            Rite::Current => {
                 self.push_water_swish(out, 0.0, 0.34, 0.028);
                 Self::push_bloop(out, 0.01, 250.0, 500.0, 0.046, 0.12);
                 Self::push_bloop(out, 0.08, 340.0, 660.0, 0.042, 0.12);
                 Self::push_tone(out, 0.03, 329.63, 0.034, 0.42, Waveform::Sine, 1500.0);
                 Self::push_tone(out, 0.10, 493.88, 0.030, 0.46, Waveform::Sine, 1750.0);
             }
-            3 => {
+            Rite::Rain => {
                 let notes = [587.33, 659.25, 880.00];
                 for (i, &f) in notes.iter().enumerate() {
                     let t = (i as f64) * 0.046;
                     Self::push_bloop(out, t, f * 0.76, f * 1.22, 0.034, 0.072);
                 }
             }
-            4 => {
+            Rite::Hearth => {
                 let notes = [293.66, 369.99, 440.00, 587.33];
                 for (i, &f) in notes.iter().enumerate() {
                     Self::push_tone(
@@ -309,18 +307,17 @@ impl AudioPlanner {
                     );
                 }
             }
-            5 => {
+            Rite::Window => {
                 Self::push_tone(out, 0.0, 196.00, 0.052, 0.85, Waveform::Sine, 720.0);
                 Self::push_tone(out, 0.05, 587.33, 0.026, 0.95, Waveform::Sine, 2200.0);
                 Self::push_tone(out, 0.11, 880.00, 0.018, 1.05, Waveform::Sine, 2800.0);
             }
-            6 => {
+            Rite::DeepBell => {
                 self.push_water_swish(out, 0.0, 0.38, 0.030);
                 Self::push_tone(out, 0.0, 146.83, 0.086, 1.45, Waveform::Sine, 580.0);
                 Self::push_tone(out, 0.025, 220.00, 0.052, 1.25, Waveform::Triangle, 800.0);
                 Self::push_tone(out, 0.07, 293.66, 0.040, 1.15, Waveform::Sine, 1250.0);
             }
-            _ => {}
         }
     }
 
@@ -337,11 +334,11 @@ impl AudioPlanner {
         Self::push_bloop(out, 0.0, base * 0.82, base * 1.18, 0.017, 0.062);
     }
 
-    fn push_portal_resonance(axis: u8, out: &mut Vec<AudioCommand>) {
+    fn push_portal_resonance(axis: ResonanceAxis, out: &mut Vec<AudioCommand>) {
         let (f1, f2) = match axis {
-            1 => (440.00, 659.25),
-            2 => (493.88, 739.99),
-            _ => (587.33, 880.00),
+            ResonanceAxis::OfferingDeepBell => (440.00, 659.25),
+            ResonanceAxis::CurrentWindow => (493.88, 739.99),
+            ResonanceAxis::RainHearth => (587.33, 880.00),
         };
         Self::push_tone(out, 0.14, f1, 0.022, 0.85, Waveform::Sine, 2100.0);
         Self::push_tone(out, 0.22, f2, 0.018, 0.95, Waveform::Sine, 2500.0);
@@ -415,11 +412,16 @@ impl AudioPlanner {
         }
     }
 
-    fn push_relic_sonar_reply(attuned_face: u8, out: &mut Vec<AudioCommand>) {
-        // Pentatonic stone-chime voices corresponding subtly to attuned faces 1..=6.
-        const ROOTS: [f32; 6] = [293.66, 329.63, 369.99, 440.00, 493.88, 587.33];
-        let idx = usize::from(attuned_face.saturating_sub(1)) % ROOTS.len();
-        let root = ROOTS[idx];
+    fn push_relic_sonar_reply(attuned_rite: Rite, out: &mut Vec<AudioCommand>) {
+        // Pentatonic stone-chime voices, one per attuned rite.
+        let root = match attuned_rite {
+            Rite::Offering => 293.66,
+            Rite::Current => 329.63,
+            Rite::Rain => 369.99,
+            Rite::Hearth => 440.00,
+            Rite::Window => 493.88,
+            Rite::DeepBell => 587.33,
+        };
         Self::push_tone(out, 0.0, root, 0.028, 0.85, Waveform::Sine, 1650.0);
         Self::push_tone(
             out,
@@ -529,16 +531,18 @@ mod tests {
             SimEvent::Pond(PondEvent::CreatureStartled { count: 3 }),
             SimEvent::Pond(PondEvent::PondCallEcho { step: 2 }),
             SimEvent::Pond(PondEvent::RainDrop { pitch_norm: 0.4 }),
-            SimEvent::Pond(PondEvent::PortalResonance { axis: 1 }),
+            SimEvent::Resonance(ResonanceAxis::OfferingDeepBell),
             SimEvent::Pond(PondEvent::UnderSurfaceNudge { is_leviathan: true }),
             SimEvent::Pond(PondEvent::BasinAwakened),
-            SimEvent::Pond(PondEvent::RelicSonarReply { attuned_face: 4 }),
+            SimEvent::Pond(PondEvent::RelicSonarReply {
+                attuned_rite: Rite::Hearth,
+            }),
             SimEvent::Pond(PondEvent::RelicAwakened { total_awakened: 2 }),
             SimEvent::Pond(PondEvent::DeepPresence),
         ];
-        for face in 1..=6u8 {
-            events.push(SimEvent::Pond(PondEvent::FaceSettled {
-                face,
+        for rite in Rite::ALL {
+            events.push(SimEvent::Pond(PondEvent::RitePerformed {
+                rite,
                 effect_count: 3,
             }));
         }

@@ -17,8 +17,10 @@ use one_die_die::{
 use one_die_kernel::time::{
     FixedStepDriver, RenderAlpha, SimClock, SimTick, KINEMATICS_DT, PHYSICS_DT,
 };
-use one_die_pond::{PondEvent, PondSnapshot, PondState};
+use one_die_pond::{Floater, PondEvent, PondSnapshot, PondState, RiteCall};
 use one_die_terrain::depth_norm;
+
+use crate::portal::{Portal, PortalSnapshot, ResonanceAxis};
 
 /// World-space domain commands accepted by [`Simulation`].
 ///
@@ -47,6 +49,8 @@ pub enum SimEvent {
     Impact(ImpactEvent),
     /// Die came cleanly to rest on a face.
     Settled(SettleEvent),
+    /// The settled face lies opposite the previous one, so its rite resonates across the portal.
+    Resonance(ResonanceAxis),
     /// Ecosystem or portal event emitted beneath the water-skin.
     Pond(PondEvent),
 }
@@ -57,16 +61,18 @@ pub struct SimSnapshot {
     pub tick: SimTick,
     pub sim_time_sec: f64,
     pub die: DieSnapshot,
+    pub portal: PortalSnapshot,
     pub pond: PondSnapshot,
 }
 
 impl SimSnapshot {
-    fn capture(tick: SimTick, die: &DiePhysics, pond: &PondState) -> Self {
+    fn capture(tick: SimTick, die: &DiePhysics, portal: Portal, pond: &PondState) -> Self {
         let die_pos = die.position();
         Self {
             tick,
             sim_time_sec: tick.elapsed_sec_f64(),
             die: die.snapshot(),
+            portal: portal.snapshot(),
             pond: pond.snapshot(Vec2::new(die_pos.x, die_pos.z)),
         }
     }
@@ -90,6 +96,7 @@ pub struct RealtimeStep {
 pub struct Simulation {
     clock: SimClock,
     die: DiePhysics,
+    portal: Portal,
     pond: PondState,
     pending_commands: VecDeque<SimCommand>,
     prev_snapshot: SimSnapshot,
@@ -104,10 +111,12 @@ impl Simulation {
         let clock = SimClock::new();
         let die = DiePhysics::with_seed(die_seed);
         let pond = PondState::with_seed(pond_seed);
-        let initial = SimSnapshot::capture(clock.tick(), &die, &pond);
+        let portal = Portal::default();
+        let initial = SimSnapshot::capture(clock.tick(), &die, portal, &pond);
         Self {
             clock,
             die,
+            portal,
             pond,
             pending_commands: VecDeque::new(),
             prev_snapshot: initial.clone(),
@@ -164,7 +173,7 @@ impl Simulation {
 
         // 1. Drain queued inbound domain commands deterministically at the start of the tick.
         while let Some(cmd) = self.pending_commands.pop_front() {
-            self.pond.on_user_tap(sim_time_f64);
+            self.pond.on_tap(sim_time_f64);
             match cmd {
                 SimCommand::Roll { tap_world_dir } => {
                     let fb = self.die.roll(tap_world_dir);
@@ -193,7 +202,7 @@ impl Simulation {
         let env = WaterSkinEnv {
             sim_time_sec: sim_time_f32,
             calmness: self.pond.calmness(),
-            portal_drift_xz: self.pond.portal_die_drift(die_xz),
+            portal_drift_xz: self.pond.floater_drift(die_xz),
             under_nudge_lift: self.pond.under_nudge_lift(),
             under_nudge_tilt: self.pond.under_nudge_tilt(),
         };
@@ -205,45 +214,44 @@ impl Simulation {
         }
         for impact in die_out.impacts {
             events.push(SimEvent::Impact(impact));
-            for wev in self.pond.on_die_impact(impact.position, impact.intensity) {
+            for wev in self
+                .pond
+                .on_surface_impact(impact.position, impact.intensity)
+            {
                 events.push(SimEvent::Pond(wev));
             }
         }
         if let Some(settled) = die_out.settled {
             events.push(SimEvent::Settled(settled));
-            let w_evs = self.pond.on_die_settled(
-                settled.face,
-                settled.position,
-                settled.yaw,
-                settled.travel_dir,
-                sim_time_f32,
-            );
-            if settled.face == 6 {
-                self.die.add_impact_jolt(0.55);
-            } else {
-                self.die.add_impact_jolt(0.22);
-            }
-            for wev in w_evs {
-                events.push(SimEvent::Pond(wev));
+            if let Some(sent) = self.portal.transmit(settled.face) {
+                if let Some(axis) = sent.resonance {
+                    events.push(SimEvent::Resonance(axis));
+                }
+                let call = RiteCall {
+                    rite: sent.rite,
+                    resonant: sent.resonance.is_some(),
+                    at: settled.position,
+                    yaw: settled.yaw,
+                    heading: settled.travel_dir,
+                };
+                let w_evs = self.pond.perform_rite(call, sim_time_f32);
+                self.die.add_impact_jolt(sent.pushback_jolt);
+                for wev in w_evs {
+                    events.push(SimEvent::Pond(wev));
+                }
             }
         }
 
         // 3. 15 Hz AI behavior & ecology pass (or immediate refresh when a discrete event hit).
         if tick.runs_behavior() || self.pond.take_behavior_dirty() {
-            self.pond.step_behavior(
-                self.die.position(),
-                self.die.is_resting(),
-                self.die.speed(),
-                sim_time_f32,
-            );
+            self.pond.step_behavior(self.floater(), sim_time_f32);
         }
 
         // 4. 60 Hz continuous pond kinematics & timers pass.
         if tick.runs_kinematics() {
             let w_evs = self.pond.step_kinematics(
                 KINEMATICS_DT,
-                self.die.position(),
-                self.die.is_resting(),
+                self.floater(),
                 sim_time_f32,
                 &self.latest_waves,
             );
@@ -252,8 +260,17 @@ impl Simulation {
             }
         }
 
-        self.curr_snapshot = SimSnapshot::capture(tick, &self.die, &self.pond);
+        self.curr_snapshot = SimSnapshot::capture(tick, &self.die, self.portal, &self.pond);
         events
+    }
+
+    /// The die as the pond sees it: something resting on, or tumbling over, its water-skin.
+    fn floater(&self) -> Floater {
+        Floater {
+            position: self.die.position(),
+            resting: self.die.is_resting(),
+            speed: self.die.speed(),
+        }
     }
 
     /// Mock-clock time zooming: advances `ticks` base ticks deterministically and collects all events.

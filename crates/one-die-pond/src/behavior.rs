@@ -6,6 +6,7 @@ use one_die_terrain::{attractor_flow, bed_gradient, bed_y};
 use crate::entities::{
     CreatureKind, CreatureMood, SteeringIntent, MAX_CREATURES, MAX_CURIOUS_VISITORS,
 };
+use crate::rite::Floater;
 use crate::state::PondState;
 
 impl PondState {
@@ -17,18 +18,14 @@ impl PondState {
         clippy::too_many_lines,
         reason = "creature AI mood state machine, neighbor boids, and terrain-sensing pass"
     )]
-    pub fn step_behavior(
-        &mut self,
-        die_pos: Vec3,
-        die_is_resting: bool,
-        die_speed: f32,
-        sim_time_sec: f32,
-    ) {
-        let die_xz = Vec2::new(die_pos.x, die_pos.z);
-        self.sync_native_ecology(die_xz);
+    pub fn step_behavior(&mut self, floater: Floater, sim_time_sec: f32) {
+        let floater_is_resting = floater.resting;
+        let floater_speed = floater.speed;
+        let floater_xz = floater.xz();
+        self.sync_native_ecology(floater_xz);
 
-        let die_attr = attractor_flow(die_xz, sim_time_sec);
-        self.active_basin = die_attr.basin;
+        let floater_attr = attractor_flow(floater_xz, sim_time_sec);
+        self.active_basin = floater_attr.basin;
 
         let count = self.creatures.len();
         if count == 0 {
@@ -50,7 +47,7 @@ impl PondState {
         let elapsed = sim_time_sec;
         let excitement = self.feeding_excitement;
         let calmness = self.calmness;
-        let die_still = self.die_still_time;
+        let floater_still = self.floater_still_time;
         let clarity = self.clarity_window;
         let hearth_glow = self.hearth_glow;
         let hearth_center = self.hearth_center_xz;
@@ -60,7 +57,7 @@ impl PondState {
         let current_dir = self.current_dir;
         let current_strength = self.current_strength;
         let basin = self.active_basin;
-        let dist_die_to_basin = die_xz.distance(basin.center);
+        let dist_floater_to_basin = floater_xz.distance(basin.center);
         let calm_depth_shift = (calmness - 0.55) * 0.58 + clarity * 0.24;
         let max_curious = if clarity > 0.25 {
             MAX_CURIOUS_VISITORS + 1
@@ -117,7 +114,7 @@ impl PondState {
                         // Fast feeders zip away quickly after a bite; slower fish may briefly
                         // linger in Curious only if there is room and the die is resting.
                         if c.kind != CreatureKind::Minnow
-                            && die_is_resting
+                            && floater_is_resting
                             && curious_count < max_curious
                             && c.curiosity_cooldown <= 0.0
                         {
@@ -162,12 +159,12 @@ impl PondState {
 
             let c_xz = Vec2::new(c.pos.x, c.pos.z);
             let local_bed = bed_y(c_xz);
-            let to_die_xz = die_xz - c_xz;
-            let dist_to_die = to_die_xz.length();
+            let to_floater_xz = floater_xz - c_xz;
+            let dist_to_floater = to_floater_xz.length();
             let to_basin_xz = basin.center - c_xz;
             let dist_to_basin = to_basin_xz.length();
 
-            let near_eye = dist_to_basin < basin.eye_radius * 1.45 && dist_to_die < 5.8;
+            let near_eye = dist_to_basin < basin.eye_radius * 1.45 && dist_to_floater < 5.8;
             if near_eye
                 && best_pellet.is_none()
                 && !matches!(
@@ -317,33 +314,33 @@ impl PondState {
                     };
                     let orbit_r = base_orbit + c.wander_seed * 0.45;
                     let sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
-                    if dist_to_die > 0.08 {
-                        let rad = to_die_xz / dist_to_die;
+                    if dist_to_floater > 0.08 {
+                        let rad = to_floater_xz / dist_to_floater;
                         let tang = Vec2::new(-rad.y, rad.x) * sign;
-                        let approach = ((dist_to_die - orbit_r) * 0.82).clamp(-0.9, 2.2);
+                        let approach = ((dist_to_floater - orbit_r) * 0.82).clamp(-0.9, 2.2);
                         steer_xz += rad * approach + tang * 1.15;
                     }
                     target_y = match c.kind {
                         CreatureKind::Leviathan => {
-                            let near = (1.0 - (dist_to_die / 6.5).clamp(0.0, 1.0)).powi(2);
+                            let near = (1.0 - (dist_to_floater / 6.5).clamp(0.0, 1.0)).powi(2);
                             -1.85 + near * 0.96
                         }
                         CreatureKind::Lantern => -0.95,
                         _ => -0.38,
                     };
-                    desired_speed *= if dist_to_die > 5.0 { 1.55 } else { 1.05 };
+                    desired_speed *= if dist_to_floater > 5.0 { 1.55 } else { 1.05 };
                 }
                 CreatureMood::Scouting => {
-                    let basin_dir = (basin.center - die_xz).normalize_or_zero();
+                    let basin_dir = (basin.center - floater_xz).normalize_or_zero();
                     let scout_dist = if c.kind == CreatureKind::Lantern {
                         4.25
                     } else {
                         3.35
                     };
                     let scout_target = if c.mood_timer > 1.35 {
-                        die_xz + basin_dir * scout_dist
+                        floater_xz + basin_dir * scout_dist
                     } else {
-                        die_xz + basin_dir * 0.95
+                        floater_xz + basin_dir * 0.95
                     };
                     let to_scout = scout_target - c_xz;
                     let sd = to_scout.length();
@@ -361,8 +358,8 @@ impl PondState {
                     desired_speed *= if c.mood_timer > 1.35 { 1.42 } else { 1.05 };
                 }
                 CreatureMood::Reverence => {
-                    let anchor = if dist_die_to_basin < basin.eye_radius * 1.35 {
-                        basin.center.lerp(die_xz, 0.35)
+                    let anchor = if dist_floater_to_basin < basin.eye_radius * 1.35 {
+                        basin.center.lerp(floater_xz, 0.35)
                     } else {
                         basin.center
                     };
@@ -386,15 +383,15 @@ impl PondState {
                     desired_speed *= 0.58;
                 }
                 CreatureMood::Curious => {
-                    if !die_is_resting && c.kind != CreatureKind::Minnow {
+                    if !floater_is_resting && c.kind != CreatureKind::Minnow {
                         // Slower cautious fish break off their inspection if the die starts rolling.
                         c.mood = CreatureMood::Cruise;
                         c.mood_timer = 0.0;
                         c.curiosity_elapsed = 0.0;
                         c.curiosity_cooldown = c.curiosity_cooldown.max(3.5 + c.wander_seed * 2.5);
                         curious_count = curious_count.saturating_sub(1);
-                        let away = if dist_to_die > 0.05 {
-                            -to_die_xz / dist_to_die
+                        let away = if dist_to_floater > 0.05 {
+                            -to_floater_xz / dist_to_floater
                         } else {
                             c.forward_xz()
                         };
@@ -402,11 +399,11 @@ impl PondState {
                     } else {
                         let visit_dur = c.curious_visit_duration().max(1.0);
                         let visit_t = (c.curiosity_elapsed / visit_dur).clamp(0.0, 1.0);
-                        let still_trust = ((die_still - c.min_stillness_for_curiosity()).max(0.0)
-                            / 5.5
-                            + clarity * 0.35
-                            + c.die_affinity * 0.30)
-                            .clamp(0.0, 1.0);
+                        let still_trust =
+                            ((floater_still - c.min_stillness_for_curiosity()).max(0.0) / 5.5
+                                + clarity * 0.35
+                                + c.floater_affinity * 0.30)
+                                .clamp(0.0, 1.0);
                         let close_in = (visit_t * 0.78 + still_trust * 0.42).clamp(0.0, 1.0);
 
                         let (orbit_r, tang_w, curious_y, speed_mul) = match c.kind {
@@ -446,15 +443,15 @@ impl PondState {
                         };
 
                         let orbit_sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
-                        if dist_to_die > 0.05 {
-                            let radial = to_die_xz / dist_to_die;
+                        if dist_to_floater > 0.05 {
+                            let radial = to_floater_xz / dist_to_floater;
                             let tangent = Vec2::new(-radial.y, radial.x) * orbit_sign;
-                            let eff_tang = if dist_to_die > orbit_r + 0.40 {
+                            let eff_tang = if dist_to_floater > orbit_r + 0.40 {
                                 tang_w * 0.45
                             } else {
                                 tang_w
                             };
-                            let pull = ((dist_to_die - orbit_r) * 1.15).clamp(-1.35, 2.0);
+                            let pull = ((dist_to_floater - orbit_r) * 1.15).clamp(-1.35, 2.0);
                             steer_xz += tangent * eff_tang + radial * pull;
                         }
                         target_y = curious_y;
@@ -472,8 +469,8 @@ impl PondState {
 
                     // Keep native creatures territorially rooted in their own shoals, shelves, and
                     // Spiral Basins—trust nudges their home range gently without pulling an entourage across cells.
-                    let bond = ((c.die_affinity - 0.48) / 0.52).clamp(0.0, 1.0);
-                    let shift = ((die_xz - c.home_xz) * (bond * c.home_leash_weight()))
+                    let bond = ((c.floater_affinity - 0.48) / 0.52).clamp(0.0, 1.0);
+                    let shift = ((floater_xz - c.home_xz) * (bond * c.home_leash_weight()))
                         .clamp_length_max(5.5);
                     let home_anchor = c.home_xz + shift;
                     let to_anchor = home_anchor - c_xz;
@@ -498,29 +495,29 @@ impl PondState {
                         5.8 + bond * 3.8
                     };
                     if c.curiosity_cooldown <= 0.0
-                        && dist_to_die < notice_r
-                        && dist_to_die > comfort_r
+                        && dist_to_floater < notice_r
+                        && dist_to_floater > comfort_r
                     {
                         let pull_strength =
-                            ((dist_to_die - comfort_r) * 0.16 * (0.35 + c.die_affinity))
+                            ((dist_to_floater - comfort_r) * 0.16 * (0.35 + c.floater_affinity))
                                 .clamp(0.0, 0.58);
-                        steer_xz += (to_die_xz / dist_to_die) * pull_strength;
+                        steer_xz += (to_floater_xz / dist_to_floater) * pull_strength;
                     }
 
                     // Soft breathing-room deflection so cruising or bored fish glide smoothly past
                     // the die instead of hovering underneath it.
-                    let keepout_r = if !die_is_resting {
+                    let keepout_r = if !floater_is_resting {
                         2.75
                     } else if c.curiosity_cooldown > 0.0 {
                         2.55
                     } else {
                         1.85
                     };
-                    if dist_to_die < keepout_r && dist_to_die > 0.01 {
-                        let away = -to_die_xz / dist_to_die;
+                    if dist_to_floater < keepout_r && dist_to_floater > 0.01 {
+                        let away = -to_floater_xz / dist_to_floater;
                         let orbit_sign = if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
                         let tang = Vec2::new(-away.y, away.x) * orbit_sign;
-                        let deflect = (keepout_r - dist_to_die) / keepout_r;
+                        let deflect = (keepout_r - dist_to_floater) / keepout_r;
                         steer_xz += away * (deflect * 1.35) + tang * (deflect * 0.85);
                     }
 
@@ -545,17 +542,17 @@ impl PondState {
                     let turn_cadence = if c.kind == CreatureKind::Minnow {
                         (elapsed * 1.8 + c.wander_seed * 13.0).sin() > 0.15
                             || clarity > 0.35
-                            || die_still > req_still + 1.0
+                            || floater_still > req_still + 1.0
                     } else {
                         (elapsed * 0.72 + c.wander_seed * 13.0).sin() > 0.35
                             || clarity > 0.35
-                            || die_still > req_still + 2.0
+                            || floater_still > req_still + 2.0
                     };
                     if curious_count < max_curious
                         && c.curiosity_cooldown <= 0.0
-                        && die_is_resting
-                        && dist_to_die < curious_r
-                        && die_still >= req_still
+                        && floater_is_resting
+                        && dist_to_floater < curious_r
+                        && floater_still >= req_still
                         && calm_ready
                         && turn_cadence
                     {
@@ -566,8 +563,8 @@ impl PondState {
                     }
 
                     if (c.kind == CreatureKind::Minnow || c.kind == CreatureKind::Lantern)
-                        && (3.2..=18.0).contains(&dist_die_to_basin)
-                        && dist_to_die < 5.6
+                        && (3.2..=18.0).contains(&dist_floater_to_basin)
+                        && dist_to_floater < 5.6
                         && (c.kind == CreatureKind::Lantern || c.id.is_multiple_of(2))
                         && (elapsed * 0.42 + c.wander_seed * 19.0).sin() > 0.82
                     {
@@ -589,7 +586,7 @@ impl PondState {
                                 let seam_tangent = Vec2::new(-shallow_dir.y, shallow_dir.x)
                                     * if c.id.is_multiple_of(2) { 1.0 } else { -1.0 };
                                 let caution = ((grad_mag - 0.28) * 2.2).clamp(0.0, 1.0)
-                                    * (1.0 - c.die_affinity * 0.35);
+                                    * (1.0 - c.floater_affinity * 0.35);
                                 steer_xz += (seam_tangent * 1.15 + shallow_dir * 0.45) * caution;
                                 desired_speed *= 1.0 - caution * 0.32;
                             }
@@ -616,7 +613,7 @@ impl PondState {
                     }) {
                         let to_h = h.pos_xz - c_xz;
                         let dh = to_h.length();
-                        if dh > 0.65 && dh < 3.4 && dist_to_die < 5.5 {
+                        if dh > 0.65 && dh < 3.4 && dist_to_floater < 5.5 {
                             let tang = Vec2::new(-to_h.y, to_h.x) / dh;
                             steer_xz += tang * 0.32 + (to_h / dh) * 0.16;
                         }
@@ -661,7 +658,7 @@ impl PondState {
                         }
                     }
 
-                    if !die_is_resting && die_speed > 1.2 && dist_to_die < 4.5 {
+                    if !floater_is_resting && floater_speed > 1.2 && dist_to_floater < 4.5 {
                         target_y = (c.preferred_depth + 0.18 + calm_depth_shift * 0.4).min(-0.34);
                     } else {
                         target_y = c.preferred_depth
