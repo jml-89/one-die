@@ -1,0 +1,63 @@
+pub mod one_die_kernel
+pub mod one_die_kernel::time
+pub struct one_die_kernel::time::FixedStepConfig
+pub one_die_kernel::time::FixedStepConfig::max_frame_dt_sec: f64
+pub one_die_kernel::time::FixedStepConfig::max_ticks_per_frame: u32
+impl core::default::Default for one_die_kernel::time::FixedStepConfig
+pub fn one_die_kernel::time::FixedStepConfig::default() -> Self
+pub struct one_die_kernel::time::FixedStepDriver
+impl one_die_kernel::time::FixedStepDriver
+pub const fn one_die_kernel::time::FixedStepDriver::accumulator_sec(&self) -> f64
+pub fn one_die_kernel::time::FixedStepDriver::consume_frame(self, f64) -> (Self, one_die_kernel::time::FrameStepPlan)
+pub const fn one_die_kernel::time::FixedStepDriver::new(one_die_kernel::time::FixedStepConfig) -> Self
+pub const fn one_die_kernel::time::FixedStepDriver::reset(self) -> Self
+impl core::default::Default for one_die_kernel::time::FixedStepDriver
+pub fn one_die_kernel::time::FixedStepDriver::default() -> Self
+pub struct one_die_kernel::time::FrameStepPlan
+pub one_die_kernel::time::FrameStepPlan::alpha: one_die_kernel::time::RenderAlpha
+pub one_die_kernel::time::FrameStepPlan::clamped_dt_sec: f64
+pub one_die_kernel::time::FrameStepPlan::ticks_to_run: u32
+pub struct one_die_kernel::time::RenderAlpha(_)
+impl one_die_kernel::time::RenderAlpha
+pub const one_die_kernel::time::RenderAlpha::ONE: Self
+pub const one_die_kernel::time::RenderAlpha::ZERO: Self
+pub const fn one_die_kernel::time::RenderAlpha::new(f32) -> Self
+pub const fn one_die_kernel::time::RenderAlpha::value(self) -> f32
+impl core::default::Default for one_die_kernel::time::RenderAlpha
+pub fn one_die_kernel::time::RenderAlpha::default() -> Self
+pub struct one_die_kernel::time::SimClock
+impl one_die_kernel::time::SimClock
+pub const fn one_die_kernel::time::SimClock::advanced(self) -> Self
+pub const fn one_die_kernel::time::SimClock::elapsed_sec_f64(self) -> f64
+pub const fn one_die_kernel::time::SimClock::new() -> Self
+pub const fn one_die_kernel::time::SimClock::tick(self) -> one_die_kernel::time::SimTick
+pub fn one_die_kernel::time::SimClock::ticks_for_seconds(f64) -> u64
+pub struct one_die_kernel::time::SimTick(pub u64)
+impl one_die_kernel::time::SimTick
+pub const fn one_die_kernel::time::SimTick::elapsed_sec_f32(self) -> f32
+pub const fn one_die_kernel::time::SimTick::elapsed_sec_f64(self) -> f64
+pub const fn one_die_kernel::time::SimTick::next(self) -> Self
+pub const fn one_die_kernel::time::SimTick::runs_behavior(self) -> bool
+pub const fn one_die_kernel::time::SimTick::runs_kinematics(self) -> bool
+pub const one_die_kernel::time::BEHAVIOR_DIVIDER: u64
+pub const one_die_kernel::time::BEHAVIOR_DT: f32
+pub const one_die_kernel::time::KINEMATICS_DIVIDER: u64
+pub const one_die_kernel::time::KINEMATICS_DT: f32
+pub const one_die_kernel::time::PHYSICS_DT: f32
+pub const one_die_kernel::time::PHYSICS_DT_F64: f64
+pub const one_die_kernel::time::PHYSICS_HZ: u32
+pub const one_die_kernel::time::PHYSICS_SUBSTEPS: usize
+pub struct one_die_kernel::FaceSpec
+pub one_die_kernel::FaceSpec::normal: glam::f32::vec3::Vec3
+pub one_die_kernel::FaceSpec::right: glam::f32::vec3::Vec3
+pub one_die_kernel::FaceSpec::up: glam::f32::vec3::Vec3
+pub one_die_kernel::FaceSpec::value: u8
+pub struct one_die_kernel::Rng
+impl one_die_kernel::Rng
+pub const fn one_die_kernel::Rng::from_seed(u64) -> Self
+pub const fn one_die_kernel::Rng::next_f32(self) -> (f32, Self)
+pub const fn one_die_kernel::Rng::next_u64(self) -> (u64, Self)
+pub const fn one_die_kernel::Rng::range(self, f32, f32) -> (f32, Self)
+pub const one_die_kernel::DIE_BEVEL_RADIUS: f32
+pub const one_die_kernel::DIE_HALF_SIZE: f32
+pub const one_die_kernel::FACES: [one_die_kernel::FaceSpec; 6]

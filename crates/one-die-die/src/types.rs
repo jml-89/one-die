@@ -1,5 +1,7 @@
 //! Value types, limits, and events published by the die context.
 
+use alloc::vec::Vec;
+
 use glam::{Vec2, Vec3};
 
 /// Horizontal radius from the die's center at which an approaching wave crest first touches it.
@@ -88,7 +90,7 @@ pub struct Launch {
 }
 
 /// Everything one fixed rigid-body physics step produced.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DieStepOutcome {
     pub impacts: Vec<ImpactEvent>,
     /// One entry per [`WaveStrike`] applied this step, in the order given.

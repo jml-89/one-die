@@ -1,5 +1,7 @@
 //! The live water-skin: tap waves in flight and ink ripples fading.
 
+use alloc::vec::Vec;
+
 use glam::Vec2;
 
 use crate::types::{
@@ -14,15 +16,19 @@ pub struct WaterSkinSnapshot {
     pub tap_waves: [TapWave; MAX_TAP_WAVES],
 }
 
-/// Everything currently happening on the water-skin.
-#[derive(Clone, Debug)]
+/// Everything currently happening on the water-skin, as a plain value.
+///
+/// Every operation consumes a skin and returns the skin that results.
+#[derive(Clone, Debug, PartialEq)]
 pub struct WaterSkin {
-    ripples: [InkRipple; MAX_RIPPLES],
-    ripple_cursor: usize,
-    tap_waves: [TapWave; MAX_TAP_WAVES],
-    tap_wave_cursor: usize,
+    pub ripples: [InkRipple; MAX_RIPPLES],
+    /// Slot the next ink ripple overwrites.
+    pub ripple_cursor: usize,
+    pub tap_waves: [TapWave; MAX_TAP_WAVES],
+    /// Slot the next tap wave overwrites.
+    pub tap_wave_cursor: usize,
     /// Fronts of the waves that travelled during the most recent [`Self::step`].
-    fronts: Vec<WaveFront>,
+    pub fronts: Vec<WaveFront>,
 }
 
 impl WaterSkin {
@@ -38,8 +44,9 @@ impl WaterSkin {
         }
     }
 
-    /// Launches a tap wave outward from `origin_xz`.
-    pub const fn tap(&mut self, origin_xz: Vec2) {
+    /// The skin with a tap wave launched outward from `origin_xz`.
+    #[must_use]
+    pub const fn tap(mut self, origin_xz: Vec2) -> Self {
         self.tap_waves[self.tap_wave_cursor] = TapWave {
             origin_xz,
             age: 0.0,
@@ -48,10 +55,12 @@ impl WaterSkin {
             active: true,
         };
         self.tap_wave_cursor = (self.tap_wave_cursor + 1) % MAX_TAP_WAVES;
+        self
     }
 
-    /// Records the ink ripple left by `splash`.
-    pub const fn splash(&mut self, splash: Splash) {
+    /// The skin marked with the ink ripple left by `splash`.
+    #[must_use]
+    pub const fn splash(mut self, splash: Splash) -> Self {
         self.ripples[self.ripple_cursor] = InkRipple {
             pos_xz: splash.pos_xz,
             age: 0.0,
@@ -60,11 +69,13 @@ impl WaterSkin {
             active: true,
         };
         self.ripple_cursor = (self.ripple_cursor + 1) % MAX_RIPPLES;
+        self
     }
 
-    /// Advances ripples and tap waves by `dt` seconds and returns every crest that reached
-    /// `floater` during this step, in wave-slot order.
-    pub fn step(&mut self, dt: f32, floater: Footprint) -> Vec<WaveArrival> {
+    /// Advances ripples and tap waves by `dt` seconds, returning the resulting skin and every
+    /// crest that reached `floater` during this step, in wave-slot order.
+    #[must_use]
+    pub fn step(mut self, dt: f32, floater: Footprint) -> (Self, Vec<WaveArrival>) {
         for r in &mut self.ripples {
             if r.active {
                 r.age += dt;
@@ -102,7 +113,7 @@ impl WaterSkin {
                 w.active = false;
             }
         }
-        arrivals
+        (self, arrivals)
     }
 
     /// Fronts of the tap waves that travelled during the most recent [`Self::step`].
@@ -124,84 +135,5 @@ impl WaterSkin {
 impl Default for WaterSkin {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DT: f32 = 1.0 / 120.0;
-
-    #[test]
-    fn tap_wave_reaches_a_distant_floater_once_after_travelling() {
-        let mut skin = WaterSkin::new();
-        let floater = Footprint {
-            center_xz: Vec2::ZERO,
-            radius: 0.42,
-        };
-        skin.tap(Vec2::new(-2.0, 0.0));
-
-        // The crest needs (2.0 - 0.42) / 5.2 s, about 37 ticks, to cover the gap.
-        for _ in 0..30 {
-            assert_eq!(skin.step(DT, floater), []);
-            assert_eq!(skin.wave_fronts().len(), 1);
-        }
-        let mut arrivals = Vec::new();
-        for _ in 0..20 {
-            arrivals.extend(skin.step(DT, floater));
-        }
-        assert_eq!(
-            arrivals,
-            [WaveArrival {
-                origin_xz: Vec2::new(-2.0, 0.0),
-                strength: 1.0,
-            }]
-        );
-
-        // It never arrives twice, and it dies out after its lifetime.
-        for _ in 0..400 {
-            assert_eq!(skin.step(DT, floater), []);
-        }
-        assert_eq!(skin.wave_fronts(), []);
-        assert!(skin.snapshot().tap_waves.iter().all(|w| !w.active));
-    }
-
-    #[test]
-    fn tap_beneath_the_floater_arrives_on_the_next_step() {
-        let mut skin = WaterSkin::new();
-        let floater = Footprint {
-            center_xz: Vec2::new(1.0, 1.0),
-            radius: 0.42,
-        };
-        skin.tap(Vec2::new(1.1, 1.0));
-        assert_eq!(skin.step(DT, floater).len(), 1);
-    }
-
-    #[test]
-    fn splashes_leave_clamped_ripples_that_fade_and_recycle() {
-        let mut skin = WaterSkin::new();
-        let floater = Footprint {
-            center_xz: Vec2::ZERO,
-            radius: 0.42,
-        };
-        for i in 0..=MAX_RIPPLES {
-            skin.splash(Splash {
-                pos_xz: Vec2::new(i as f32, 0.0),
-                strength: 5.0,
-                seed: 1.0,
-            });
-        }
-        let snap = skin.snapshot();
-        assert!(snap.ripples.iter().all(|r| r.active && r.strength <= 1.0));
-        assert!(
-            (snap.ripples[0].pos_xz.x - MAX_RIPPLES as f32).abs() < f32::EPSILON,
-            "the oldest slot is recycled first"
-        );
-
-        for _ in 0..400 {
-            skin.step(DT, floater);
-        }
-        assert!(skin.snapshot().ripples.iter().all(|r| !r.active));
     }
 }

@@ -1,5 +1,8 @@
 //! Ambient pond life: suspended motes, the Deep Drifter, bubbles, and ripples.
 
+use alloc::vec::Vec;
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::{attractor_flow, bed_y, biome_at, depth_norm, BiomeKind};
 
@@ -18,7 +21,7 @@ impl PondState {
     }
 
     pub(crate) fn respawn_mote(&mut self, slot: usize, center_xz: Vec2, stagger_age: bool) {
-        let ang = self.rand_range(0.0, std::f32::consts::TAU);
+        let ang = self.rand_range(0.0, core::f32::consts::TAU);
         // Area-uniform radial sampling across the visible pond cylinder around the die.
         let r = self.next_rand().sqrt() * 9.8 + 0.35;
         let mxz = center_xz + Vec2::new(ang.cos(), -ang.sin()) * r;
@@ -187,7 +190,7 @@ impl PondState {
             let rate = 1.0 + self.mystery_resonance * 0.55 + depth_norm(floater_xz) * 0.45;
             self.drifter.cooldown = (self.drifter.cooldown - dt * rate).max(0.0);
             if self.drifter.cooldown <= 0.0 && self.calmness > 0.54 {
-                let approach_ang = self.rand_range(0.0, std::f32::consts::TAU);
+                let approach_ang = self.rand_range(0.0, core::f32::consts::TAU);
                 let forward = Vec2::new(approach_ang.cos(), -approach_ang.sin());
                 let side = Vec2::new(-forward.y, forward.x);
                 let lateral_offset = self.rand_range(-2.35, 2.35);
@@ -197,7 +200,7 @@ impl PondState {
                     pos_xz: spawn_pos,
                     heading: approach_ang,
                     speed: self.rand_range(0.58, 0.80),
-                    phase: self.rand_range(0.0, std::f32::consts::TAU),
+                    phase: self.rand_range(0.0, core::f32::consts::TAU),
                     presence: 0.0,
                     reveal: 0.0,
                     age: 0.0,

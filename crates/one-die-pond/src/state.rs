@@ -1,5 +1,9 @@
 //! The pond aggregate: its private live state, construction, and cheap field queries.
 
+use alloc::vec::Vec;
+use num_traits::Euclid;
+use num_traits::Float;
+
 use glam::Vec2;
 use one_die_terrain::{nearest_basin, SpiralBasin};
 
@@ -10,73 +14,76 @@ use crate::entities::{
 };
 
 /// Complete autonomous mystery pond ecosystem beneath the water-skin, mediated by the Portal Die.
-#[derive(Clone, Debug)]
+///
+/// This is the pond's whole state as a plain value, its generator state included. Every
+/// operation consumes a pond and returns the pond that results.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PondState {
-    pub(crate) creatures: Vec<PondCreature>,
-    pub(crate) pellets: [FoodPellet; MAX_PELLETS],
-    pub(crate) pellet_cursor: usize,
-    pub(crate) habitats: Vec<PondHabitat>,
-    pub(crate) env_props: Vec<EnvProp>,
-    pub(crate) relics: Vec<SunkenRelic>,
-    pub(crate) drifter: DeepDrifter,
-    pub(crate) bubbles: [PondBubble; MAX_BUBBLES],
-    pub(crate) bubble_cursor: usize,
-    pub(crate) motes: [WaterMote; MAX_MOTES],
-    pub(crate) pond_ripples: [PondRipple; MAX_POND_RIPPLES],
-    pub(crate) ripple_cursor: usize,
+    pub creatures: Vec<PondCreature>,
+    pub pellets: [FoodPellet; MAX_PELLETS],
+    pub pellet_cursor: usize,
+    pub habitats: Vec<PondHabitat>,
+    pub env_props: Vec<EnvProp>,
+    pub relics: Vec<SunkenRelic>,
+    pub drifter: DeepDrifter,
+    pub bubbles: [PondBubble; MAX_BUBBLES],
+    pub bubble_cursor: usize,
+    pub motes: [WaterMote; MAX_MOTES],
+    pub pond_ripples: [PondRipple; MAX_POND_RIPPLES],
+    pub ripple_cursor: usize,
     /// Decaying 0..1 awe that swells when Deep Bell rings, Mirror Window opens, or a Basin awakens.
-    pub(crate) awe: f32,
+    pub awe: f32,
     /// Decaying 0..1 excitement across the pond right after food is offered.
-    pub(crate) feeding_excitement: f32,
+    pub feeding_excitement: f32,
     /// Invisible water calmness (`0.0` agitated by frantic tapping .. `1.0` crystal-clear stillness).
-    pub(crate) calmness: f32,
+    pub calmness: f32,
     /// Continuous seconds the die has rested calmly without taps or bounces, coaxing slow
     /// cautious species (`Turtle`, `Koi`, `Lantern`, `Leviathan`) to gradually approach and nudge it.
-    pub(crate) floater_still_time: f32,
+    pub floater_still_time: f32,
     /// Nearest Spiral Basin weird attractor to the die.
-    pub(crate) active_basin: SpiralBasin,
+    pub active_basin: SpiralBasin,
     /// Smooth `0..1` stillness accumulation while the die rests inside `active_basin`'s Quiet Eye.
-    pub(crate) basin_eye_charge: f32,
+    pub basin_eye_charge: f32,
     /// Decaying `0..1` luminous bloom emitted when a Spiral Basin awakens.
-    pub(crate) basin_awakening_pulse: f32,
+    pub basin_awakening_pulse: f32,
     /// Cumulative `0..1` pond mystery resonance deepened by awakening relics and encountering the unseen.
-    pub(crate) mystery_resonance: f32,
+    pub mystery_resonance: f32,
     /// Total distinct Sunken Relics awakened during this session.
-    pub(crate) awakened_relic_count: u8,
+    pub awakened_relic_count: u8,
 
     // === PORTAL FIELD STATES (TRANSMITTED ACROSS THE WATER-SKIN BY FACES 2..5 & OPPOSITE HARMONY) ===
-    pub(crate) current_center_xz: Vec2,
-    pub(crate) current_dir: Vec2,
-    pub(crate) current_strength: f32,
-    pub(crate) rain_center_xz: Vec2,
-    pub(crate) rain_timer: f32,
-    pub(crate) rain_drop_accum: f32,
-    pub(crate) hearth_center_xz: Vec2,
-    pub(crate) hearth_glow: f32,
-    pub(crate) hearth_bubble_accum: f32,
-    pub(crate) clarity_center_xz: Vec2,
-    pub(crate) clarity_window: f32,
-    pub(crate) resonance_pulse: f32,
+    pub current_center_xz: Vec2,
+    pub current_dir: Vec2,
+    pub current_strength: f32,
+    pub rain_center_xz: Vec2,
+    pub rain_timer: f32,
+    pub rain_drop_accum: f32,
+    pub hearth_center_xz: Vec2,
+    pub hearth_glow: f32,
+    pub hearth_bubble_accum: f32,
+    pub clarity_center_xz: Vec2,
+    pub clarity_window: f32,
+    pub resonance_pulse: f32,
 
     // === TWO-WAY PORTAL PUSHBACK (CREATURES BRUSHING THE UNDERSIDE OF THE RESTING DIE) ===
-    pub(crate) under_nudge_y: f32,
-    pub(crate) under_nudge_vel_y: f32,
-    pub(crate) under_nudge_tilt: Vec2,
-    pub(crate) under_nudge_tilt_vel: Vec2,
+    pub under_nudge_y: f32,
+    pub under_nudge_vel_y: f32,
+    pub under_nudge_tilt: Vec2,
+    pub under_nudge_tilt_vel: Vec2,
 
     /// Total settled rolls that have resonated through the portal.
-    pub(crate) total_creations: u64,
-    pub(crate) next_creature_id: u64,
-    pub(crate) last_tap_time_sec: f64,
-    pub(crate) basin_bubble_timer: f32,
-    pub(crate) relic_bubble_timer: f32,
-    pub(crate) awakened_basins: Vec<u64>,
-    pub(crate) awakened_relics: Vec<u64>,
-    pub(crate) populated_cells: Vec<(i32, i32)>,
-    pub(crate) prng_state: u64,
+    pub total_creations: u64,
+    pub next_creature_id: u64,
+    pub last_tap_time_sec: f64,
+    pub basin_bubble_timer: f32,
+    pub relic_bubble_timer: f32,
+    pub awakened_basins: Vec<u64>,
+    pub awakened_relics: Vec<u64>,
+    pub populated_cells: Vec<(i32, i32)>,
+    pub prng_state: u64,
     /// Marks that an immediate discrete event (impact/settle) mutated creature moods and merits
     /// a fresh steering evaluation on the next tick.
-    pub(crate) behavior_dirty: bool,
+    pub behavior_dirty: bool,
 }
 
 impl PondState {
@@ -88,10 +95,23 @@ impl PondState {
         Self::with_seed(Self::DEFAULT_PRNG_SEED)
     }
 
-    /// Creates a new pond world seeded deterministically from `seed`.
+    /// Creates a new pond world seeded deterministically from `seed`, with its native ecology
+    /// hydrated around the origin.
     #[must_use]
     pub fn with_seed(seed: u64) -> Self {
-        let mut world = Self {
+        let mut world = Self::barren(seed);
+        world.sync_native_ecology(Vec2::ZERO);
+        world.seed_initial_motes(Vec2::ZERO);
+        world
+    }
+
+    /// Creates an empty pond seeded from `seed`: no creatures, flora, props, relics or motes.
+    ///
+    /// Nothing is hydrated until the first behavior pass, so this is the blank value to build
+    /// a specific pond from with struct-update syntax.
+    #[must_use]
+    pub fn barren(seed: u64) -> Self {
+        Self {
             creatures: Vec::with_capacity(MAX_CREATURES),
             pellets: [FoodPellet::default(); MAX_PELLETS],
             pellet_cursor: 0,
@@ -143,17 +163,7 @@ impl PondState {
                 seed
             },
             behavior_dirty: true,
-        };
-        world.sync_native_ecology(Vec2::ZERO);
-        world.seed_initial_motes(Vec2::ZERO);
-        world
-    }
-
-    /// Consumes and clears the event-triggered behavior refresh flag.
-    pub const fn take_behavior_dirty(&mut self) -> bool {
-        let dirty = self.behavior_dirty;
-        self.behavior_dirty = false;
-        dirty
+        }
     }
 
     /// Invisible water calmness (`0.0` agitated .. `1.0` crystal-clear stillness).
@@ -218,8 +228,9 @@ impl PondState {
         (-d2 / (3.4 * 3.4)).exp() * self.hearth_glow.clamp(0.0, 1.0)
     }
 
-    /// Records a user tap/roll cadence event at canonical `sim_time_sec`.
-    pub fn on_tap(&mut self, sim_time_sec: f64) {
+    /// The pond after hearing a user tap/roll cadence event at canonical `sim_time_sec`.
+    #[must_use]
+    pub fn on_tap(mut self, sim_time_sec: f64) -> Self {
         let since_last = (sim_time_sec - self.last_tap_time_sec).max(0.0);
         self.last_tap_time_sec = sim_time_sec;
         self.floater_still_time = 0.0;
@@ -234,6 +245,7 @@ impl PondState {
         if since_last < 0.85 {
             self.basin_eye_charge *= 0.45;
         }
+        self
     }
 
     /// Number of currently active uneaten food pellets in the pond.
@@ -278,7 +290,8 @@ impl PondState {
     }
 
     /// Steps the damped two-way portal under-surface nudge spring at the 120 Hz physics rate.
-    pub fn step_under_nudge_spring(&mut self, dt: f32) {
+    #[must_use]
+    pub fn step_under_nudge_spring(mut self, dt: f32) -> Self {
         let lift_acc = -self.under_nudge_y * 28.0 - self.under_nudge_vel_y * 6.8;
         self.under_nudge_vel_y += lift_acc * dt;
         self.under_nudge_y =
@@ -290,6 +303,7 @@ impl PondState {
         if self.under_nudge_tilt.length() > 0.10 {
             self.under_nudge_tilt = self.under_nudge_tilt.normalize() * 0.10;
         }
+        self
     }
 
     pub(crate) fn next_rand(&mut self) -> f32 {
@@ -312,5 +326,6 @@ impl Default for PondState {
 }
 
 pub(crate) fn wrap_angle(a: f32) -> f32 {
-    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+    Euclid::rem_euclid(&(a + core::f32::consts::PI), &core::f32::consts::TAU)
+        - core::f32::consts::PI
 }

@@ -1,39 +1,52 @@
-//! Behavioral tests for the pond context.
+//! Behavioral tests for the pond context, written against its public API alone.
+//!
+//! A pond is a plain value: each test builds one (often by editing public fields), folds pure
+//! operations over it, and reads the result.
 
 use glam::{Vec2, Vec3};
+use one_die_kernel::time::{SimTick, KINEMATICS_DT, PHYSICS_DT};
+use one_die_pond::{
+    CreatureKind, CreatureMood, EnvPropKind, Floater, FloraKind, MoteKind, PondEvent, PondState,
+    RelicKind, Rite, RiteCall, MAX_CURIOUS_VISITORS,
+};
 use one_die_terrain::{basin_in_cell, BASIN_CELL_SIZE};
 
-use crate::entities::{
-    CreatureKind, CreatureMood, EnvPropKind, FloraKind, MoteKind, RelicKind, MAX_CURIOUS_VISITORS,
-};
-use crate::events::PondEvent;
-use crate::rite::{Floater, Rite, RiteCall};
-use crate::state::PondState;
-use one_die_kernel::time::{KINEMATICS_DT, PHYSICS_DT};
-
+/// Advances `pond` through the two `120 Hz` base ticks that end on kinematics step `step_idx`,
+/// using the pond's own schedule, and returns the events of those ticks.
 fn step_world_60hz(
-    pond: &mut PondState,
+    pond: PondState,
     step_idx: u64,
     floater_pos: Vec3,
     floater_is_resting: bool,
     floater_speed: f32,
-) -> Vec<PondEvent> {
+) -> (PondState, Vec<PondEvent>) {
     let floater = Floater {
         position: floater_pos,
         resting: floater_is_resting,
         speed: floater_speed,
     };
-    let sim_t = (step_idx as f32) * KINEMATICS_DT;
-    pond.step_under_nudge_spring(PHYSICS_DT);
-    pond.step_under_nudge_spring(PHYSICS_DT);
-    if step_idx.is_multiple_of(4) || pond.take_behavior_dirty() {
-        pond.step_behavior(floater, sim_t);
-    }
-    pond.step_kinematics(KINEMATICS_DT, floater, sim_t, &[])
+    let (pond, mut events) = pond.step_under_nudge_spring(PHYSICS_DT).step_passes(
+        SimTick(step_idx * 2 + 1),
+        floater,
+        &[],
+    );
+    let (pond, more) = pond.step_under_nudge_spring(PHYSICS_DT).step_passes(
+        SimTick(step_idx * 2 + 2),
+        floater,
+        &[],
+    );
+    events.extend(more);
+    (pond, events)
 }
 
 /// Performs a non-resonant `rite` through a floater at `at` heading along `+X`.
-fn perform(pond: &mut PondState, rite: Rite, at: Vec3, yaw: f32, sim_t: f32) -> Vec<PondEvent> {
+fn perform(
+    pond: PondState,
+    rite: Rite,
+    at: Vec3,
+    yaw: f32,
+    sim_t: f32,
+) -> (PondState, Vec<PondEvent>) {
     pond.perform_rite(
         RiteCall {
             rite,
@@ -79,7 +92,7 @@ fn portal_die_never_spawns_creatures_on_any_face() {
     let mut pond = PondState::new();
     let initial_ids: Vec<u64> = pond.creatures.iter().map(|c| c.id).collect();
     for rite in Rite::ALL {
-        perform(&mut pond, rite, Vec3::new(0.0, 0.5, 0.0), 0.3, 0.0);
+        pond = perform(pond, rite, Vec3::new(0.0, 0.5, 0.0), 0.3, 0.0).0;
     }
     let after_ids: Vec<u64> = pond.creatures.iter().map(|c| c.id).collect();
     assert_eq!(initial_ids, after_ids);
@@ -91,16 +104,16 @@ fn portal_die_never_spawns_flora_on_any_face() {
     // Verify both populated shallows and an explicitly bare shallow patch never conjure flora.
     let initial_spots: Vec<Vec2> = pond.habitats.iter().map(|h| h.pos_xz).collect();
     for rite in Rite::ALL {
-        perform(&mut pond, rite, Vec3::new(0.0, 0.5, 0.0), 0.3, 0.0);
+        pond = perform(pond, rite, Vec3::new(0.0, 0.5, 0.0), 0.3, 0.0).0;
     }
     let after_origin: Vec<Vec2> = pond.habitats.iter().map(|h| h.pos_xz).collect();
     assert_eq!(initial_spots, after_origin);
 
     pond.habitats.clear();
     for rite in Rite::ALL {
-        perform(&mut pond, rite, Vec3::new(0.0, 0.5, 0.0), 0.7, 0.0);
+        pond = perform(pond, rite, Vec3::new(0.0, 0.5, 0.0), 0.7, 0.0).0;
     }
-    assert!(pond.habitats.is_empty());
+    assert_eq!(pond.habitats.len(), 0);
 }
 
 #[test]
@@ -114,7 +127,7 @@ fn face_four_warm_lantern_hearth_pearls_and_draws_lantern_fish() {
     pond.creatures[lantern_idx].pos = Vec3::new(4.2, -2.05, -2.4);
     let start_y = pond.creatures[lantern_idx].pos.y;
 
-    perform(&mut pond, Rite::Hearth, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0);
+    pond = perform(pond, Rite::Hearth, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
     assert!(pond.thermal_updraft_at(Vec2::ZERO) > 0.95);
     assert!(pond.thermal_updraft_at(Vec2::new(12.0, 0.0)) < 0.05);
     assert_eq!(pond.creatures[lantern_idx].mood, CreatureMood::Basking);
@@ -125,7 +138,7 @@ fn face_four_warm_lantern_hearth_pearls_and_draws_lantern_fish() {
         b.active = false;
     }
     for step in 0..90u64 {
-        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0).0;
     }
     let active_bubbles = pond.bubbles.iter().filter(|b| b.active).count();
     assert!(
@@ -142,20 +155,14 @@ fn face_four_warm_lantern_hearth_pearls_and_draws_lantern_fish() {
 fn all_six_portal_faces_activate_distinct_transmissions() {
     let mut pond = PondState::new();
 
-    perform(
-        &mut pond,
-        Rite::Offering,
-        Vec3::new(0.0, 0.5, 0.0),
-        0.0,
-        0.0,
-    );
+    pond = perform(pond, Rite::Offering, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
     assert_eq!(pond.active_pellet_count(), 7);
 
-    perform(&mut pond, Rite::Current, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0);
+    pond = perform(pond, Rite::Current, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
     assert!(pond.current_strength >= 0.95);
     assert!(pond.portal_current_flow(Vec2::ZERO).length() > 0.5);
 
-    perform(&mut pond, Rite::Rain, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0);
+    pond = perform(pond, Rite::Rain, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
     assert!(pond.rain_timer > 2.5);
     assert!(pond
         .creatures
@@ -168,32 +175,28 @@ fn all_six_portal_faces_activate_distinct_transmissions() {
 
     let prev_bloom: f32 = pond.habitats.iter().map(|h| h.bloom).sum();
     // The mediator judges this Hearth resonant with the Rain before it; the pond just obeys.
-    pond.perform_rite(
-        RiteCall {
-            rite: Rite::Hearth,
-            resonant: true,
-            at: Vec3::new(0.0, 0.5, 0.0),
-            yaw: 0.0,
-            heading: Vec2::X,
-        },
-        0.0,
-    );
+    pond = pond
+        .perform_rite(
+            RiteCall {
+                rite: Rite::Hearth,
+                resonant: true,
+                at: Vec3::new(0.0, 0.5, 0.0),
+                yaw: 0.0,
+                heading: Vec2::X,
+            },
+            0.0,
+        )
+        .0;
     assert!(pond.hearth_glow >= 0.99);
     assert!(pond.habitats.iter().map(|h| h.bloom).sum::<f32>() > prev_bloom + 0.5);
     assert!(pond.resonance_pulse >= 0.99);
 
     pond.calmness = 0.25;
-    perform(&mut pond, Rite::Window, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0);
+    pond = perform(pond, Rite::Window, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
     assert!(pond.clarity_window >= 0.99);
     assert!(pond.calmness >= 0.75);
 
-    perform(
-        &mut pond,
-        Rite::DeepBell,
-        Vec3::new(2.0, 0.5, -2.0),
-        0.0,
-        0.0,
-    );
+    pond = perform(pond, Rite::DeepBell, Vec3::new(2.0, 0.5, -2.0), 0.0, 0.0).0;
     assert!(pond.pond_ripples.iter().any(|r| r.active && r.kind == 2));
     assert!(pond
         .creatures
@@ -204,18 +207,13 @@ fn all_six_portal_faces_activate_distinct_transmissions() {
 #[test]
 fn fish_swarm_to_dropped_food_and_grow_plumper() {
     let mut pond = PondState::new();
-    perform(
-        &mut pond,
-        Rite::Offering,
-        Vec3::new(0.0, 0.5, 0.0),
-        0.0,
-        0.0,
-    );
+    pond = perform(pond, Rite::Offering, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
     assert_eq!(pond.active_pellet_count(), 7);
 
     let mut eaten_events = 0usize;
     for step in 0..360 {
-        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let (next, evs) = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = next;
         for ev in evs {
             if matches!(ev, PondEvent::FoodEaten { .. }) {
                 eaten_events += 1;
@@ -236,7 +234,7 @@ fn wandering_to_distant_cell_hydrates_new_native_inhabitants() {
     let mut pond = PondState::new();
     let initial_cells = pond.populated_cells.len();
     let far_floater = Vec3::new(BASIN_CELL_SIZE, 0.5, 0.0);
-    pond.step_behavior(
+    pond = pond.step_behavior(
         Floater {
             position: far_floater,
             resting: true,
@@ -254,17 +252,12 @@ fn wandering_to_distant_cell_hydrates_new_native_inhabitants() {
 #[test]
 fn face_six_deep_bell_echoes_across_existing_pond_life() {
     let mut pond = PondState::new();
-    perform(
-        &mut pond,
-        Rite::DeepBell,
-        Vec3::new(0.0, 0.5, 0.0),
-        0.0,
-        0.0,
-    );
+    pond = perform(pond, Rite::DeepBell, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
 
     let mut echoes = 0usize;
     for step in 0..160 {
-        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let (next, evs) = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = next;
         for ev in evs {
             if matches!(ev, PondEvent::PondCallEcho { .. }) {
                 echoes += 1;
@@ -282,7 +275,8 @@ fn creature_brushing_under_resting_die_nudges_surface_back() {
 
     let mut saw_nudge = false;
     for step in 0..15 {
-        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let (next, evs) = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = next;
         if evs
             .iter()
             .any(|e| matches!(e, PondEvent::UnderSurfaceNudge { .. }))
@@ -298,16 +292,16 @@ fn rapid_taps_agitate_water_and_stillness_restores_calmness() {
     let mut pond = PondState::new();
     let start = pond.calmness;
     for i in 0..4u64 {
-        pond.on_tap((i as f64) * 0.10);
+        pond = pond.on_tap((i as f64) * 0.10);
         for sub in 0..6u64 {
-            step_world_60hz(&mut pond, i * 6 + sub, Vec3::new(0.0, 0.5, 0.0), false, 2.0);
+            pond = step_world_60hz(pond, i * 6 + sub, Vec3::new(0.0, 0.5, 0.0), false, 2.0).0;
         }
     }
     let agitated = pond.calmness;
     assert!(agitated < start - 0.30);
 
     for step in 0..240u64 {
-        step_world_60hz(&mut pond, 24 + step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = step_world_60hz(pond, 24 + step, Vec3::new(0.0, 0.5, 0.0), true, 0.0).0;
     }
     assert!(pond.calmness > agitated + 0.35);
 }
@@ -319,7 +313,7 @@ fn resting_calmly_in_spiral_basin_eye_awakens_deep_presence_without_spawning() {
     let eye_floater = Vec3::new(basin.center.x, 0.5, basin.center.y);
     pond.calmness = 0.85;
 
-    step_world_60hz(&mut pond, 0, eye_floater, true, 0.0);
+    pond = step_world_60hz(pond, 0, eye_floater, true, 0.0).0;
     let count_on_arrival = pond.creatures.len();
     let basin_leviathan_id = pond
         .creatures
@@ -331,7 +325,8 @@ fn resting_calmly_in_spiral_basin_eye_awakens_deep_presence_without_spawning() {
     let mut awakened = false;
     let mut saw_reverence = false;
     for step in 1..220u64 {
-        let evs = step_world_60hz(&mut pond, step, eye_floater, true, 0.0);
+        let (next, evs) = step_world_60hz(pond, step, eye_floater, true, 0.0);
+        pond = next;
         if evs.iter().any(|e| matches!(e, PondEvent::BasinAwakened)) {
             awakened = true;
         }
@@ -380,7 +375,7 @@ fn fast_minnows_get_curious_and_bored_quickly() {
     let mut cooldown_after_bored = 0.0_f32;
 
     for step in 0..480u64 {
-        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0).0;
         let t = (step as f32) * KINEMATICS_DT;
         let m = &pond.creatures[minnow_idx];
         if entered_curious_sec.is_none() && m.mood == CreatureMood::Curious {
@@ -438,7 +433,7 @@ fn cautious_turtle_waits_for_stillness_then_creeps_in_to_nudge_die() {
 
     // First 3 seconds of resting is still too brief for a cautious Turtle.
     for step in 0..180u64 {
-        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0).0;
     }
     assert_eq!(
         pond.creatures[turtle_idx].mood,
@@ -452,7 +447,8 @@ fn cautious_turtle_waits_for_stillness_then_creeps_in_to_nudge_die() {
     let mut saw_nudge = false;
     let mut min_dist = f32::INFINITY;
     for step in 180..1200u64 {
-        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let (next, evs) = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = next;
         let t = &pond.creatures[turtle_idx];
         if t.mood == CreatureMood::Curious {
             saw_curious = true;
@@ -495,11 +491,11 @@ fn cautious_turtle_waits_for_stillness_then_creeps_in_to_nudge_die() {
 fn curious_visitors_stay_capped_and_do_not_crowd_resting_die() {
     let mut pond = PondState::new();
     // Trigger Mirror Window and a calm rest period that previously pulled everyone into Curious.
-    perform(&mut pond, Rite::Window, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0);
+    pond = perform(pond, Rite::Window, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
 
     let mut max_curious_seen = 0usize;
     for step in 0..900u64 {
-        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0).0;
         let curious_now = pond
             .creatures
             .iter()
@@ -531,7 +527,7 @@ fn die_affinity_decays_gently_and_drops_when_startled() {
     pond.creatures[0].home_xz = Vec2::new(8.0, 0.0);
 
     for step in 0..600u64 {
-        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0).0;
     }
     let after_decay = pond.creatures[0].floater_affinity;
     assert!(
@@ -544,7 +540,7 @@ fn die_affinity_decays_gently_and_drops_when_startled() {
     pond.creatures[0].startle_cooldown = 0.0;
     pond.creatures[0].curiosity_cooldown = 0.0;
     let pre_startle = pond.creatures[0].floater_affinity;
-    pond.on_surface_impact(Vec3::new(0.0, 0.5, 0.0), 0.9);
+    pond = pond.on_surface_impact(Vec3::new(0.0, 0.5, 0.0), 0.9).0;
     assert!(pond.creatures[0].floater_affinity < pre_startle);
     assert!(pond.creatures[0].curiosity_cooldown >= 4.5);
 }
@@ -581,7 +577,7 @@ fn miniature_biomes_populate_diverse_flora_and_benthic_landmarks() {
     let mut pond = pond;
     let initial_props: Vec<Vec2> = pond.env_props.iter().map(|p| p.pos_xz).collect();
     for rite in Rite::ALL {
-        perform(&mut pond, rite, Vec3::new(0.0, 0.5, 0.0), 0.4, 0.0);
+        pond = perform(pond, rite, Vec3::new(0.0, 0.5, 0.0), 0.4, 0.0).0;
     }
     let after_props: Vec<Vec2> = pond.env_props.iter().map(|p| p.pos_xz).collect();
     assert_eq!(initial_props, after_props);
@@ -596,10 +592,10 @@ fn water_motes_drift_with_currents_thermals_and_recenter_on_wander() {
     assert!(pond.motes.iter().any(|m| m.kind == MoteKind::BioSpore));
 
     // Face 2 Twin Current should sweep nearby motes along the stream direction.
-    perform(&mut pond, Rite::Current, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0);
+    pond = perform(pond, Rite::Current, Vec3::new(0.0, 0.5, 0.0), 0.0, 0.0).0;
     let dir = pond.current_dir;
     for step in 0..30u64 {
-        step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0).0;
     }
     let aligned_count = pond
         .motes
@@ -617,7 +613,7 @@ fn water_motes_drift_with_currents_thermals_and_recenter_on_wander() {
     // Wandering far away should smoothly recenter motes into the new active pond cylinder.
     let far_floater = Vec3::new(BASIN_CELL_SIZE, 0.5, 0.0);
     for step in 30..120u64 {
-        step_world_60hz(&mut pond, step, far_floater, true, 0.0);
+        pond = step_world_60hz(pond, step, far_floater, true, 0.0).0;
     }
     assert!(
         pond.motes.iter().all(|m| {
@@ -646,10 +642,11 @@ fn sunken_relics_exist_natively_answer_deep_bell_and_awaken_on_attuned_face() {
     // Face-6 Deep Bell sonar sweeps across nearby relics and elicits a RelicSonarReply.
     let target_relic = pond.relics[0];
     let near_pos = Vec3::new(target_relic.pos_xz.x + 1.2, 0.5, target_relic.pos_xz.y);
-    perform(&mut pond, Rite::DeepBell, near_pos, 0.0, 0.0);
+    pond = perform(pond, Rite::DeepBell, near_pos, 0.0, 0.0).0;
     let mut saw_sonar_reply = false;
     for step in 0..120u64 {
-        let evs = step_world_60hz(&mut pond, step, near_pos, true, 0.0);
+        let (next, evs) = step_world_60hz(pond, step, near_pos, true, 0.0);
+        pond = next;
         if evs.iter().any(|e| {
             matches!(
                 e,
@@ -667,7 +664,8 @@ fn sunken_relics_exist_natively_answer_deep_bell_and_awaken_on_attuned_face() {
     );
 
     // Rolling the relic's attuned face nearby awakens it permanently and lifts mystery_resonance.
-    let awaken_evs = perform(&mut pond, target_relic.attuned_rite, near_pos, 0.0, 2.0);
+    let (next, awaken_evs) = perform(pond, target_relic.attuned_rite, near_pos, 0.0, 2.0);
+    pond = next;
     assert!(
         awaken_evs
             .iter()
@@ -692,7 +690,8 @@ fn calm_vigil_over_dormant_relic_awakens_it_and_far_cells_hydrate_procedural_rel
 
     let mut awakened = false;
     for step in 0..360u64 {
-        let evs = step_world_60hz(&mut pond, step, floater_over, true, 0.0);
+        let (next, evs) = step_world_60hz(pond, step, floater_over, true, 0.0);
+        pond = next;
         if evs
             .iter()
             .any(|e| matches!(e, PondEvent::RelicAwakened { .. }))
@@ -705,7 +704,7 @@ fn calm_vigil_over_dormant_relic_awakens_it_and_far_cells_hydrate_procedural_rel
     assert!(pond.relics[2].awakened);
 
     let far_floater = Vec3::new(BASIN_CELL_SIZE, 0.5, 0.0);
-    pond.step_behavior(
+    pond = pond.step_behavior(
         Floater {
             position: far_floater,
             resting: true,
@@ -728,14 +727,15 @@ fn deep_drifter_glides_beneath_calm_die_emits_presence_and_reveals_under_window(
     let mut saw_active = false;
     let mut saw_presence = false;
     for step in 0..1200u64 {
-        let evs = step_world_60hz(&mut pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        let (next, evs) = step_world_60hz(pond, step, Vec3::new(0.0, 0.5, 0.0), true, 0.0);
+        pond = next;
         if pond.drifter.active {
             saw_active = true;
         }
         if evs.iter().any(|e| matches!(e, PondEvent::DeepPresence)) {
             saw_presence = true;
             // Opening Face-5 Mirror Window while the Deep Drifter glides under should unveil it.
-            perform(&mut pond, Rite::Window, Vec3::new(0.0, 0.5, 0.0), 0.0, 10.0);
+            pond = perform(pond, Rite::Window, Vec3::new(0.0, 0.5, 0.0), 0.0, 10.0).0;
             break;
         }
     }
@@ -751,4 +751,27 @@ fn deep_drifter_glides_beneath_calm_die_emits_presence_and_reveals_under_window(
         pond.drifter.reveal > 0.5,
         "Mirror Window should reveal the Deep Drifter's dorsal markings"
     );
+}
+
+#[test]
+fn a_barren_pond_is_a_blank_value_to_build_any_pond_from() {
+    // No stepping is needed to reach a state: write it down.
+    let pond = PondState {
+        calmness: 0.2,
+        hearth_glow: 1.0,
+        hearth_center_xz: Vec2::new(3.0, 0.0),
+        ..PondState::barren(1)
+    };
+    assert_eq!(pond.creatures.len(), 0);
+    assert!(pond.thermal_updraft_at(Vec2::new(3.0, 0.0)) > 0.95);
+
+    // The first behavior pass hydrates the native ecology around the floater.
+    let floater = Floater {
+        position: Vec3::new(0.0, 0.5, 0.0),
+        resting: true,
+        speed: 0.0,
+    };
+    let hydrated = pond.clone().step_behavior(floater, 0.0);
+    assert!(hydrated.creatures.len() > 3);
+    assert_eq!(hydrated, pond.step_behavior(floater, 0.0));
 }

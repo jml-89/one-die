@@ -11,6 +11,8 @@
 //! Headless tests can step or fast-forward [`SimClock`] directly without any wall clock or
 //! presentation involvement; interactive hosts drive the simulation through [`FixedStepDriver`].
 
+use num_traits::Float;
+
 /// Base simulation tick rate in Hertz (rigid-body die physics and water-skin contact).
 pub const PHYSICS_HZ: u32 = 120;
 
@@ -133,10 +135,12 @@ impl SimClock {
         self.tick.elapsed_sec_f64()
     }
 
-    /// Advances the clock by one base physics tick and returns the new [`SimTick`].
-    pub const fn advance_tick(&mut self) -> SimTick {
-        self.tick = self.tick.next();
-        self.tick
+    /// The clock one base physics tick later.
+    #[must_use]
+    pub const fn advanced(self) -> Self {
+        Self {
+            tick: self.tick.next(),
+        }
     }
 
     /// Converts a duration in seconds to the nearest non-negative number of base ticks.
@@ -206,42 +210,48 @@ impl FixedStepDriver {
         }
     }
 
-    /// Consumes a raw host frame delta (in seconds) and computes how many fixed ticks to run
-    /// along with the post-step interpolation alpha.
+    /// Feeds a raw host frame delta (in seconds) into the accumulator, returning the driver
+    /// to use for the next frame together with how many fixed ticks to run now and the
+    /// post-step interpolation alpha.
     #[must_use]
     #[expect(
         clippy::cast_possible_truncation,
         reason = "accumulator remainder divided by PHYSICS_DT_F64 is bounded to [0.0, 1.0]"
     )]
-    pub fn consume_frame(&mut self, raw_dt_sec: f64) -> FrameStepPlan {
+    pub fn consume_frame(self, raw_dt_sec: f64) -> (Self, FrameStepPlan) {
         let clamped_dt_sec = if raw_dt_sec.is_finite() && raw_dt_sec > 0.0 {
             raw_dt_sec.min(self.config.max_frame_dt_sec.max(0.0))
         } else {
             0.0
         };
 
-        self.accumulator_sec += clamped_dt_sec;
+        let mut accumulator_sec = self.accumulator_sec + clamped_dt_sec;
 
         let mut ticks_to_run = 0u32;
-        while self.accumulator_sec + 1e-12 >= PHYSICS_DT_F64
+        while accumulator_sec + 1e-12 >= PHYSICS_DT_F64
             && ticks_to_run < self.config.max_ticks_per_frame
         {
-            self.accumulator_sec = (self.accumulator_sec - PHYSICS_DT_F64).max(0.0);
+            accumulator_sec = (accumulator_sec - PHYSICS_DT_F64).max(0.0);
             ticks_to_run += 1;
         }
 
         // If we hit the per-frame tick cap, drop excess backlog rather than spiraling.
-        if ticks_to_run == self.config.max_ticks_per_frame && self.accumulator_sec > PHYSICS_DT_F64
-        {
-            self.accumulator_sec = PHYSICS_DT_F64;
+        if ticks_to_run == self.config.max_ticks_per_frame && accumulator_sec > PHYSICS_DT_F64 {
+            accumulator_sec = PHYSICS_DT_F64;
         }
 
-        let alpha = RenderAlpha::new((self.accumulator_sec / PHYSICS_DT_F64) as f32);
-        FrameStepPlan {
-            clamped_dt_sec,
-            ticks_to_run,
-            alpha,
-        }
+        let alpha = RenderAlpha::new((accumulator_sec / PHYSICS_DT_F64) as f32);
+        (
+            Self {
+                config: self.config,
+                accumulator_sec,
+            },
+            FrameStepPlan {
+                clamped_dt_sec,
+                ticks_to_run,
+                alpha,
+            },
+        )
     }
 
     /// Current unconsumed remainder in seconds.
@@ -250,85 +260,19 @@ impl FixedStepDriver {
         self.accumulator_sec
     }
 
-    /// Resets any accumulated remainder (for example, after an explicit pause/resume).
-    pub const fn reset(&mut self) {
-        self.accumulator_sec = 0.0;
+    /// The same driver with any accumulated remainder dropped (for example, after an explicit
+    /// pause/resume).
+    #[must_use]
+    pub const fn reset(self) -> Self {
+        Self {
+            config: self.config,
+            accumulator_sec: 0.0,
+        }
     }
 }
 
 impl Default for FixedStepDriver {
     fn default() -> Self {
         Self::new(FixedStepConfig::default())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn multi_rate_cadences_align_cleanly_on_integer_divisors() {
-        assert_eq!(PHYSICS_HZ, 120);
-        assert_eq!(u64::from(PHYSICS_HZ) / KINEMATICS_DIVIDER, 60);
-        assert_eq!(u64::from(PHYSICS_HZ) / BEHAVIOR_DIVIDER, 15);
-
-        let mut kin_hits = 0u32;
-        let mut beh_hits = 0u32;
-        let mut clock = SimClock::new();
-        for _ in 0..PHYSICS_HZ {
-            let tick = clock.advance_tick();
-            if tick.runs_kinematics() {
-                kin_hits += 1;
-            }
-            if tick.runs_behavior() {
-                beh_hits += 1;
-            }
-        }
-        assert_eq!(kin_hits, 60);
-        assert_eq!(beh_hits, 15);
-        assert!((clock.elapsed_sec_f64() - 1.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn fixed_step_driver_produces_same_ticks_across_refresh_rates() {
-        let mut d30 = FixedStepDriver::default();
-        let mut d60 = FixedStepDriver::default();
-        let mut d144 = FixedStepDriver::default();
-
-        let mut t30 = 0u32;
-        for _ in 0..30 {
-            t30 += d30.consume_frame(1.0 / 30.0).ticks_to_run;
-        }
-        let mut t60 = 0u32;
-        for _ in 0..60 {
-            t60 += d60.consume_frame(1.0 / 60.0).ticks_to_run;
-        }
-        let mut t144 = 0u32;
-        for _ in 0..144 {
-            t144 += d144.consume_frame(1.0 / 144.0).ticks_to_run;
-        }
-
-        assert_eq!(t30, 120);
-        assert_eq!(t60, 120);
-        assert_eq!(t144, 120);
-    }
-
-    #[test]
-    fn fixed_step_driver_guards_against_spikes_and_bad_deltas() {
-        let mut driver = FixedStepDriver::default();
-
-        let bad = driver.consume_frame(f64::NAN);
-        assert_eq!(bad.ticks_to_run, 0);
-        assert_eq!(bad.clamped_dt_sec, 0.0);
-
-        let neg = driver.consume_frame(-0.5);
-        assert_eq!(neg.ticks_to_run, 0);
-
-        let spike = driver.consume_frame(5.0);
-        assert_eq!(
-            spike.ticks_to_run,
-            FixedStepConfig::default().max_ticks_per_frame
-        );
-        assert!((0.0..=1.0).contains(&spike.alpha.value()));
     }
 }

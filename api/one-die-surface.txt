@@ -1,0 +1,50 @@
+pub mod one_die_surface
+pub struct one_die_surface::Footprint
+pub one_die_surface::Footprint::center_xz: glam::f32::vec2::Vec2
+pub one_die_surface::Footprint::radius: f32
+pub struct one_die_surface::InkRipple
+pub one_die_surface::InkRipple::active: bool
+pub one_die_surface::InkRipple::age: f32
+pub one_die_surface::InkRipple::pos_xz: glam::f32::vec2::Vec2
+pub one_die_surface::InkRipple::seed: f32
+pub one_die_surface::InkRipple::strength: f32
+pub struct one_die_surface::Splash
+pub one_die_surface::Splash::pos_xz: glam::f32::vec2::Vec2
+pub one_die_surface::Splash::seed: f32
+pub one_die_surface::Splash::strength: f32
+pub struct one_die_surface::TapWave
+pub one_die_surface::TapWave::active: bool
+pub one_die_surface::TapWave::age: f32
+pub one_die_surface::TapWave::origin_xz: glam::f32::vec2::Vec2
+pub one_die_surface::TapWave::reached_floater: bool
+pub one_die_surface::TapWave::strength: f32
+pub struct one_die_surface::WaterSkin
+pub one_die_surface::WaterSkin::fronts: alloc::vec::Vec<one_die_surface::WaveFront>
+pub one_die_surface::WaterSkin::ripple_cursor: usize
+pub one_die_surface::WaterSkin::ripples: [one_die_surface::InkRipple; 8]
+pub one_die_surface::WaterSkin::tap_wave_cursor: usize
+pub one_die_surface::WaterSkin::tap_waves: [one_die_surface::TapWave; 4]
+impl one_die_surface::WaterSkin
+pub fn one_die_surface::WaterSkin::new() -> Self
+pub const fn one_die_surface::WaterSkin::snapshot(&self) -> one_die_surface::WaterSkinSnapshot
+pub const fn one_die_surface::WaterSkin::splash(self, one_die_surface::Splash) -> Self
+pub fn one_die_surface::WaterSkin::step(self, f32, one_die_surface::Footprint) -> (Self, alloc::vec::Vec<one_die_surface::WaveArrival>)
+pub const fn one_die_surface::WaterSkin::tap(self, glam::f32::vec2::Vec2) -> Self
+pub fn one_die_surface::WaterSkin::wave_fronts(&self) -> &[one_die_surface::WaveFront]
+impl core::default::Default for one_die_surface::WaterSkin
+pub fn one_die_surface::WaterSkin::default() -> Self
+pub struct one_die_surface::WaterSkinSnapshot
+pub one_die_surface::WaterSkinSnapshot::ripples: [one_die_surface::InkRipple; 8]
+pub one_die_surface::WaterSkinSnapshot::tap_waves: [one_die_surface::TapWave; 4]
+pub struct one_die_surface::WaveArrival
+pub one_die_surface::WaveArrival::origin_xz: glam::f32::vec2::Vec2
+pub one_die_surface::WaveArrival::strength: f32
+pub struct one_die_surface::WaveFront
+pub one_die_surface::WaveFront::age: f32
+pub one_die_surface::WaveFront::origin_xz: glam::f32::vec2::Vec2
+pub one_die_surface::WaveFront::speed: f32
+pub const one_die_surface::INK_RIPPLE_MAX_AGE: f32
+pub const one_die_surface::MAX_RIPPLES: usize
+pub const one_die_surface::MAX_TAP_WAVES: usize
+pub const one_die_surface::TAP_WAVE_MAX_AGE: f32
+pub const one_die_surface::TAP_WAVE_SPEED: f32

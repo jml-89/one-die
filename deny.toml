@@ -1,0 +1,34 @@
+# cargo-deny policy (`make deny`). It covers what `architecture.toml` cannot see from the crate
+# graph alone: which *features* of shared dependencies are switched on, where crates come from,
+# and known advisories.
+
+[graph]
+all-features = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# Workspace members depend on each other by path; they are never published.
+allow-wildcard-paths = true
+
+# The pure crates get their float math from libm so that results do not depend on the host's
+# math library. Cargo unifies features across the workspace, so one crate enabling another
+# backend (or `std`) would silently change it for all of them. Pin the feature sets exactly.
+[[bans.features]]
+crate = "glam"
+exact = true
+allow = ["libm"]
+reason = "glam must use its libm backend and nothing else, in every crate"
+
+[[bans.features]]
+crate = "num-traits"
+exact = true
+allow = ["libm"]
+reason = "num-traits must stay no_std with its libm backend"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[advisories]
+# Defaults: vulnerabilities and unsound crates fail; there are no ignores.

@@ -7,12 +7,11 @@ description = "Simulation session facade for one-die: commands in, events and sn
 repository.workspace = true
 
 [dependencies]
-glam = { workspace = true }
 one-die-kernel = { path = "../one-die-kernel" }
-one-die-terrain = { path = "../one-die-terrain" }
-one-die-die = { path = "../one-die-die" }
-one-die-pond = { path = "../one-die-pond" }
-one-die-surface = { path = "../one-die-surface" }
+one-die-sim-core = { path = "../one-die-sim-core" }
+
+[dev-dependencies]
+glam = { workspace = true }
 
 [lints]
 workspace = true

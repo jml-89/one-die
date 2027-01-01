@@ -1,0 +1,40 @@
+pub mod one_die_terrain
+pub enum one_die_terrain::BiomeKind
+pub one_die_terrain::BiomeKind::BasinSanctuary
+pub one_die_terrain::BiomeKind::EelgrassTerrace
+pub one_die_terrain::BiomeKind::LanternGrotto
+pub one_die_terrain::BiomeKind::LotusShallows
+pub one_die_terrain::BiomeKind::ReedMeadow
+pub struct one_die_terrain::AttractorSample
+pub one_die_terrain::AttractorSample::basin: one_die_terrain::SpiralBasin
+pub one_die_terrain::AttractorSample::dist_to_basin: f32
+pub one_die_terrain::AttractorSample::flow_xz: glam::f32::vec2::Vec2
+pub one_die_terrain::AttractorSample::in_eye: f32
+pub one_die_terrain::AttractorSample::outer_pull: f32
+pub one_die_terrain::AttractorSample::rim_push: f32
+pub struct one_die_terrain::SpiralBasin
+pub one_die_terrain::SpiralBasin::cell: (i32, i32)
+pub one_die_terrain::SpiralBasin::center: glam::f32::vec2::Vec2
+pub one_die_terrain::SpiralBasin::eye_radius: f32
+pub one_die_terrain::SpiralBasin::spin: f32
+impl one_die_terrain::SpiralBasin
+pub fn one_die_terrain::SpiralBasin::id(&self) -> u64
+pub const one_die_terrain::BASIN_CELL_SIZE: f32
+pub const one_die_terrain::DEEP_BASIN_BED_Y: f32
+pub const one_die_terrain::SHALLOW_BED_Y: f32
+pub fn one_die_terrain::attractor_flow(glam::f32::vec2::Vec2, f32) -> one_die_terrain::AttractorSample
+pub fn one_die_terrain::basin_in_cell(i32, i32) -> one_die_terrain::SpiralBasin
+pub fn one_die_terrain::bed_gradient(glam::f32::vec2::Vec2) -> glam::f32::vec2::Vec2
+pub fn one_die_terrain::bed_y(glam::f32::vec2::Vec2) -> f32
+pub fn one_die_terrain::bed_y_with_basin(glam::f32::vec2::Vec2, one_die_terrain::SpiralBasin) -> f32
+pub fn one_die_terrain::biome_at(glam::f32::vec2::Vec2) -> one_die_terrain::BiomeKind
+pub fn one_die_terrain::biome_at_with_basin(glam::f32::vec2::Vec2, one_die_terrain::SpiralBasin) -> one_die_terrain::BiomeKind
+pub fn one_die_terrain::biome_climate(glam::f32::vec2::Vec2) -> f32
+pub fn one_die_terrain::cell_coords(glam::f32::vec2::Vec2) -> (i32, i32)
+pub fn one_die_terrain::depth_norm(glam::f32::vec2::Vec2) -> f32
+pub fn one_die_terrain::nearest_basin(glam::f32::vec2::Vec2) -> one_die_terrain::SpiralBasin
+pub fn one_die_terrain::organic_field_noise(glam::f32::vec2::Vec2) -> f32
+pub fn one_die_terrain::region_hash(i32, i32, u32) -> f32
+pub fn one_die_terrain::surface_height(glam::f32::vec2::Vec2, f32, f32) -> f32
+pub fn one_die_terrain::surface_height_with_basin(glam::f32::vec2::Vec2, one_die_terrain::SpiralBasin, f32, f32) -> f32
+pub fn one_die_terrain::surface_normal(glam::f32::vec2::Vec2, f32, f32) -> glam::f32::vec3::Vec3

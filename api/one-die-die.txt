@@ -1,0 +1,72 @@
+pub mod one_die_die
+pub struct one_die_die::DiePhysics
+pub one_die_die::DiePhysics::angular_velocity: glam::f32::vec3::Vec3
+pub one_die_die::DiePhysics::impact_jolt: f32
+pub one_die_die::DiePhysics::is_resting: bool
+pub one_die_die::DiePhysics::last_travel_dir: glam::f32::vec2::Vec2
+pub one_die_die::DiePhysics::orientation: glam::f32::sse2::quat::Quat
+pub one_die_die::DiePhysics::position: glam::f32::vec3::Vec3
+pub one_die_die::DiePhysics::rest_base_orientation: glam::f32::sse2::quat::Quat
+pub one_die_die::DiePhysics::rest_timer: f32
+pub one_die_die::DiePhysics::rng: one_die_kernel::rng::Rng
+pub one_die_die::DiePhysics::roll_count: u64
+pub one_die_die::DiePhysics::settle_pulse: f32
+pub one_die_die::DiePhysics::velocity: glam::f32::vec3::Vec3
+impl one_die_die::DiePhysics
+pub const fn one_die_die::DiePhysics::is_resting(&self) -> bool
+pub const fn one_die_die::DiePhysics::position(&self) -> glam::f32::vec3::Vec3
+pub fn one_die_die::DiePhysics::roll(self, core::option::Option<glam::f32::vec2::Vec2>) -> (Self, one_die_die::Launch)
+pub fn one_die_die::DiePhysics::speed(&self) -> f32
+pub fn one_die_die::DiePhysics::step_fixed(self, f32, one_die_die::WaterSkinEnv, &[one_die_die::WaveStrike]) -> (Self, one_die_die::DieStepOutcome)
+pub fn one_die_die::DiePhysics::tap_die(self, glam::f32::vec3::Vec3, glam::f32::vec3::Vec3) -> (Self, one_die_die::Launch)
+pub fn one_die_die::DiePhysics::top_face(&self) -> u8
+pub fn one_die_die::DiePhysics::top_face_yaw(&self) -> f32
+pub fn one_die_die::DiePhysics::with_impact_jolt(self, f32) -> Self
+pub fn one_die_die::DiePhysics::with_rng(one_die_kernel::rng::Rng) -> Self
+pub fn one_die_die::DiePhysics::with_seed(u64) -> Self
+impl one_die_die::DiePhysics
+pub const fn one_die_die::DiePhysics::snapshot(&self) -> one_die_die::DieSnapshot
+pub struct one_die_die::DieSnapshot
+pub one_die_die::DieSnapshot::impact_jolt: f32
+pub one_die_die::DieSnapshot::is_resting: bool
+pub one_die_die::DieSnapshot::orientation: glam::f32::sse2::quat::Quat
+pub one_die_die::DieSnapshot::position: glam::f32::vec3::Vec3
+pub one_die_die::DieSnapshot::roll_count: u64
+pub one_die_die::DieSnapshot::settle_pulse: f32
+pub one_die_die::DieSnapshot::velocity: glam::f32::vec3::Vec3
+pub struct one_die_die::DieStepOutcome
+pub one_die_die::DieStepOutcome::impacts: alloc::vec::Vec<one_die_die::ImpactEvent>
+pub one_die_die::DieStepOutcome::settled: core::option::Option<one_die_die::SettleEvent>
+pub one_die_die::DieStepOutcome::splashes: alloc::vec::Vec<one_die_die::Splash>
+pub one_die_die::DieStepOutcome::wave_tosses: alloc::vec::Vec<one_die_die::TossFeedback>
+pub struct one_die_die::ImpactEvent
+pub one_die_die::ImpactEvent::depth_norm: f32
+pub one_die_die::ImpactEvent::intensity: f32
+pub one_die_die::ImpactEvent::position: glam::f32::vec3::Vec3
+pub struct one_die_die::Launch
+pub one_die_die::Launch::feedback: one_die_die::TossFeedback
+pub one_die_die::Launch::splash: one_die_die::Splash
+pub struct one_die_die::SettleEvent
+pub one_die_die::SettleEvent::face: u8
+pub one_die_die::SettleEvent::position: glam::f32::vec3::Vec3
+pub one_die_die::SettleEvent::travel_dir: glam::f32::vec2::Vec2
+pub one_die_die::SettleEvent::yaw: f32
+pub struct one_die_die::Splash
+pub one_die_die::Splash::pos_xz: glam::f32::vec2::Vec2
+pub one_die_die::Splash::seed: f32
+pub one_die_die::Splash::strength: f32
+pub struct one_die_die::TossFeedback
+pub one_die_die::TossFeedback::intensity: f32
+pub one_die_die::TossFeedback::spininess: f32
+pub struct one_die_die::WaterSkinEnv
+pub one_die_die::WaterSkinEnv::calmness: f32
+pub one_die_die::WaterSkinEnv::portal_drift_xz: glam::f32::vec2::Vec2
+pub one_die_die::WaterSkinEnv::sim_time_sec: f32
+pub one_die_die::WaterSkinEnv::under_nudge_lift: f32
+pub one_die_die::WaterSkinEnv::under_nudge_tilt: glam::f32::vec2::Vec2
+impl core::default::Default for one_die_die::WaterSkinEnv
+pub fn one_die_die::WaterSkinEnv::default() -> Self
+pub struct one_die_die::WaveStrike
+pub one_die_die::WaveStrike::origin_xz: glam::f32::vec2::Vec2
+pub one_die_die::WaveStrike::strength: f32
+pub const one_die_die::DIE_FOOTPRINT_RADIUS: f32

@@ -1,5 +1,8 @@
 //! Creature locomotion integration and native spawning.
 
+use alloc::vec::Vec;
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::bed_y;
 
@@ -285,7 +288,7 @@ impl PondState {
             base_scale,
             growth: 1.0,
             meals_eaten: 0,
-            swim_phase: wander_seed * std::f32::consts::TAU,
+            swim_phase: wander_seed * core::f32::consts::TAU,
             age: 0.0,
             emerge,
             pulse: 0.0,

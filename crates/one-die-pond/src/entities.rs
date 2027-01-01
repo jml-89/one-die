@@ -1,5 +1,7 @@
 //! Pond vocabulary: limits, kinds, and the value records that live beneath the water-skin.
 
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::BiomeKind;
 
@@ -21,7 +23,7 @@ pub const MAX_BUBBLES: usize = 56;
 pub const MAX_MOTES: usize = 96;
 pub const MAX_POND_RIPPLES: usize = 16;
 /// Maximum number of creatures simultaneously in [`CreatureMood::Curious`] around the die.
-pub(crate) const MAX_CURIOUS_VISITORS: usize = 3;
+pub const MAX_CURIOUS_VISITORS: usize = 3;
 
 /// Expansion speed of a Face-6 Deep Bell Call Wave in world units per second.
 pub const POND_CALL_SPEED: f32 = 4.2;
@@ -122,8 +124,8 @@ pub enum MoteKind {
 }
 
 /// Steering target computed at the 15 Hz AI behavior cadence and followed smoothly at 60 Hz kinematics.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SteeringIntent {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SteeringIntent {
     /// Desired unit horizontal travel direction in XZ.
     pub desired_dir: Vec2,
     /// Desired swimming speed in world units per second.
@@ -135,8 +137,8 @@ pub(crate) struct SteeringIntent {
 }
 
 /// A living 3D creature natively dwelling in the mystery pond beneath the water-skin.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PondCreature {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PondCreature {
     pub id: u64,
     pub kind: CreatureKind,
     pub mood: CreatureMood,
@@ -185,11 +187,12 @@ pub(crate) struct PondCreature {
 impl PondCreature {
     /// Unit horizontal forward direction matching `Quat::from_rotation_y(self.heading) * Vec3::X`.
     #[must_use]
-    pub(crate) fn forward_xz(&self) -> Vec2 {
+    pub fn forward_xz(&self) -> Vec2 {
         Vec2::new(self.heading.cos(), -self.heading.sin())
     }
 
-    pub(crate) const fn base_cruise_speed(&self) -> f32 {
+    #[must_use]
+    pub const fn base_cruise_speed(&self) -> f32 {
         match self.kind {
             CreatureKind::Koi => 0.92,
             CreatureKind::Minnow => 1.38,
@@ -199,7 +202,8 @@ impl PondCreature {
         }
     }
 
-    pub(crate) const fn turn_rate(&self) -> f32 {
+    #[must_use]
+    pub const fn turn_rate(&self) -> f32 {
         match self.kind {
             CreatureKind::Koi => 3.5,
             CreatureKind::Minnow => 6.4,
@@ -209,7 +213,8 @@ impl PondCreature {
         }
     }
 
-    pub(crate) fn eat_radius(&self) -> f32 {
+    #[must_use]
+    pub fn eat_radius(&self) -> f32 {
         let base = match self.kind {
             CreatureKind::Koi => 0.34,
             CreatureKind::Minnow => 0.28,
@@ -220,7 +225,8 @@ impl PondCreature {
         base * self.growth.sqrt()
     }
 
-    pub(crate) const fn personal_radius(&self) -> f32 {
+    #[must_use]
+    pub const fn personal_radius(&self) -> f32 {
         match self.kind {
             CreatureKind::Koi => 0.62,
             CreatureKind::Minnow => 0.34,
@@ -232,7 +238,8 @@ impl PondCreature {
 
     /// Seconds the die must rest motionless before this species grows curious enough to approach.
     /// Fast feeders investigate almost immediately; slow cautious species wait for stillness.
-    pub(crate) const fn min_stillness_for_curiosity(&self) -> f32 {
+    #[must_use]
+    pub const fn min_stillness_for_curiosity(&self) -> f32 {
         match self.kind {
             CreatureKind::Minnow => 0.45,
             CreatureKind::Koi => 2.8,
@@ -244,7 +251,8 @@ impl PondCreature {
 
     /// Duration of a single [`CreatureMood::Curious`] visit before boredom sets in.
     /// Fast feeders lose interest quickly; slow cautious species linger and creep closer.
-    pub(crate) fn curious_visit_duration(&self) -> f32 {
+    #[must_use]
+    pub fn curious_visit_duration(&self) -> f32 {
         match self.kind {
             CreatureKind::Minnow => 1.5 + self.wander_seed * 0.9,
             CreatureKind::Koi => 5.2 + self.wander_seed * 1.6 + self.floater_affinity * 1.0,
@@ -255,7 +263,8 @@ impl PondCreature {
     }
 
     /// Cooldown duration (seconds) after boredom or a satisfying nudge before revisiting the die.
-    pub(crate) fn curiosity_cooldown_duration(&self) -> f32 {
+    #[must_use]
+    pub fn curiosity_cooldown_duration(&self) -> f32 {
         match self.kind {
             CreatureKind::Minnow => 11.0 + self.wander_seed * 6.0,
             CreatureKind::Koi => 15.0 + self.wander_seed * 7.0,
@@ -267,7 +276,8 @@ impl PondCreature {
 
     /// Max fraction that `floater_affinity` can shift a creature's home territory toward the die,
     /// keeping native species rooted in their shoals, drop-offs, and Spiral Basins.
-    pub(crate) const fn home_leash_weight(&self) -> f32 {
+    #[must_use]
+    pub const fn home_leash_weight(&self) -> f32 {
         match self.kind {
             CreatureKind::Minnow => 0.20,
             CreatureKind::Koi => 0.32,
@@ -278,7 +288,8 @@ impl PondCreature {
     }
 
     /// Baseline breathing room (world units) a cruising creature keeps around the die.
-    pub(crate) const fn cruise_comfort_radius(&self) -> f32 {
+    #[must_use]
+    pub const fn cruise_comfort_radius(&self) -> f32 {
         match self.kind {
             CreatureKind::Minnow => 3.5,
             CreatureKind::Koi => 3.8,
@@ -290,7 +301,7 @@ impl PondCreature {
 }
 
 /// A buoyant vermilion pond food offering dropped through the portal by Face 1.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FoodPellet {
     pub pos: Vec3,
     pub vel: Vec3,
@@ -318,8 +329,8 @@ impl Default for FoodPellet {
 }
 
 /// A native freshwater flora sanctuary: rooted aquatic plant + optional floating lotus lily pad & duckweed drift.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PondHabitat {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PondHabitat {
     pub pos_xz: Vec2,
     pub kelp_offset_xz: Vec2,
     pub cell: (i32, i32),
@@ -340,7 +351,7 @@ pub(crate) struct PondHabitat {
 }
 
 /// A grounded rigid benthic formation (river boulders, driftwood arch, stepped stone shelf, or grotto arch).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EnvProp {
     pub pos_xz: Vec2,
     pub cell: (i32, i32),
@@ -354,7 +365,7 @@ pub struct EnvProp {
 
 /// An ancient submerged monument attuned silently to one die face (`1..=6`), etched with a
 /// hidden lakebed pip-constellation seal that awakens through face harmony or calm vigil.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SunkenRelic {
     pub id: u64,
     pub pos_xz: Vec2,
@@ -377,7 +388,7 @@ pub struct SunkenRelic {
 }
 
 /// An unseen colossal abyssal silhouette gliding slowly across the deep lakebed below optical reach.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeepDrifter {
     pub active: bool,
     pub pos_xz: Vec2,
@@ -415,7 +426,7 @@ impl Default for DeepDrifter {
 }
 
 /// Tiny faceted air bubble rising through the pond until it clings briefly and pops under the surface.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PondBubble {
     pub pos: Vec3,
     pub rise_speed: f32,
@@ -427,7 +438,7 @@ pub struct PondBubble {
 }
 
 /// Suspended 3D underwater mote (silt/plankton speck, drifting pollen petal, or luminous bio-spore).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaterMote {
     pub pos: Vec3,
     pub vel: Vec3,
@@ -460,7 +471,7 @@ impl Default for WaterMote {
 ///
 /// `kind`: `0` = splash / rain / current / sonar reply (cobalt), `1` = food dinner-bell / hearth (vermilion),
 /// `2` = Face-6 Deep Bell / Spiral Basin call wave (double-plate).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PondRipple {
     pub origin_xz: Vec2,
     pub age: f32,

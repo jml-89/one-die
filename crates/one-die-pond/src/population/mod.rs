@@ -1,5 +1,7 @@
 //! Native population: streams macro-cells in as the die wanders and caps entity pools.
 
+use num_traits::Float;
+
 use glam::{Vec2, Vec3};
 use one_die_terrain::{
     basin_in_cell, bed_y, biome_at_with_basin, cell_coords, depth_norm, region_hash, BiomeKind,
@@ -83,7 +85,7 @@ impl PondState {
     )]
     pub(crate) fn hydrate_procedural_cell(&mut self, cell: (i32, i32), basin: SpiralBasin) {
         let (cx, cz) = cell;
-        let lev_ang = region_hash(cx, cz, 11) * std::f32::consts::TAU;
+        let lev_ang = region_hash(cx, cz, 11) * core::f32::consts::TAU;
         let lev_xz = basin.center + Vec2::new(lev_ang.cos(), -lev_ang.sin()) * 1.1;
         let lev_y = (bed_y(lev_xz) + 1.45).clamp(-6.8, -3.2);
         self.spawn_native_creature(
@@ -96,7 +98,7 @@ impl PondState {
             0.0,
         );
 
-        let turt_ang = region_hash(cx, cz, 21) * std::f32::consts::TAU;
+        let turt_ang = region_hash(cx, cz, 21) * core::f32::consts::TAU;
         let turt_r = basin.eye_radius * (1.1 + region_hash(cx, cz, 22) * 1.2);
         let turt_xz = basin.center + Vec2::new(turt_ang.cos(), -turt_ang.sin()) * turt_r;
         self.spawn_native_creature(
@@ -110,7 +112,7 @@ impl PondState {
         );
 
         for l in 0..2u32 {
-            let la = region_hash(cx, cz, 25 + l * 3) * std::f32::consts::TAU;
+            let la = region_hash(cx, cz, 25 + l * 3) * core::f32::consts::TAU;
             let lr = basin.eye_radius * (1.9 + region_hash(cx, cz, 26 + l * 3) * 2.2);
             let l_xz = basin.center + Vec2::new(la.cos(), -la.sin()) * lr;
             let l_y = (bed_y(l_xz) * 0.52).clamp(-2.85, -1.25);
@@ -126,7 +128,7 @@ impl PondState {
         }
 
         for k in 0..2u32 {
-            let a = region_hash(cx, cz, 30 + k * 3) * std::f32::consts::TAU;
+            let a = region_hash(cx, cz, 30 + k * 3) * core::f32::consts::TAU;
             let r = basin.eye_radius * (2.6 + region_hash(cx, cz, 31 + k * 3) * 1.9);
             let k_xz = basin.center + Vec2::new(a.cos(), -a.sin()) * r;
             self.spawn_native_creature(
@@ -140,7 +142,7 @@ impl PondState {
             );
         }
 
-        let shoal_ang = region_hash(cx, cz, 40) * std::f32::consts::TAU;
+        let shoal_ang = region_hash(cx, cz, 40) * core::f32::consts::TAU;
         let shoal_center =
             basin.center + Vec2::new(shoal_ang.cos(), -shoal_ang.sin()) * (basin.eye_radius * 3.9);
         for m in 0..3u32 {
@@ -161,7 +163,7 @@ impl PondState {
         // each vignette anchors a benthic formation surrounded by 2-3 layered biome-native flora.
         for v in 0..6u32 {
             let base_salt = 50 + v * 19;
-            let va = region_hash(cx, cz, base_salt) * std::f32::consts::TAU;
+            let va = region_hash(cx, cz, base_salt) * core::f32::consts::TAU;
             let vr = basin.eye_radius * (1.75 + region_hash(cx, cz, base_salt + 1) * 3.65);
             let anchor = basin.center + Vec2::new(va.cos(), -va.sin()) * vr;
             let dn = depth_norm(anchor);
@@ -207,7 +209,7 @@ impl PondState {
                     cell,
                     kind: prop_kind,
                     biome,
-                    yaw: region_hash(cx, cz, base_salt + 3) * std::f32::consts::TAU,
+                    yaw: region_hash(cx, cz, base_salt + 3) * core::f32::consts::TAU,
                     scale: 0.90 + region_hash(cx, cz, base_salt + 4) * 0.28,
                     pulse: 0.0,
                 },
@@ -258,7 +260,7 @@ impl PondState {
                         kelp_offset_xz: kelp_off,
                         cell,
                         biome,
-                        yaw: region_hash(cx, cz, ps + 3) * std::f32::consts::TAU,
+                        yaw: region_hash(cx, cz, ps + 3) * core::f32::consts::TAU,
                         scale: 0.88 + roll * 0.30,
                         rise: 1.0,
                         age: 4.0,
@@ -278,7 +280,7 @@ impl PondState {
         // Place 2 deterministic ancient Sunken Relics along mid-to-deep shelves of each macro-cell.
         for r_idx in 0..2u32 {
             let salt = 210 + r_idx * 17;
-            let ra = region_hash(cx, cz, salt) * std::f32::consts::TAU;
+            let ra = region_hash(cx, cz, salt) * core::f32::consts::TAU;
             let rr = basin.eye_radius * (2.25 + region_hash(cx, cz, salt + 1) * 3.15);
             let r_xz = basin.center + Vec2::new(ra.cos(), -ra.sin()) * rr;
             let kind_pick = (u32::from(region_hash(cx, cz, salt + 2) >= 0.34)
@@ -304,7 +306,7 @@ impl PondState {
                     pos_xz: r_xz,
                     cell,
                     kind,
-                    yaw: region_hash(cx, cz, salt + 4) * std::f32::consts::TAU,
+                    yaw: region_hash(cx, cz, salt + 4) * core::f32::consts::TAU,
                     scale: 0.94 + region_hash(cx, cz, salt + 5) * 0.22,
                     attuned_rite,
                     awakened,

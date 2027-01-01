@@ -4,8 +4,9 @@
 //! sim -> audio plan + camera + render-frame extraction) and hashes every observable output:
 //! sim events and snapshots, planned audio commands, and extracted render frames.
 //!
-//! The simulation is deterministic on a given machine and toolchain, but its floats are not
-//! bit-identical across platforms (`sin`/`cos` come from the host libm), so the trace is not a
+//! The domain crates take their float math from `libm`, but camera, scene and audio planning
+//! still use the host math library, whose `sin`/`cos` are not bit-identical across platforms.
+//! The trace is therefore deterministic on a given machine and toolchain but is not a
 //! hard-coded constant. Instead:
 //!
 //! - this test always asserts that two runs in one process agree (determinism), and prints
