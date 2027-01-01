@@ -3,7 +3,6 @@
 use glam::{Quat, Vec3};
 
 use crate::physics::DiePhysics;
-use crate::types::{InkRipple, TapWave, MAX_RIPPLES, MAX_TAP_WAVES};
 
 /// Immutable die state captured at a discrete simulation tick.
 #[derive(Clone, Debug)]
@@ -15,8 +14,6 @@ pub struct DieSnapshot {
     pub roll_count: u64,
     pub impact_jolt: f32,
     pub settle_pulse: f32,
-    pub ripples: [InkRipple; MAX_RIPPLES],
-    pub tap_waves: [TapWave; MAX_TAP_WAVES],
 }
 
 impl DiePhysics {
@@ -31,8 +28,6 @@ impl DiePhysics {
             roll_count: self.roll_count,
             impact_jolt: self.impact_jolt,
             settle_pulse: self.settle_pulse,
-            ripples: self.ripples,
-            tap_waves: self.tap_waves,
         }
     }
 }

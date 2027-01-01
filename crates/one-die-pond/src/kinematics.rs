@@ -1,13 +1,13 @@
 //! `60 Hz` continuous pass: portal fields, timers, habitats, ripples, bubbles.
 
 use glam::{Vec2, Vec3};
-use one_die_terrain::{attractor_flow, bed_y, TAP_WAVE_SPEED};
+use one_die_terrain::{attractor_flow, bed_y};
 
 use crate::entities::{
     CreatureKind, CreatureMood, MAX_BUBBLES, MAX_PELLETS, POND_CALL_MAX_AGE, POND_CALL_SPEED,
 };
 use crate::events::PondEvent;
-use crate::rite::Floater;
+use crate::rite::{Floater, PassingWave};
 use crate::state::PondState;
 
 impl PondState {
@@ -23,7 +23,7 @@ impl PondState {
         dt: f32,
         floater: Floater,
         sim_time_sec: f32,
-        tap_waves: &[(Vec2, f32, bool)],
+        passing_waves: &[PassingWave],
     ) -> Vec<PondEvent> {
         let mut events = Vec::new();
         let floater_is_resting = floater.resting;
@@ -331,12 +331,14 @@ impl PondState {
             }
         }
 
-        for &(origin_xz, age, active) in tap_waves {
-            if !active || age < 0.0 {
-                continue;
-            }
-            let r_now = age * TAP_WAVE_SPEED;
-            let r_prev = ((age - dt).max(0.0)) * TAP_WAVE_SPEED;
+        for &PassingWave {
+            origin_xz,
+            age,
+            speed,
+        } in passing_waves
+        {
+            let r_now = age * speed;
+            let r_prev = ((age - dt).max(0.0)) * speed;
             for h in &mut self.habitats {
                 let d = h.pos_xz.distance(origin_xz);
                 if d >= r_prev && d <= r_now {

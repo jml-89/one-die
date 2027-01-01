@@ -6,12 +6,6 @@
 
 use glam::{Vec2, Vec3};
 
-/// Propagation speed of a water-skin tap wave in world units per second.
-/// Must match `TAP_WAVE_SPEED` in `shaders/scene.frag.glsl`.
-pub const TAP_WAVE_SPEED: f32 = 5.2;
-/// Lifetime of a water-skin tap wave in seconds.
-pub const TAP_WAVE_MAX_AGE: f32 = 2.6;
-
 /// Nominal shallow floor depth near the starting sunlit shoal.
 pub const SHALLOW_BED_Y: f32 = -1.85;
 /// Deepest abyssal floor depth inside a Spiral Basin eye (beyond passive optical visibility).

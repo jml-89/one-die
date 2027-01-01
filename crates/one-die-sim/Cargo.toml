@@ -12,6 +12,7 @@ one-die-kernel = { path = "../one-die-kernel" }
 one-die-terrain = { path = "../one-die-terrain" }
 one-die-die = { path = "../one-die-die" }
 one-die-pond = { path = "../one-die-pond" }
+one-die-surface = { path = "../one-die-surface" }
 
 [lints]
 workspace = true

@@ -166,6 +166,7 @@ dependencies = [
  "one-die-die",
  "one-die-kernel",
  "one-die-pond",
+ "one-die-surface",
  "one-die-terrain",
 ]
 
@@ -175,6 +176,13 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "one-die-sim",
+]
+
+[[package]]
+name = "one-die-surface"
+version = "0.1.0"
+dependencies = [
+ "glam",
 ]
 
 [[package]]

@@ -12,12 +12,14 @@ use std::collections::VecDeque;
 use glam::{Vec2, Vec3};
 
 use one_die_die::{
-    DiePhysics, DieSnapshot, ImpactEvent, SettleEvent, TossFeedback, WaterSkinEnv, MAX_TAP_WAVES,
+    DiePhysics, DieSnapshot, ImpactEvent, SettleEvent, TossFeedback, WaterSkinEnv, WaveStrike,
+    DIE_FOOTPRINT_RADIUS,
 };
 use one_die_kernel::time::{
     FixedStepDriver, RenderAlpha, SimClock, SimTick, KINEMATICS_DT, PHYSICS_DT,
 };
-use one_die_pond::{Floater, PondEvent, PondSnapshot, PondState, RiteCall};
+use one_die_pond::{Floater, PassingWave, PondEvent, PondSnapshot, PondState, RiteCall};
+use one_die_surface::{Footprint, Splash, WaterSkin, WaterSkinSnapshot};
 use one_die_terrain::depth_norm;
 
 use crate::portal::{Portal, PortalSnapshot, ResonanceAxis};
@@ -61,20 +63,40 @@ pub struct SimSnapshot {
     pub tick: SimTick,
     pub sim_time_sec: f64,
     pub die: DieSnapshot,
+    pub surface: WaterSkinSnapshot,
     pub portal: PortalSnapshot,
     pub pond: PondSnapshot,
 }
 
 impl SimSnapshot {
-    fn capture(tick: SimTick, die: &DiePhysics, portal: Portal, pond: &PondState) -> Self {
+    fn capture(
+        tick: SimTick,
+        die: &DiePhysics,
+        surface: &WaterSkin,
+        portal: Portal,
+        pond: &PondState,
+    ) -> Self {
         let die_pos = die.position();
         Self {
             tick,
             sim_time_sec: tick.elapsed_sec_f64(),
             die: die.snapshot(),
+            surface: surface.snapshot(),
             portal: portal.snapshot(),
             pond: pond.snapshot(Vec2::new(die_pos.x, die_pos.z)),
         }
+    }
+}
+
+/// Momentary jolt a tap on the water-skin sends through the die resting on it.
+const TAP_JOLT: f32 = 0.06;
+
+/// Translates a mark the die reports into the water-skin's own vocabulary.
+const fn splash_on_skin(splash: one_die_die::Splash) -> Splash {
+    Splash {
+        pos_xz: splash.pos_xz,
+        strength: splash.strength,
+        seed: splash.seed,
     }
 }
 
@@ -96,12 +118,14 @@ pub struct RealtimeStep {
 pub struct Simulation {
     clock: SimClock,
     die: DiePhysics,
+    surface: WaterSkin,
     portal: Portal,
     pond: PondState,
     pending_commands: VecDeque<SimCommand>,
     prev_snapshot: SimSnapshot,
     curr_snapshot: SimSnapshot,
-    latest_waves: [(Vec2, f32, bool); MAX_TAP_WAVES],
+    /// Scratch buffer for handing the water-skin's wave fronts to the pond.
+    passing_waves: Vec<PassingWave>,
 }
 
 impl Simulation {
@@ -111,17 +135,19 @@ impl Simulation {
         let clock = SimClock::new();
         let die = DiePhysics::with_seed(die_seed);
         let pond = PondState::with_seed(pond_seed);
+        let surface = WaterSkin::new();
         let portal = Portal::default();
-        let initial = SimSnapshot::capture(clock.tick(), &die, portal, &pond);
+        let initial = SimSnapshot::capture(clock.tick(), &die, &surface, portal, &pond);
         Self {
             clock,
             die,
+            surface,
             portal,
             pond,
             pending_commands: VecDeque::new(),
             prev_snapshot: initial.clone(),
             curr_snapshot: initial,
-            latest_waves: [(Vec2::ZERO, -1.0, false); MAX_TAP_WAVES],
+            passing_waves: Vec::new(),
         }
     }
 
@@ -176,18 +202,21 @@ impl Simulation {
             self.pond.on_tap(sim_time_f64);
             match cmd {
                 SimCommand::Roll { tap_world_dir } => {
-                    let fb = self.die.roll(tap_world_dir);
-                    events.push(SimEvent::Toss(fb));
+                    let launch = self.die.roll(tap_world_dir);
+                    self.surface.splash(splash_on_skin(launch.splash));
+                    events.push(SimEvent::Toss(launch.feedback));
                 }
                 SimCommand::TapDie {
                     world_point,
                     world_normal,
                 } => {
-                    let fb = self.die.tap_die(world_point, world_normal);
-                    events.push(SimEvent::Toss(fb));
+                    let launch = self.die.tap_die(world_point, world_normal);
+                    self.surface.splash(splash_on_skin(launch.splash));
+                    events.push(SimEvent::Toss(launch.feedback));
                 }
                 SimCommand::TapWaterSkin { world_xz } => {
-                    self.die.tap_water_skin(world_xz);
+                    self.surface.tap(world_xz);
+                    self.die.add_impact_jolt(TAP_JOLT);
                     events.push(SimEvent::WaterSkinTap {
                         depth_norm: depth_norm(world_xz),
                     });
@@ -206,8 +235,25 @@ impl Simulation {
             under_nudge_lift: self.pond.under_nudge_lift(),
             under_nudge_tilt: self.pond.under_nudge_tilt(),
         };
-        let die_out = self.die.step_fixed(PHYSICS_DT, env);
-        self.latest_waves = die_out.active_waves;
+        let strikes: Vec<WaveStrike> = self
+            .surface
+            .step(
+                PHYSICS_DT,
+                Footprint {
+                    center_xz: die_xz,
+                    radius: DIE_FOOTPRINT_RADIUS,
+                },
+            )
+            .into_iter()
+            .map(|arrival| WaveStrike {
+                origin_xz: arrival.origin_xz,
+                strength: arrival.strength,
+            })
+            .collect();
+        let die_out = self.die.step_fixed(PHYSICS_DT, env, &strikes);
+        for splash in die_out.splashes {
+            self.surface.splash(splash_on_skin(splash));
+        }
 
         for toss in die_out.wave_tosses {
             events.push(SimEvent::Toss(toss));
@@ -249,18 +295,26 @@ impl Simulation {
 
         // 4. 60 Hz continuous pond kinematics & timers pass.
         if tick.runs_kinematics() {
+            self.passing_waves.clear();
+            self.passing_waves
+                .extend(self.surface.wave_fronts().iter().map(|front| PassingWave {
+                    origin_xz: front.origin_xz,
+                    age: front.age,
+                    speed: front.speed,
+                }));
             let w_evs = self.pond.step_kinematics(
                 KINEMATICS_DT,
                 self.floater(),
                 sim_time_f32,
-                &self.latest_waves,
+                &self.passing_waves,
             );
             for wev in w_evs {
                 events.push(SimEvent::Pond(wev));
             }
         }
 
-        self.curr_snapshot = SimSnapshot::capture(tick, &self.die, self.portal, &self.pond);
+        self.curr_snapshot =
+            SimSnapshot::capture(tick, &self.die, &self.surface, self.portal, &self.pond);
         events
     }
 

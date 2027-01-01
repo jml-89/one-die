@@ -31,6 +31,6 @@ pub use entities::{
     MAX_POND_RIPPLES, MAX_RELICS, POND_BED_Y, POND_CALL_MAX_AGE, POND_CALL_SPEED, RAIN_DURATION,
 };
 pub use events::PondEvent;
-pub use rite::{Floater, Rite, RiteCall};
+pub use rite::{Floater, PassingWave, Rite, RiteCall};
 pub use snapshot::{CreatureSnapshot, HabitatSnapshot, PondSnapshot};
 pub use state::PondState;

@@ -503,8 +503,8 @@ impl SceneExtractor {
         // Surface ink ripples.
         let mut ripples = [InkRippleFrame::default(); RENDER_MAX_RIPPLES];
         for i in 0..RENDER_MAX_RIPPLES {
-            let r_curr = curr.die.ripples[i];
-            let r_prev = prev.die.ripples[i];
+            let r_curr = curr.surface.ripples[i];
+            let r_prev = prev.surface.ripples[i];
             let age = if r_curr.active {
                 if r_prev.active && r_curr.age >= r_prev.age {
                     lerp(r_prev.age, r_curr.age, a)
@@ -524,8 +524,8 @@ impl SceneExtractor {
         // Expanding water-skin tap waves.
         let mut tap_waves = [TapWaveFrame::default(); RENDER_MAX_TAP_WAVES];
         for i in 0..RENDER_MAX_TAP_WAVES {
-            let w_curr = curr.die.tap_waves[i];
-            let w_prev = prev.die.tap_waves[i];
+            let w_curr = curr.surface.tap_waves[i];
+            let w_prev = prev.surface.tap_waves[i];
             let age = if w_curr.active {
                 if w_prev.active && w_curr.age >= w_prev.age {
                     lerp(w_prev.age, w_curr.age, a)

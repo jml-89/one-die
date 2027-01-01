@@ -1,6 +1,7 @@
 //! Simulation façade for `one-die`: the single entry point to the deterministic domain.
 //!
-//! [`Simulation`] owns the die and pond contexts and is the only place they meet. Adapters
+//! [`Simulation`] owns the die, water-skin, and pond contexts and is the only place they meet;
+//! the portal rule that relates a settled die face to a pond rite lives here too. Adapters
 //! talk to the domain exclusively through this crate: [`SimCommand`]s in, [`SimEvent`]s and
 //! double-buffered [`SimSnapshot`]s out. Everything re-exported below is the published
 //! language of the domain; the live state of each context stays private to its own crate.
@@ -17,10 +18,9 @@ pub use one_die_kernel::time::{FixedStepDriver, RenderAlpha, SimTick};
 // Canonical die geometry needed for picking.
 pub use one_die_kernel::DIE_HALF_SIZE;
 // Die context: snapshot + events.
-pub use one_die_die::{
-    DieSnapshot, ImpactEvent, InkRipple, SettleEvent, TapWave, TossFeedback, MAX_RIPPLES,
-    MAX_TAP_WAVES,
-};
+pub use one_die_die::{DieSnapshot, ImpactEvent, SettleEvent, TossFeedback};
+// Water-skin context: snapshot + the value records and limits it carries.
+pub use one_die_surface::{InkRipple, TapWave, WaterSkinSnapshot, MAX_RIPPLES, MAX_TAP_WAVES};
 // Pond context: snapshot + events + the value records the snapshot carries.
 pub use one_die_pond::{
     CreatureKind, CreatureMood, CreatureSnapshot, DeepDrifter, EnvProp, EnvPropKind, FloraKind,

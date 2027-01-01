@@ -61,6 +61,17 @@ pub struct Floater {
     pub speed: f32,
 }
 
+/// The crest of a wave travelling across the water-skin above the pond.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PassingWave {
+    /// Where on the water-skin the wave was launched from.
+    pub origin_xz: Vec2,
+    /// Seconds since launch.
+    pub age: f32,
+    /// Crest speed in world units per second; the crest radius is `age * speed`.
+    pub speed: f32,
+}
+
 impl Floater {
     /// Horizontal position of the floater on the water-skin.
     #[must_use]

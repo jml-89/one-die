@@ -3,17 +3,12 @@
 use glam::{Quat, Vec2, Vec3};
 use one_die_kernel::time::PHYSICS_SUBSTEPS;
 use one_die_kernel::{Rng, DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
-use one_die_terrain::{
-    attractor_flow, depth_norm, surface_height, surface_normal, TAP_WAVE_MAX_AGE, TAP_WAVE_SPEED,
-};
+use one_die_terrain::{attractor_flow, depth_norm, surface_height, surface_normal};
 
 use crate::types::{
-    DieStepOutcome, ImpactEvent, InkRipple, SettleEvent, TapWave, TossFeedback, WaterSkinEnv,
-    MAX_RIPPLES, MAX_TAP_WAVES,
+    DieStepOutcome, ImpactEvent, Launch, SettleEvent, Splash, TossFeedback, WaterSkinEnv,
+    WaveStrike,
 };
-
-/// Horizontal radius from the die's center where an approaching tap wave first strikes the edge.
-const DIE_FOOTPRINT_RADIUS: f32 = 0.42;
 
 const GRAVITY: f32 = -24.0;
 const INV_MASS: f32 = 1.0;
@@ -41,10 +36,6 @@ pub struct DiePhysics {
     pub(crate) settle_pulse: f32,
     /// Last significant horizontal heading of the die, used to orient directional pond effects.
     pub(crate) last_travel_dir: Vec2,
-    pub(crate) ripples: [InkRipple; MAX_RIPPLES],
-    pub(crate) ripple_cursor: usize,
-    pub(crate) tap_waves: [TapWave; MAX_TAP_WAVES],
-    pub(crate) tap_wave_cursor: usize,
     pub(crate) rng: Rng,
 }
 
@@ -90,23 +81,19 @@ impl DiePhysics {
             impact_jolt: 0.0,
             settle_pulse: 0.0,
             last_travel_dir: Vec2::new(1.0, 0.0),
-            ripples: [InkRipple::default(); MAX_RIPPLES],
-            ripple_cursor: 0,
-            tap_waves: [TapWave::default(); MAX_TAP_WAVES],
-            tap_wave_cursor: 0,
             rng,
         }
     }
 
     /// Launches the die with an energetic, unpredictable 3D tumble (used for keyboard Space/Enter).
     /// `tap_world_dir` optionally nudges the horizontal throw direction away from where the user tapped.
-    pub fn roll(&mut self, tap_world_dir: Option<Vec2>) -> TossFeedback {
+    pub fn roll(&mut self, tap_world_dir: Option<Vec2>) -> Launch {
         self.roll_count += 1;
         self.is_resting = false;
         self.rest_timer = 0.0;
         self.settle_pulse = 0.0;
 
-        self.spawn_ripple(Vec2::new(self.position.x, self.position.z), 0.45);
+        let splash = self.make_splash(Vec2::new(self.position.x, self.position.z), 0.45);
         self.impact_jolt = (self.impact_jolt + 0.35).min(1.0);
 
         let vy = self.rng.range(7.4, 9.6);
@@ -129,9 +116,12 @@ impl DiePhysics {
         let spin_speed = self.rng.range(12.5, 20.5);
         self.angular_velocity = spin_axis * spin_speed;
 
-        TossFeedback {
-            intensity: 0.72,
-            spininess: 0.5,
+        Launch {
+            feedback: TossFeedback {
+                intensity: 0.72,
+                spininess: 0.5,
+            },
+            splash,
         }
     }
 
@@ -140,7 +130,7 @@ impl DiePhysics {
         clippy::too_many_lines,
         reason = "hit-zone impulse decomposition across top-face and side-face branches"
     )]
-    pub fn tap_die(&mut self, world_point: Vec3, world_normal: Vec3) -> TossFeedback {
+    pub fn tap_die(&mut self, world_point: Vec3, world_normal: Vec3) -> Launch {
         let was_resting = self.is_resting;
         self.roll_count += 1;
         self.is_resting = false;
@@ -250,27 +240,16 @@ impl DiePhysics {
         }
 
         let stamp_xz = Vec2::new(self.position.x + r.x * 0.35, self.position.z + r.z * 0.35);
-        self.spawn_ripple(stamp_xz, 0.38 + intensity * 0.35);
+        let splash = self.make_splash(stamp_xz, 0.38 + intensity * 0.35);
         self.impact_jolt = (self.impact_jolt + 0.28 + intensity * 0.24).min(1.0);
 
-        TossFeedback {
-            intensity,
-            spininess,
+        Launch {
+            feedback: TossFeedback {
+                intensity,
+                spininess,
+            },
+            splash,
         }
-    }
-
-    /// Spawns an expanding ink wave on the water-skin at `world_xz`.
-    /// The wave propagates outward at `TAP_WAVE_SPEED` and rolls the die upon arrival.
-    pub fn tap_water_skin(&mut self, world_xz: Vec2) {
-        self.tap_waves[self.tap_wave_cursor] = TapWave {
-            origin_xz: world_xz,
-            age: 0.0,
-            strength: 1.0,
-            hit_die: false,
-            active: true,
-        };
-        self.tap_wave_cursor = (self.tap_wave_cursor + 1) % MAX_TAP_WAVES;
-        self.impact_jolt = (self.impact_jolt + 0.06).min(1.0);
     }
 
     /// Adds a momentary impact jolt (for example when a settled portal face resonates).
@@ -279,7 +258,11 @@ impl DiePhysics {
     }
 
     /// Applies the physical crest of an arriving tap wave to the die.
-    fn apply_tap_wave(&mut self, origin_xz: Vec2, strength: f32) -> TossFeedback {
+    fn apply_wave_strike(&mut self, strike: WaveStrike) -> (TossFeedback, Splash) {
+        let WaveStrike {
+            origin_xz,
+            strength,
+        } = strike;
         let was_resting = self.is_resting;
         self.roll_count += 1;
         self.is_resting = false;
@@ -345,65 +328,38 @@ impl DiePhysics {
         }
 
         let strike_xz = die_xz - away * 0.30;
-        self.spawn_ripple(strike_xz, (0.35 + power * 0.45).clamp(0.25, 0.95));
+        let splash = self.make_splash(strike_xz, (0.35 + power * 0.45).clamp(0.25, 0.95));
         self.impact_jolt = (self.impact_jolt + 0.22 + power * 0.30).min(1.0);
 
-        TossFeedback {
-            intensity: (power * 0.82).clamp(0.30, 1.0),
-            spininess: (0.30 + power * 0.28).clamp(0.2, 0.85),
-        }
+        (
+            TossFeedback {
+                intensity: (power * 0.82).clamp(0.30, 1.0),
+                spininess: (0.30 + power * 0.28).clamp(0.2, 0.85),
+            },
+            splash,
+        )
     }
 
     /// Advances rigid-body physics by one deterministic fixed timestep `dt` (typically [`one_die_kernel::time::PHYSICS_DT`])
-    /// using fixed [`PHYSICS_SUBSTEPS`] (`360 Hz` internal solver) against `env`.
+    /// using fixed [`PHYSICS_SUBSTEPS`] (`360 Hz` internal solver) against `env`, after applying
+    /// any wave `strikes` arriving this step.
     #[expect(
         clippy::too_many_lines,
         reason = "fixed-substep Minkowski rounded-cube contact solver and settling step"
     )]
-    pub fn step_fixed(&mut self, dt: f32, env: WaterSkinEnv) -> DieStepOutcome {
+    pub fn step_fixed(
+        &mut self,
+        dt: f32,
+        env: WaterSkinEnv,
+        strikes: &[WaveStrike],
+    ) -> DieStepOutcome {
         let mut outcome = DieStepOutcome::default();
 
-        // Age existing surface impact ink ripples.
-        for r in &mut self.ripples {
-            if r.active {
-                r.age += dt;
-                if r.age > 3.2 {
-                    r.active = false;
-                }
-            }
-        }
-
-        // Advance traveling surface tap-waves and trigger wave-roll the instant a crest reaches the die.
-        let mut arrived_waves: [(Vec2, f32); MAX_TAP_WAVES] = [(Vec2::ZERO, 0.0); MAX_TAP_WAVES];
-        let mut arrived_count = 0usize;
-        let die_xz = Vec2::new(self.position.x, self.position.z);
-        let mut wave_snapshot = [(Vec2::ZERO, -1.0_f32, false); MAX_TAP_WAVES];
-
-        for (i, w) in self.tap_waves.iter_mut().enumerate() {
-            if !w.active {
-                continue;
-            }
-            w.age += dt;
-            wave_snapshot[i] = (w.origin_xz, w.age, true);
-            let radius = w.age * TAP_WAVE_SPEED;
-            if !w.hit_die {
-                let dist = die_xz.distance(w.origin_xz);
-                let trigger_r = (dist - DIE_FOOTPRINT_RADIUS).max(0.0);
-                if radius >= trigger_r {
-                    w.hit_die = true;
-                    arrived_waves[arrived_count] = (w.origin_xz, w.strength);
-                    arrived_count += 1;
-                }
-            }
-            if w.age > TAP_WAVE_MAX_AGE {
-                w.active = false;
-            }
-        }
-        outcome.active_waves = wave_snapshot;
-
-        for &(origin_xz, strength) in &arrived_waves[..arrived_count] {
-            let feedback = self.apply_tap_wave(origin_xz, strength);
+        // A wave crest arriving this step rolls the die before anything else moves.
+        for &strike in strikes {
+            let (feedback, splash) = self.apply_wave_strike(strike);
             outcome.wave_tosses.push(feedback);
+            outcome.splashes.push(splash);
         }
 
         // Decay visual jolt & settle pulse.
@@ -591,7 +547,8 @@ impl DiePhysics {
 
         if let Some(ev) = strongest_impact {
             self.impact_jolt = (self.impact_jolt + ev.intensity * 0.85).min(1.0);
-            self.spawn_ripple(Vec2::new(ev.position.x, ev.position.z), ev.intensity);
+            let splash = self.make_splash(Vec2::new(ev.position.x, ev.position.z), ev.intensity);
+            outcome.splashes.push(splash);
             outcome.impacts.push(ev);
         }
 
@@ -661,16 +618,15 @@ impl DiePhysics {
         }
     }
 
-    fn spawn_ripple(&mut self, pos_xz: Vec2, strength: f32) {
+    /// Describes the mark left on the water-skin at `pos_xz`, drawing its variation seed from
+    /// the die's RNG.
+    fn make_splash(&mut self, pos_xz: Vec2, strength: f32) -> Splash {
         let seed = self.rng.next_f32() * 100.0;
-        self.ripples[self.ripple_cursor] = InkRipple {
+        Splash {
             pos_xz,
-            age: 0.0,
-            strength: strength.clamp(0.15, 1.0),
+            strength,
             seed,
-            active: true,
-        };
-        self.ripple_cursor = (self.ripple_cursor + 1) % MAX_RIPPLES;
+        }
     }
 
     /// Returns the face value (`1..=6`) currently pointing most upward.

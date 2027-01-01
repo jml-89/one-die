@@ -4,15 +4,16 @@ Instructions for coding agents working in `one-die`.
 
 ## Overview
 
-`one-die` is a pure Rust/WebAssembly 3D WebGL2 application bundled with [Trunk](https://trunkrs.dev/). There is no TypeScript or hand-written JavaScript. The repository is a 13-crate Cargo workspace whose bounded contexts and Anti-Corruption Layers (ACLs) are declared in [`architecture.toml`](architecture.toml) and enforced in CI by `make arch`:
+`one-die` is a pure Rust/WebAssembly 3D WebGL2 application bundled with [Trunk](https://trunkrs.dev/). There is no TypeScript or hand-written JavaScript. The repository is a 14-crate Cargo workspace whose bounded contexts and Anti-Corruption Layers (ACLs) are declared in [`architecture.toml`](architecture.toml) and enforced in CI by `make arch`:
 
 | Layer | Crate | Owns | May depend on (workspace) |
 | --- | --- | --- | --- |
 | domain (shared kernel) | `one-die-kernel` | Multi-rate time kernel (`120 / 60 / 15 Hz`), seeded RNG, canonical die geometry | — |
 | domain (shared kernel) | `one-die-terrain` | Stateless pond medium: bed, basins, biomes, water-skin surface and flow | — |
-| domain (context) | `one-die-die` | Rigid-body die physics, toss/impact/settle, tap waves | kernel, terrain |
-| domain (context) | `one-die-pond` | Pond ecology and portal/mystery rules | kernel, terrain |
-| domain (façade) | `one-die-sim` | `Simulation`: commands in, events + snapshots out; the only die ↔ pond mediator | kernel, terrain, die, pond |
+| domain (context) | `one-die-die` | Rigid-body die physics, toss/impact/settle | kernel, terrain |
+| domain (context) | `one-die-surface` | The water-skin between die and pond: taps, travelling tap waves, ink ripples | — |
+| domain (context) | `one-die-pond` | Pond ecology, rites, relics and mystery | kernel, terrain |
+| domain (façade) | `one-die-sim` | `Simulation`: commands in, events + snapshots out; the only die ↔ surface ↔ pond mediator and owner of the portal rule (face → rite, resonance) | kernel, terrain, die, surface, pond |
 | presentation | `one-die-meshes` | Procedural CPU meshes behind the `MeshKind` catalog | kernel |
 | presentation | `one-die-view` | Camera, picking, tap → `SimCommand` (inbound ACL) | sim |
 | presentation | `one-die-scene` | Snapshot interpolation → `RenderFrame` (render ACL) | sim, view, meshes |
@@ -29,8 +30,8 @@ Everything above the adapters is pure Rust (no `web-sys`, `wasm-bindgen`, `js-sy
 `architecture.toml` is the source of truth and `scripts/check_arch.py` fails CI when the code drifts from it. Treat an edit to `architecture.toml` as an architecture change: make it deliberately, in its own commit, and say why in the PR.
 
 - **Dependencies are an exact allowlist.** Each crate's direct workspace and crates.io dependencies (dev-dependencies included) must match its `internal` / `external` lists exactly; new edges and stale allowances both fail.
-- **Contexts never reach into each other.** `one-die-die` and `one-die-pond` must not depend on one another; put cross-context rules in `one-die-sim`. Presentation crates see the domain only through `one-die-sim`; adapters never see the domain at all.
-- **Live state is private; snapshots and events are the published language.** `DiePhysics` and `PondState` fields are crate-private. Expose new data by adding it to `DieSnapshot` / `PondSnapshot` (or an event), not by making a field `pub`. Keep the `one-die-sim` façade narrow: re-export an item only when an adapter concretely needs it.
+- **Contexts never reach into each other.** `one-die-die`, `one-die-surface` and `one-die-pond` must not depend on one another; put cross-context rules in `one-die-sim`, and pass values between them as named types in each context's own vocabulary (a `WaveStrike` for the die, a `PassingWave` or `Rite` for the pond), never as bare tuples or die face numbers. Presentation crates see the domain only through `one-die-sim`; adapters never see the domain at all.
+- **Live state is private; snapshots and events are the published language.** `DiePhysics`, `WaterSkin` and `PondState` fields are crate-private. Expose new data by adding it to `DieSnapshot` / `WaterSkinSnapshot` / `PondSnapshot` (or an event), not by making a field `pub`. Keep the `one-die-sim` façade narrow: re-export an item only when an adapter concretely needs it.
 - **New meshes go through the catalog.** Add a `MeshKind` variant and its `build()` arm in `one-die-meshes`; backends upload `MeshKind::ALL` and must not name individual builders.
 - **No file over 800 lines.** `[limits]` caps every `crates/**/*.rs` file; split the module rather than adding a `[limits.legacy]` entry (legacy ceilings may only be lowered).
 - **Keep the kernel tiny.** `one-die-kernel` and `one-die-terrain` hold shared vocabulary and stateless math only; anything with behavior belongs in a context.
