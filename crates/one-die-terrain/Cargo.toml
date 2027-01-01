@@ -1,0 +1,13 @@
+[package]
+name = "one-die-terrain"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Stateless pond medium for one-die: bathymetry, basins, biomes, water-skin surface and flow."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+
+[lints]
+workspace = true

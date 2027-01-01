@@ -1,0 +1,17 @@
+[package]
+name = "one-die-pond"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Pond ecology and portal bounded context for one-die."
+repository.workspace = true
+
+[dependencies]
+glam = { workspace = true }
+one-die-terrain = { path = "../one-die-terrain" }
+
+[dev-dependencies]
+one-die-kernel = { path = "../one-die-kernel" }
+
+[lints]
+workspace = true

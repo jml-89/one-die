@@ -94,6 +94,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "one-die-die"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-kernel",
+ "one-die-terrain",
+]
+
+[[package]]
+name = "one-die-kernel"
+version = "0.1.0"
+dependencies = [
+ "glam",
+]
+
+[[package]]
+name = "one-die-pond"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-kernel",
+ "one-die-terrain",
+]
+
+[[package]]
 name = "one-die-presentation"
 version = "0.1.0"
 dependencies = [
@@ -113,6 +138,17 @@ dependencies = [
 
 [[package]]
 name = "one-die-sim"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "one-die-die",
+ "one-die-kernel",
+ "one-die-pond",
+ "one-die-terrain",
+]
+
+[[package]]
+name = "one-die-terrain"
 version = "0.1.0"
 dependencies = [
  "glam",

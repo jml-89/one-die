@@ -5,10 +5,10 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::die::TABLE_WAVE_SPEED;
-use crate::pond_field::{
+use one_die_terrain::{
     attractor_flow, basin_in_cell, bed_gradient, bed_y, biome_at, biome_at_with_basin, cell_coords,
     depth_norm, nearest_basin, region_hash, BiomeKind, SpiralBasin, BASIN_CELL_SIZE,
+    TABLE_WAVE_SPEED,
 };
 
 /// Nominal shallow pond floor depth constant (actual depth varies continuously via `pond_field::bed_y`).
@@ -175,7 +175,7 @@ pub enum MoteKind {
 
 /// Steering target computed at the 15 Hz AI behavior cadence and followed smoothly at 60 Hz kinematics.
 #[derive(Clone, Copy, Debug)]
-pub struct SteeringIntent {
+pub(crate) struct SteeringIntent {
     /// Desired unit horizontal travel direction in XZ.
     pub desired_dir: Vec2,
     /// Desired swimming speed in world units per second.
@@ -188,7 +188,7 @@ pub struct SteeringIntent {
 
 /// A living 3D creature natively dwelling in the mystery pond beneath the water-skin.
 #[derive(Clone, Copy, Debug)]
-pub struct PondCreature {
+pub(crate) struct PondCreature {
     pub id: u64,
     pub kind: CreatureKind,
     pub mood: CreatureMood,
@@ -237,7 +237,7 @@ pub struct PondCreature {
 impl PondCreature {
     /// Unit horizontal forward direction matching `Quat::from_rotation_y(self.heading) * Vec3::X`.
     #[must_use]
-    pub fn forward_xz(&self) -> Vec2 {
+    pub(crate) fn forward_xz(&self) -> Vec2 {
         Vec2::new(self.heading.cos(), -self.heading.sin())
     }
 
@@ -371,7 +371,7 @@ impl Default for FoodPellet {
 
 /// A native freshwater flora sanctuary: rooted aquatic plant + optional floating lotus lily pad & duckweed drift.
 #[derive(Clone, Copy, Debug)]
-pub struct PondHabitat {
+pub(crate) struct PondHabitat {
     pub pos_xz: Vec2,
     pub kelp_offset_xz: Vec2,
     pub cell: (i32, i32),
@@ -528,76 +528,76 @@ pub struct PondRipple {
 /// Complete autonomous mystery pond ecosystem beneath the water-skin, mediated by the Portal Die.
 #[derive(Clone, Debug)]
 pub struct WorldState {
-    pub creatures: Vec<PondCreature>,
-    pub pellets: [FoodPellet; MAX_PELLETS],
-    pellet_cursor: usize,
-    pub habitats: Vec<PondHabitat>,
-    pub env_props: Vec<EnvProp>,
-    pub relics: Vec<SunkenRelic>,
-    pub drifter: DeepDrifter,
-    pub bubbles: [PondBubble; MAX_BUBBLES],
-    bubble_cursor: usize,
-    pub motes: [WaterMote; MAX_MOTES],
-    pub pond_ripples: [PondRipple; MAX_POND_RIPPLES],
-    ripple_cursor: usize,
+    pub(crate) creatures: Vec<PondCreature>,
+    pub(crate) pellets: [FoodPellet; MAX_PELLETS],
+    pub(crate) pellet_cursor: usize,
+    pub(crate) habitats: Vec<PondHabitat>,
+    pub(crate) env_props: Vec<EnvProp>,
+    pub(crate) relics: Vec<SunkenRelic>,
+    pub(crate) drifter: DeepDrifter,
+    pub(crate) bubbles: [PondBubble; MAX_BUBBLES],
+    pub(crate) bubble_cursor: usize,
+    pub(crate) motes: [WaterMote; MAX_MOTES],
+    pub(crate) pond_ripples: [PondRipple; MAX_POND_RIPPLES],
+    pub(crate) ripple_cursor: usize,
     /// Last settled face (`1..=6`, or `0` before first roll) used to detect opposite-face harmony.
-    pub last_settled_face: u8,
+    pub(crate) last_settled_face: u8,
     /// Decaying 0..1 celebratory camera breath when Deep Bell rings, Mirror Window opens, or a Basin awakens.
-    pub camera_awe: f32,
+    pub(crate) camera_awe: f32,
     /// Decaying 0..1 excitement across the pond right after food is offered.
-    pub feeding_excitement: f32,
+    pub(crate) feeding_excitement: f32,
     /// Invisible water calmness (`0.0` agitated by frantic tapping .. `1.0` crystal-clear stillness).
-    pub calmness: f32,
+    pub(crate) calmness: f32,
     /// Continuous seconds the die has rested calmly without taps or bounces, coaxing slow
     /// cautious species (`Turtle`, `Koi`, `Lantern`, `Leviathan`) to gradually approach and nudge it.
-    pub die_still_time: f32,
+    pub(crate) die_still_time: f32,
     /// Nearest Spiral Basin weird attractor to the die.
-    pub active_basin: SpiralBasin,
+    pub(crate) active_basin: SpiralBasin,
     /// Smooth `0..1` stillness accumulation while the die rests inside `active_basin`'s Quiet Eye.
-    pub basin_eye_charge: f32,
+    pub(crate) basin_eye_charge: f32,
     /// Decaying `0..1` luminous bloom emitted when a Spiral Basin awakens.
-    pub basin_awakening_pulse: f32,
+    pub(crate) basin_awakening_pulse: f32,
     /// Cumulative `0..1` pond mystery resonance deepened by awakening relics and encountering the unseen.
-    pub mystery_resonance: f32,
+    pub(crate) mystery_resonance: f32,
     /// Total distinct Sunken Relics awakened during this session.
-    pub awakened_relic_count: u8,
+    pub(crate) awakened_relic_count: u8,
 
     // === PORTAL FIELD STATES (TRANSMITTED ACROSS THE WATER-SKIN BY FACES 2..5 & OPPOSITE HARMONY) ===
-    pub current_center_xz: Vec2,
-    pub current_dir: Vec2,
-    pub current_strength: f32,
-    pub rain_center_xz: Vec2,
-    pub rain_timer: f32,
-    rain_drop_accum: f32,
-    pub hearth_center_xz: Vec2,
-    pub hearth_glow: f32,
-    hearth_bubble_accum: f32,
-    pub clarity_center_xz: Vec2,
-    pub clarity_window: f32,
-    pub resonance_pulse: f32,
+    pub(crate) current_center_xz: Vec2,
+    pub(crate) current_dir: Vec2,
+    pub(crate) current_strength: f32,
+    pub(crate) rain_center_xz: Vec2,
+    pub(crate) rain_timer: f32,
+    pub(crate) rain_drop_accum: f32,
+    pub(crate) hearth_center_xz: Vec2,
+    pub(crate) hearth_glow: f32,
+    pub(crate) hearth_bubble_accum: f32,
+    pub(crate) clarity_center_xz: Vec2,
+    pub(crate) clarity_window: f32,
+    pub(crate) resonance_pulse: f32,
 
     // === TWO-WAY PORTAL PUSHBACK (CREATURES BRUSHING THE UNDERSIDE OF THE RESTING DIE) ===
-    under_nudge_y: f32,
-    under_nudge_vel_y: f32,
-    under_nudge_tilt: Vec2,
-    under_nudge_tilt_vel: Vec2,
-    under_nudge_audio_cooldown: f32,
+    pub(crate) under_nudge_y: f32,
+    pub(crate) under_nudge_vel_y: f32,
+    pub(crate) under_nudge_tilt: Vec2,
+    pub(crate) under_nudge_tilt_vel: Vec2,
+    pub(crate) under_nudge_audio_cooldown: f32,
 
     /// Total settled rolls that have resonated through the portal.
-    pub total_creations: u64,
-    next_creature_id: u64,
-    last_tap_time_sec: f64,
-    basin_bubble_timer: f32,
-    relic_bubble_timer: f32,
-    awakened_basins: Vec<u64>,
-    awakened_relics: Vec<u64>,
-    populated_cells: Vec<(i32, i32)>,
-    prng_state: u64,
-    eat_audio_cooldown: f32,
-    startle_audio_cooldown: f32,
+    pub(crate) total_creations: u64,
+    pub(crate) next_creature_id: u64,
+    pub(crate) last_tap_time_sec: f64,
+    pub(crate) basin_bubble_timer: f32,
+    pub(crate) relic_bubble_timer: f32,
+    pub(crate) awakened_basins: Vec<u64>,
+    pub(crate) awakened_relics: Vec<u64>,
+    pub(crate) populated_cells: Vec<(i32, i32)>,
+    pub(crate) prng_state: u64,
+    pub(crate) eat_audio_cooldown: f32,
+    pub(crate) startle_audio_cooldown: f32,
     /// Marks that an immediate discrete event (impact/settle) mutated creature moods and merits
     /// a fresh steering evaluation on the next tick.
-    behavior_dirty: bool,
+    pub(crate) behavior_dirty: bool,
 }
 
 impl WorldState {
@@ -679,6 +679,12 @@ impl WorldState {
         let dirty = self.behavior_dirty;
         self.behavior_dirty = false;
         dirty
+    }
+
+    /// Invisible water calmness (`0.0` agitated .. `1.0` crystal-clear stillness).
+    #[must_use]
+    pub const fn calmness(&self) -> f32 {
+        self.calmness
     }
 
     /// Vertical meniscus lift imparted to the resting die by creatures brushing beneath the water-skin.
@@ -4280,7 +4286,7 @@ fn wrap_angle(a: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::{KINEMATICS_DT, PHYSICS_DT};
+    use one_die_kernel::time::{KINEMATICS_DT, PHYSICS_DT};
 
     fn step_world_60hz(
         world: &mut WorldState,

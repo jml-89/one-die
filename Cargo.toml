@@ -1,5 +1,9 @@
 [workspace]
 members = [
+    "crates/one-die-kernel",
+    "crates/one-die-terrain",
+    "crates/one-die-die",
+    "crates/one-die-pond",
     "crates/one-die-sim",
     "crates/one-die-presentation",
     "crates/one-die-render-webgl",
@@ -7,6 +11,10 @@ members = [
     "crates/one-die-web",
 ]
 default-members = [
+    "crates/one-die-kernel",
+    "crates/one-die-terrain",
+    "crates/one-die-die",
+    "crates/one-die-pond",
     "crates/one-die-sim",
     "crates/one-die-presentation",
 ]
