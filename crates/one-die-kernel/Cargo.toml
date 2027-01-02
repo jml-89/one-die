@@ -3,7 +3,7 @@ name = "one-die-kernel"
 version.workspace = true
 edition.workspace = true
 publish = false
-description = "Shared kernel for one-die: multi-rate time, deterministic RNG, canonical die geometry."
+description = "Shared kernel for one-die: multi-rate time and deterministic RNG."
 repository.workspace = true
 
 [lib]
@@ -11,7 +11,6 @@ repository.workspace = true
 test = false
 
 [dependencies]
-glam = { workspace = true }
 num-traits = { workspace = true }
 
 [lints]

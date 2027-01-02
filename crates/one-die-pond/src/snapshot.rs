@@ -130,40 +130,42 @@ impl PondState {
         let pond = self;
         PondSnapshot {
             creatures: pond
+                .shoal
                 .creatures
                 .iter()
                 .map(CreatureSnapshot::capture)
                 .collect(),
-            pellets: pond.pellets,
+            pellets: pond.larder.pellets,
             habitats: pond
+                .flora
                 .habitats
                 .iter()
                 .map(|h| HabitatSnapshot::capture(h, pond))
                 .collect(),
-            env_props: pond.env_props.clone(),
-            relics: pond.relics.clone(),
+            env_props: pond.flora.env_props.clone(),
+            relics: pond.reliquary.relics.clone(),
             drifter: pond.drifter,
-            bubbles: pond.bubbles,
-            motes: pond.motes,
-            pond_ripples: pond.pond_ripples,
-            awe: pond.awe,
-            feeding_excitement: pond.feeding_excitement,
-            calmness: pond.calmness,
-            active_basin: pond.active_basin,
-            basin_eye_charge: pond.basin_eye_charge,
-            basin_awakening_pulse: pond.basin_awakening_pulse,
-            mystery_resonance: pond.mystery_resonance,
-            awakened_relic_count: pond.awakened_relic_count,
-            current_center_xz: pond.current_center_xz,
-            current_dir: pond.current_dir,
-            current_strength: pond.current_strength,
-            rain_center_xz: pond.rain_center_xz,
-            rain_timer: pond.rain_timer,
-            hearth_center_xz: pond.hearth_center_xz,
-            hearth_glow: pond.hearth_glow,
-            clarity_center_xz: pond.clarity_center_xz,
-            clarity_window: pond.clarity_window,
-            resonance_pulse: pond.resonance_pulse,
+            bubbles: pond.bubbles.slots,
+            motes: pond.motes.slots,
+            pond_ripples: pond.ripples.slots,
+            awe: pond.mood.awe,
+            feeding_excitement: pond.mood.feeding_excitement,
+            calmness: pond.mood.calmness,
+            active_basin: pond.eye.basin,
+            basin_eye_charge: pond.eye.charge,
+            basin_awakening_pulse: pond.eye.awakening_pulse,
+            mystery_resonance: pond.mood.mystery_resonance,
+            awakened_relic_count: pond.reliquary.awakened_count,
+            current_center_xz: pond.fields.current_center_xz,
+            current_dir: pond.fields.current_dir,
+            current_strength: pond.fields.current_strength,
+            rain_center_xz: pond.fields.rain_center_xz,
+            rain_timer: pond.fields.rain_timer,
+            hearth_center_xz: pond.fields.hearth_center_xz,
+            hearth_glow: pond.fields.hearth_glow,
+            clarity_center_xz: pond.fields.clarity_center_xz,
+            clarity_window: pond.fields.clarity_window,
+            resonance_pulse: pond.fields.resonance_pulse,
             local_richness_at_floater: pond.local_richness(floater_xz),
             total_creations: pond.total_creations,
         }

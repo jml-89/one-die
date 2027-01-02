@@ -47,17 +47,9 @@ pub const one_die_kernel::time::PHYSICS_DT: f32
 pub const one_die_kernel::time::PHYSICS_DT_F64: f64
 pub const one_die_kernel::time::PHYSICS_HZ: u32
 pub const one_die_kernel::time::PHYSICS_SUBSTEPS: usize
-pub struct one_die_kernel::FaceSpec
-pub one_die_kernel::FaceSpec::normal: glam::f32::vec3::Vec3
-pub one_die_kernel::FaceSpec::right: glam::f32::vec3::Vec3
-pub one_die_kernel::FaceSpec::up: glam::f32::vec3::Vec3
-pub one_die_kernel::FaceSpec::value: u8
 pub struct one_die_kernel::Rng
 impl one_die_kernel::Rng
 pub const fn one_die_kernel::Rng::from_seed(u64) -> Self
 pub const fn one_die_kernel::Rng::next_f32(self) -> (f32, Self)
 pub const fn one_die_kernel::Rng::next_u64(self) -> (u64, Self)
 pub const fn one_die_kernel::Rng::range(self, f32, f32) -> (f32, Self)
-pub const one_die_kernel::DIE_BEVEL_RADIUS: f32
-pub const one_die_kernel::DIE_HALF_SIZE: f32
-pub const one_die_kernel::FACES: [one_die_kernel::FaceSpec; 6]

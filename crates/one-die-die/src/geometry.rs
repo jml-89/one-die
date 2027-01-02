@@ -1,4 +1,5 @@
-//! Canonical die geometry shared by rigid-body face detection and mesh builders.
+//! Canonical die geometry: the one statement of the die's size and face layout, read by its
+//! own face detection and, through the simulation façade, by picking and mesh authoring.
 
 use glam::Vec3;
 

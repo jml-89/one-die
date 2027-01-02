@@ -14,7 +14,6 @@ test = false
 glam = { workspace = true }
 num-traits = { workspace = true }
 one-die-kernel = { path = "../one-die-kernel" }
-one-die-terrain = { path = "../one-die-terrain" }
 
 [lints]
 workspace = true

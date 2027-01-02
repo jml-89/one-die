@@ -13,21 +13,21 @@
 # --- Shared kernel -------------------------------------------------------------------------
 [crates.one-die-kernel]
 layer = "domain"
-summary = "Multi-rate time kernel, deterministic RNG, canonical die geometry."
+summary = "Multi-rate time kernel and deterministic RNG."
 internal = []
-external = ["glam", "num-traits"]
+external = ["num-traits"]
 
 [crates.one-die-terrain]
 layer = "domain"
-summary = "Stateless pond medium: bed, basins, biomes, water-skin surface and flow fields."
+summary = "Stateless pond medium: bed, basins, biomes and the flow the basins stir."
 internal = []
 external = ["glam", "num-traits"]
 
 # --- Bounded contexts (never depend on each other) -----------------------------------------
 [crates.one-die-die]
 layer = "domain"
-summary = "Rigid-body die physics, faces, toss/impact/settle."
-internal = ["one-die-kernel", "one-die-terrain"]
+summary = "Rigid-body die physics, faces, toss/impact/settle, on a footing it only asks for."
+internal = ["one-die-kernel"]
 external = ["glam", "num-traits"]
 
 [crates.one-die-pond]
@@ -38,9 +38,9 @@ external = ["glam", "num-traits"]
 
 [crates.one-die-surface]
 layer = "domain"
-summary = "Water-skin between die and pond: taps, travelling tap waves, ink ripples."
+summary = "Water-skin between die and pond: its swell, taps, travelling tap waves, ink ripples."
 internal = []
-external = ["glam"]
+external = ["glam", "num-traits"]
 
 # --- Mediator: the only crates allowed to relate die <-> surface <-> pond ---------------------
 [crates.one-die-sim-core]
@@ -60,7 +60,7 @@ external = ["glam"] # dev-dependency only: tests construct commands carrying vec
 [crates.one-die-meshes]
 layer = "presentation"
 summary = "Procedural CPU mesh authoring and the mesh catalog."
-internal = ["one-die-kernel"]
+internal = ["one-die-sim"]
 external = ["glam"]
 
 [crates.one-die-view]
@@ -149,11 +149,71 @@ crates = [
 no_std_target = "thumbv6m-none-eabi"
 external_closure = ["glam", "libm", "num-traits", "autocfg"]
 
+# What kind of thing each functional-core crate is, and so what it may depend on:
+#
+# - `vocabulary`: values and stateless functions with no behaviour of their own. Visible to
+#   every other kind; depends only on other vocabulary.
+# - `domain`: a bounded context. It depends only on vocabulary, never on another domain. What it
+#   needs from the rest of the world it states itself, as a value or a trait in its own words
+#   (the die's `Footing`, the water-skin's `StillEye`, the pond's `Floater`).
+# - `mediator`: the only kind that may see two domains. It fills one domain's stated need with
+#   what another provides.
+[fp.kinds]
+vocabulary = ["one-die-kernel", "one-die-terrain"]
+domain = ["one-die-die", "one-die-surface", "one-die-pond"]
+mediator = ["one-die-sim-core"]
+
 # Crate-private helpers that still take `&mut`, counted per crate. They cannot be reached from
 # outside the crate, so the public API stays pure, but each is a function that cannot be tested
 # as value in, value out. Ratchet: lower or delete, never raise.
 [fp.legacy_private_mut]
-"one-die-pond" = 20
+"one-die-pond" = 14
+
+# The same three kinds, applied to the modules inside each functional-core crate. Cargo only
+# draws boundaries between crates; `scripts/check_arch.py` draws these.
+#
+# - `vocabulary` modules hold the crate's shared words. They may name only each other.
+# - `bounded` modules are the crate's quantized parts. A bounded module may name vocabulary
+#   modules and its own submodules, and nothing else in the crate: not a sibling, and not a
+#   sibling's item re-exported from the crate root. What it needs from a sibling it asks for as
+#   a value, closure or trait.
+# - `mediator` modules compose the bounded ones and may name anything.
+#
+# Every module directly under `src/` must be listed. Melting two bounded modules together is
+# easy (make one a submodule of the other); the list exists so that never happens by accident.
+[modules.one-die-kernel]
+vocabulary = ["rng", "time"]
+
+[modules.one-die-die]
+vocabulary = ["geometry", "types"]
+bounded = ["physics"]
+mediator = ["snapshot"]
+
+[modules.one-die-surface]
+vocabulary = ["types"]
+bounded = ["skin", "swell"]
+
+[modules.one-die-pond]
+vocabulary = ["chance", "entities", "events", "math", "rite", "waters"]
+bounded = [
+    "bubbles",
+    "drifter",
+    "eye",
+    "fields",
+    "flora",
+    "larder",
+    "mood",
+    "motes",
+    "nudge",
+    "reliquary",
+    "ripples",
+    "shoal",
+]
+mediator = ["behavior", "kinematics", "population", "rites", "snapshot", "state", "tick"]
+
+[modules.one-die-sim-core]
+bounded = ["portal", "waters"]
+mediator = ["language", "world"]
 
 [limits]
 # Hard ceiling for any `crates/**/*.rs` file (tests included).

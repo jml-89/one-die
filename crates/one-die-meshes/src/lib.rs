@@ -4,8 +4,8 @@
 //! [`MeshKind::build`], and index uploaded buffers by [`MeshKind::index`]. Individual builders
 //! stay private so adding an asset is a one-crate change that no backend can forget.
 //!
-//! This crate knows nothing about the simulation beyond the canonical die geometry in
-//! `one-die-kernel`.
+//! This crate knows nothing about the simulation beyond the canonical die geometry that
+//! `one-die-sim` publishes.
 
 mod builder;
 mod catalog;

@@ -1,16 +1,43 @@
 //! The die as a value: every test builds a die, applies pure operations, and reads the result.
 
 use glam::{Vec2, Vec3};
-use one_die_die::{DiePhysics, DieStepOutcome, WaterSkinEnv, WaveStrike};
+use one_die_die::{
+    Current, DiePhysics, DieStepOutcome, Footing, WaterSkinEnv, WaveStrike, DIE_HALF_SIZE,
+};
 use one_die_kernel::time::PHYSICS_DT;
-use one_die_kernel::DIE_HALF_SIZE;
 
-/// The calm default water-skin at physics tick `tick`.
-fn env_at(tick: u64) -> WaterSkinEnv {
-    WaterSkinEnv {
-        sim_time_sec: (tick as f32) * PHYSICS_DT,
-        ..WaterSkinEnv::default()
+/// The simplest thing a die can stand on: a firm, level, currentless table at height zero.
+///
+/// The die asks only for a [`Footing`], so its physics is tested here without a pond.
+struct Table;
+
+impl Footing for Table {
+    fn height(&self, _xz: Vec2) -> f32 {
+        0.0
     }
+
+    fn normal(&self, _xz: Vec2) -> Vec3 {
+        Vec3::Y
+    }
+
+    fn softness(&self, _xz: Vec2) -> f32 {
+        0.0
+    }
+
+    fn current(&self, _xz: Vec2) -> Current {
+        Current {
+            flow_xz: Vec2::ZERO,
+            whirl_center: Vec2::ZERO,
+            whirl_spin: 1.0,
+            rim_push: 0.0,
+            in_eye: 0.0,
+        }
+    }
+}
+
+/// Steps `die` once on the [`Table`] with the calm default couplings.
+fn step_on_table(die: DiePhysics, strikes: &[WaveStrike]) -> (DiePhysics, DieStepOutcome) {
+    die.step_fixed(PHYSICS_DT, WaterSkinEnv::default(), &Table, strikes)
 }
 
 /// Steps `die` from `first_tick` until it rests (or `max_ticks` pass), checking `each` step.
@@ -23,7 +50,7 @@ fn run_until_rest(
     let mut die = die;
     let mut tick = first_tick;
     while tick < first_tick + max_ticks {
-        let (next, outcome) = die.step_fixed(PHYSICS_DT, env_at(tick), &[]);
+        let (next, outcome) = step_on_table(die, &[]);
         each(&next, &outcome);
         die = next;
         tick += 1;
@@ -50,8 +77,8 @@ fn the_same_die_and_inputs_always_give_the_same_result() {
     assert_eq!(rolled_a, rolled_b);
     assert_eq!(launch_a, launch_b);
 
-    let (stepped_a, _) = rolled_a.step_fixed(PHYSICS_DT, env_at(1), &[]);
-    let (stepped_b, _) = rolled_b.step_fixed(PHYSICS_DT, env_at(1), &[]);
+    let (stepped_a, _) = step_on_table(rolled_a, &[]);
+    let (stepped_b, _) = step_on_table(rolled_b, &[]);
     assert_eq!(stepped_a, stepped_b);
 }
 
@@ -127,7 +154,7 @@ fn wave_strike_rolls_resting_die_away_from_its_origin() {
         origin_xz: Vec2::new(-2.0, 0.0),
         strength: 1.0,
     };
-    let (die, outcome) = die.step_fixed(PHYSICS_DT, env_at(1), &[strike]);
+    let (die, outcome) = step_on_table(die, &[strike]);
     assert_eq!(
         outcome.wave_tosses.len(),
         1,
@@ -154,7 +181,7 @@ fn a_die_can_be_written_down_as_a_literal() {
         is_resting: false,
         ..DiePhysics::with_seed(1)
     };
-    let (fallen, outcome) = airborne.step_fixed(PHYSICS_DT, env_at(1), &[]);
+    let (fallen, outcome) = step_on_table(airborne, &[]);
     assert!(
         fallen.velocity.y < 0.0,
         "gravity acts on a die left in the air"

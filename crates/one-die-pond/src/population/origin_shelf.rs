@@ -34,7 +34,8 @@ impl PondState {
         }
 
         let (_cx, _cz) = cell;
-        self.spawn_native_creature(
+        self.shoal.spawn_native(
+            &mut self.rng,
             CreatureKind::Koi,
             Vec3::new(-1.35, -0.88, 0.72),
             Vec2::new(-0.8, 0.4),
@@ -43,7 +44,8 @@ impl PondState {
             0.96,
             1.0,
         );
-        self.spawn_native_creature(
+        self.shoal.spawn_native(
+            &mut self.rng,
             CreatureKind::Koi,
             Vec3::new(1.95, -0.96, 1.35),
             Vec2::new(1.2, 0.8),
@@ -52,7 +54,8 @@ impl PondState {
             1.04,
             1.0,
         );
-        self.spawn_native_creature(
+        self.shoal.spawn_native(
+            &mut self.rng,
             CreatureKind::Koi,
             Vec3::new(4.95, -1.12, -4.45),
             Vec2::new(5.2, -4.8),
@@ -68,7 +71,8 @@ impl PondState {
             (0.88, -0.68, -1.15, 2.25, 1.16),
             (1.72, -0.78, -0.96, 2.55, 1.08),
         ] {
-            self.spawn_native_creature(
+            self.shoal.spawn_native(
+                &mut self.rng,
                 CreatureKind::Minnow,
                 Vec3::new(mx, my, mz),
                 Vec2::new(1.2, -0.9),
@@ -79,7 +83,8 @@ impl PondState {
             );
         }
 
-        self.spawn_native_creature(
+        self.shoal.spawn_native(
+            &mut self.rng,
             CreatureKind::Turtle,
             Vec3::new(3.65, -0.92, -2.85),
             Vec2::new(4.0, -3.2),
@@ -88,7 +93,8 @@ impl PondState {
             0.98,
             1.0,
         );
-        self.spawn_native_creature(
+        self.shoal.spawn_native(
+            &mut self.rng,
             CreatureKind::Turtle,
             Vec3::new(basin.center.x - 1.35, -1.15, basin.center.y + 1.10),
             basin.center,
@@ -114,7 +120,8 @@ impl PondState {
                 1.08,
             ),
         ] {
-            self.spawn_native_creature(
+            self.shoal.spawn_native(
+                &mut self.rng,
                 CreatureKind::Lantern,
                 Vec3::new(lx, ly, lz),
                 Vec2::new(hx, hz),
@@ -126,7 +133,8 @@ impl PondState {
         }
 
         let deep_y = (bed_y(basin.center) + 1.45).clamp(-6.8, -3.4);
-        self.spawn_native_creature(
+        self.shoal.spawn_native(
+            &mut self.rng,
             CreatureKind::Leviathan,
             Vec3::new(basin.center.x + 0.85, deep_y, basin.center.y - 0.55),
             basin.center,
@@ -213,7 +221,7 @@ impl PondState {
         ];
         for prop in initial_props {
             let p_xz = Vec2::new(prop.pos.0, prop.pos.1);
-            self.push_env_prop_capped(
+            self.flora.push_env_prop_capped(
                 EnvProp {
                     pos_xz: p_xz,
                     cell,
@@ -551,7 +559,7 @@ impl PondState {
         ];
         for seed in initial_flora {
             let pos_xz = Vec2::new(seed.pos.0, seed.pos.1);
-            self.push_habitat_capped(
+            self.flora.push_habitat_capped(
                 PondHabitat {
                     pos_xz,
                     kelp_offset_xz: Vec2::new(seed.kelp_off.0, seed.kelp_off.1),
@@ -602,8 +610,8 @@ impl PondState {
             (0u32..).zip(initial_relics.iter())
         {
             let id = Self::relic_id(cell, idx);
-            let awakened = self.awakened_relics.contains(&id);
-            self.push_relic_capped(
+            let awakened = self.reliquary.awakened_ids.contains(&id);
+            self.reliquary.push_capped(
                 SunkenRelic {
                     id,
                     pos_xz: Vec2::new(rx, rz),

@@ -17,6 +17,7 @@ extern crate alloc;
 
 mod language;
 mod portal;
+mod waters;
 mod world;
 
 // The published language of the domain, deliberately narrow: what presentation crates consume
@@ -24,10 +25,11 @@ mod world;
 
 // Time kernel: what a host needs to drive and interpolate the fixed-step clock.
 pub use one_die_kernel::time::{FixedStepDriver, RenderAlpha, SimTick};
-// Canonical die geometry needed for picking.
-pub use one_die_kernel::DIE_HALF_SIZE;
-// Die context: snapshot + events.
-pub use one_die_die::{DieSnapshot, ImpactEvent, SettleEvent, TossFeedback};
+// Die context: snapshot + events, and the canonical geometry picking and mesh authoring need.
+pub use one_die_die::{
+    DieSnapshot, FaceSpec, ImpactEvent, SettleEvent, TossFeedback, DIE_BEVEL_RADIUS, DIE_HALF_SIZE,
+    FACES,
+};
 // Water-skin context: snapshot + the value records and limits it carries.
 pub use one_die_surface::{
     InkRipple, TapWave, WaterSkinSnapshot, MAX_RIPPLES, MAX_TAP_WAVES, TAP_WAVE_SPEED,
@@ -41,9 +43,10 @@ pub use one_die_pond::{
 };
 // Stateless terrain queries used to place the camera and scenery and to bake terrain fields.
 pub use one_die_terrain::{
-    bed_gradient, bed_y, biome_climate, depth_norm, nearest_basin, surface_height,
-    surface_height_with_basin, BiomeKind, SpiralBasin,
+    bed_gradient, bed_y, biome_climate, depth_norm, nearest_basin, BiomeKind, SpiralBasin,
 };
+// The water-skin's swell fitted over the terrain's basins, for baking the skin field.
+pub use waters::{surface_height, surface_height_with_basin, surface_normal};
 
 pub use language::{SimCommand, SimEvent, SimSnapshot};
 // The portal rule: which face calls for which rite, and which rites resonate.

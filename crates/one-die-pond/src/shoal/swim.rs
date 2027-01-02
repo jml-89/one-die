@@ -1,31 +1,35 @@
-//! Creature locomotion integration and native spawning.
+//! The `60 Hz` locomotion pass: following intent, eating, and brushing against the world.
 
-use alloc::vec::Vec;
 use num_traits::Float;
 
 use glam::{Vec2, Vec3};
 use one_die_terrain::bed_y;
 
-use crate::entities::{CreatureKind, CreatureMood, PondCreature, SteeringIntent, MAX_CREATURES};
+use super::{Nudge, Shoal, Swim};
+use crate::entities::{CreatureKind, CreatureMood, FoodPellet, PondHabitat};
 use crate::events::PondEvent;
-use crate::state::{wrap_angle, PondState};
+use crate::math::wrap_angle;
+use crate::waters::{BubbleSeed, RippleSeed};
 
-impl PondState {
+impl Shoal {
+    /// **60 Hz locomotion pass.** Every creature follows its steering intent for `dt` seconds,
+    /// snaps up the pellet it is locked onto (`pellets`, by slot), brushes the underside of a
+    /// resting floater, and stirs the pads (`pads`) it passes under.
     #[expect(
         clippy::too_many_lines,
         reason = "60 Hz creature locomotion, pellet consumption, under-surface nudges, and ambient bubbles"
     )]
-    pub(crate) fn integrate_creatures(
-        &mut self,
+    #[must_use]
+    pub fn swim(
+        mut self,
         dt: f32,
         floater_xz: Vec2,
         floater_is_resting: bool,
         sim_time_sec: f32,
-        events: &mut Vec<PondEvent>,
-    ) {
-        let mut new_bubbles: Vec<(Vec3, f32)> = Vec::new();
-        let mut new_ripples: Vec<(Vec2, u8, f32, f32, f32)> = Vec::new();
-        let mut pending_nudges: Vec<(Vec2, f32, bool)> = Vec::new();
+        pellets: &[FoodPellet],
+        pads: &[PondHabitat],
+    ) -> (Self, Swim) {
+        let mut out = Swim::default();
 
         for c in &mut self.creatures {
             c.age += dt;
@@ -60,8 +64,8 @@ impl PondState {
             // Keep feeding approach tightly locked onto the moving food pellet at 60 Hz and snap up on contact.
             if c.mood == CreatureMood::Feeding {
                 if let Some(p_idx) = c.steering.target_pellet {
-                    if self.pellets[p_idx].active {
-                        let p_pos = self.pellets[p_idx].pos;
+                    if pellets[p_idx].active && !out.eaten.contains(&p_idx) {
+                        let p_pos = pellets[p_idx].pos;
                         let to_food_xz = Vec2::new(p_pos.x - c.pos.x, p_pos.z - c.pos.z);
                         if to_food_xz.length_squared() > 1e-4 {
                             desired_dir = to_food_xz.normalize();
@@ -69,7 +73,7 @@ impl PondState {
                         target_y = p_pos.y;
 
                         if c.pos.distance(p_pos) <= c.eat_radius() {
-                            self.pellets[p_idx].active = false;
+                            out.eaten.push(p_idx);
                             c.meals_eaten = c.meals_eaten.saturating_add(1);
                             c.growth = (c.growth + 0.085).min(1.48);
                             c.floater_affinity = (c.floater_affinity + 0.14).min(1.0);
@@ -77,13 +81,25 @@ impl PondState {
                             c.mood = CreatureMood::HappyWiggle;
                             c.mood_timer = 0.65;
                             c.steering.target_pellet = None;
-                            self.behavior_dirty = true;
+                            out.refresh = true;
 
-                            new_ripples.push((Vec2::new(p_pos.x, p_pos.z), 1, 2.1, 0.85, 0.62));
-                            new_bubbles.push((p_pos + Vec3::new(0.05, 0.02, 0.0), 0.058));
-                            new_bubbles.push((p_pos + Vec3::new(-0.06, -0.02, 0.05), 0.042));
+                            out.ripples.push(RippleSeed {
+                                origin_xz: Vec2::new(p_pos.x, p_pos.z),
+                                kind: 1,
+                                speed: 2.1,
+                                max_age: 0.85,
+                                strength: 0.62,
+                            });
+                            out.bubbles.push(BubbleSeed {
+                                pos: p_pos + Vec3::new(0.05, 0.02, 0.0),
+                                radius: 0.058,
+                            });
+                            out.bubbles.push(BubbleSeed {
+                                pos: p_pos + Vec3::new(-0.06, -0.02, 0.05),
+                                radius: 0.042,
+                            });
 
-                            events.push(PondEvent::FoodEaten {
+                            out.events.push(PondEvent::FoodEaten {
                                 kind: c.kind,
                                 meals_eaten: c.meals_eaten,
                             });
@@ -154,8 +170,18 @@ impl PondState {
                         3.6
                     };
                     let off = (c_xz - floater_xz).normalize_or_zero();
-                    pending_nudges.push((off, strength, c.kind == CreatureKind::Leviathan));
-                    new_ripples.push((c_xz, 0, 1.85, 0.85, 0.48 * strength));
+                    out.nudges.push(Nudge {
+                        off_dir: off,
+                        strength,
+                        is_leviathan: c.kind == CreatureKind::Leviathan,
+                    });
+                    out.ripples.push(RippleSeed {
+                        origin_xz: c_xz,
+                        kind: 0,
+                        speed: 1.85,
+                        max_age: 0.85,
+                        strength: 0.48 * strength,
+                    });
 
                     // After a curious creature gently nudges the resting die, it feels satisfied
                     // and glides back out to cruise instead of hovering underneath it.
@@ -172,7 +198,7 @@ impl PondState {
                         c.curiosity_cooldown = c.curiosity_cooldown_duration();
                         c.vel.x += away.x * 0.35;
                         c.vel.z += away.y * 0.35;
-                        self.behavior_dirty = true;
+                        out.refresh = true;
                     }
                 }
             }
@@ -193,120 +219,22 @@ impl PondState {
                 ((sim_time_sec * 10.0 + c.wander_seed * 97.0).sin() * 43758.547).fract();
             if tick_hash.abs() < bubble_chance * dt * 2.5 {
                 let mouth = c.pos + Vec3::new(fwd.x * 0.25, 0.05, fwd.y * 0.25);
-                new_bubbles.push((mouth, 0.036 + (c.base_scale * 0.015)));
+                out.bubbles.push(BubbleSeed {
+                    pos: mouth,
+                    radius: 0.036 + (c.base_scale * 0.015),
+                });
             }
 
             if c.pos.y > -0.68 {
-                for h in &mut self.habitats {
+                for (h_idx, h) in pads.iter().enumerate() {
                     if (h.has_lily_pad || h.has_duckweed)
                         && h.pos_xz.distance_squared(c_xz) < 0.48 * 0.48
                     {
-                        h.bob_vel += 0.35 * dt;
+                        out.brushed_pads.push(h_idx);
                     }
                 }
             }
         }
-
-        for (off_dir, strength, is_leviathan) in pending_nudges {
-            self.under_nudge_vel_y += 0.22 * strength;
-            self.under_nudge_tilt_vel += Vec2::new(-off_dir.x, -off_dir.y) * (0.42 * strength);
-            events.push(PondEvent::UnderSurfaceNudge { is_leviathan });
-        }
-
-        for (bpos, br) in new_bubbles {
-            self.spawn_bubble(bpos, br);
-        }
-        for (origin, kind, speed, max_age, strength) in new_ripples {
-            self.spawn_pond_ripple(origin, kind, speed, max_age, strength);
-        }
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "internal native creature constructor helper"
-    )]
-    pub(crate) fn spawn_native_creature(
-        &mut self,
-        kind: CreatureKind,
-        pos: Vec3,
-        home_xz: Vec2,
-        home_cell: (i32, i32),
-        heading: f32,
-        base_scale: f32,
-        emerge: f32,
-    ) {
-        if self.creatures.len() >= MAX_CREATURES {
-            let pos_xz = Vec2::new(pos.x, pos.z);
-            let victim = self
-                .creatures
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| {
-                    (c.kind != CreatureKind::Leviathan || kind == CreatureKind::Leviathan)
-                        && c.floater_affinity < 0.72
-                })
-                .max_by(|(_, a), (_, b)| {
-                    let da = Vec2::new(a.pos.x, a.pos.z).distance_squared(pos_xz);
-                    let db = Vec2::new(b.pos.x, b.pos.z).distance_squared(pos_xz);
-                    da.total_cmp(&db)
-                })
-                .map_or(0, |(idx, _)| idx);
-            self.creatures.remove(victim);
-        }
-
-        let id = self.next_creature_id;
-        self.next_creature_id += 1;
-        let preferred_depth = match kind {
-            CreatureKind::Koi => self.rand_range(-0.68, -1.12),
-            CreatureKind::Minnow => self.rand_range(-0.52, -0.96),
-            CreatureKind::Turtle => self.rand_range(-0.58, -1.04),
-            CreatureKind::Lantern => self.rand_range(-1.45, -2.35),
-            CreatureKind::Leviathan => self.rand_range(-2.15, -3.05),
-        };
-        let wander_seed = self.next_rand();
-        let color_variant = self.next_rand();
-        let fwd = Vec2::new(heading.cos(), -heading.sin());
-        let init_spd = match kind {
-            CreatureKind::Koi => 0.95,
-            CreatureKind::Minnow => 1.45,
-            CreatureKind::Turtle => 0.58,
-            CreatureKind::Lantern => 0.86,
-            CreatureKind::Leviathan => 0.70,
-        };
-
-        self.creatures.push(PondCreature {
-            id,
-            kind,
-            mood: CreatureMood::Cruise,
-            pos,
-            vel: Vec3::new(fwd.x * init_spd, 0.0, fwd.y * init_spd),
-            home_xz,
-            home_cell,
-            heading,
-            pitch: 0.0,
-            bank: 0.0,
-            base_scale,
-            growth: 1.0,
-            meals_eaten: 0,
-            swim_phase: wander_seed * core::f32::consts::TAU,
-            age: 0.0,
-            emerge,
-            pulse: 0.0,
-            mood_timer: 0.0,
-            wander_seed,
-            preferred_depth,
-            floater_affinity: 0.30,
-            color_variant,
-            startle_cooldown: 0.6,
-            nudge_cooldown: 1.8,
-            curiosity_cooldown: wander_seed * 2.5,
-            curiosity_elapsed: 0.0,
-            steering: SteeringIntent {
-                desired_dir: fwd,
-                desired_speed: init_spd,
-                target_y: preferred_depth,
-                target_pellet: None,
-            },
-        });
+        (self, out)
     }
 }

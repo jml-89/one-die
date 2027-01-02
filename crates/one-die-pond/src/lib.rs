@@ -10,9 +10,28 @@
 //! Presentation still reads the pond only through the [`PondSnapshot`] that `one-die-sim`
 //! publishes.
 //!
-//! The passes live in separate modules: `portal` (surface impacts and rites), `behavior`
-//! (`15 Hz` decisions), `kinematics` (`60 Hz` integration), `tick` (which passes are due on a
-//! given tick), `creatures`, `ambient`, and `population` (macro-cell streaming).
+//! # How the pond is divided
+//!
+//! The pond is one bounded context made of small parts, and each module is one of three kinds
+//! (declared in `architecture.toml` and checked by `make arch`):
+//!
+//! - **Vocabulary** (`entities`, `events`, `rite`, `waters`, `chance`, `math`): the words the
+//!   whole pond shares. `waters` holds what parts hand to one another: a [`Stir`] of the
+//!   water, a [`Glow`], the [`Sweep`] of a passing wave, a [`BubbleSeed`] or [`RippleSeed`]
+//!   to be released.
+//! - **Bounded parts** (`shoal`, `larder`, `flora`, `reliquary`, `eye`, `drifter`, `fields`,
+//!   `mood`, `bubbles`, `ripples`, `motes`, `nudge`): each owns one piece of [`PondState`]
+//!   and every rule about it, as operations that take the value and return the next one. A
+//!   part may name vocabulary and nothing else; it cannot see a sibling. What it needs from
+//!   the rest of the pond it asks for itself, as a value or closure in its own signature (the
+//!   shoal's [`Surroundings`], the motes' `stir_at`), and what it wants done elsewhere it
+//!   returns (the shoal's [`Swim`]).
+//! - **Mediators** (`state`, `tick`, `behavior`, `kinematics`, `rites`, `population`,
+//!   `snapshot`): the only modules that see more than one part. They hold no rules about any
+//!   single part; they carry one part's output to the parts it concerns, in a fixed order.
+//!
+//! Two parts that turn out to be one thing can be melted together by making one a submodule
+//! of the other. A part that grows too heavy shows it in its own file.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -28,19 +47,34 @@
 
 extern crate alloc;
 
-mod ambient;
 mod behavior;
-mod creatures;
+mod bubbles;
+mod chance;
+mod drifter;
 mod entities;
 mod events;
+mod eye;
+mod fields;
+mod flora;
 mod kinematics;
+mod larder;
+mod math;
+mod mood;
+mod motes;
+mod nudge;
 mod population;
-mod portal;
+mod reliquary;
+mod ripples;
 mod rite;
+mod rites;
+mod shoal;
 mod snapshot;
 mod state;
 mod tick;
+mod waters;
 
+pub use bubbles::Bubbles;
+pub use chance::Lcg;
 pub use entities::{
     CreatureKind, CreatureMood, DeepDrifter, EnvProp, EnvPropKind, FloraKind, FoodPellet, MoteKind,
     PondBubble, PondCreature, PondHabitat, PondRipple, RelicKind, SteeringIntent, SunkenRelic,
@@ -49,6 +83,17 @@ pub use entities::{
     POND_CALL_MAX_AGE, POND_CALL_SPEED, RAIN_DURATION,
 };
 pub use events::PondEvent;
+pub use eye::QuietEye;
+pub use fields::RiteFields;
+pub use flora::Flora;
+pub use larder::Larder;
+pub use mood::Mood;
+pub use motes::Motes;
+pub use nudge::UnderNudge;
+pub use reliquary::{Reliquary, SonarReply};
+pub use ripples::{RippleFront, Ripples};
 pub use rite::{Floater, PassingWave, Rite, RiteCall};
+pub use shoal::{CallAnswer, Nudge, Shoal, Surroundings, Swim};
 pub use snapshot::{CreatureSnapshot, HabitatSnapshot, PondSnapshot};
 pub use state::PondState;
+pub use waters::{BubbleSeed, Glow, RippleSeed, Stir, Sweep};

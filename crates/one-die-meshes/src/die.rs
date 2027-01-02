@@ -1,10 +1,10 @@
 //! Procedural rounded-cube die mesh with sculpted hemispherical pips.
 //!
-//! Imports canonical die dimensions and face orientations from `one-die-kernel` so physics and
+//! Imports canonical die dimensions and face orientations from the simulation façade so physics and
 //! rendered geometry stay locked to a single source of truth.
 
 use glam::{Vec2, Vec3};
-use one_die_kernel::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
+use one_die_sim::{DIE_BEVEL_RADIUS, DIE_HALF_SIZE, FACES};
 
 use crate::mesh::{CpuMesh, VERTEX_STRIDE_FLOATS};
 
